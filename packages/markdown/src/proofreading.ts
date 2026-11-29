@@ -17,6 +17,13 @@ export function noteProseSnapshot(doc: Node) {
         text += child.marks.some((mark) => mark.type.name === 'code')
           ? ' '.repeat(child.nodeSize)
           : child.text;
+      // TeX stores the apostrophe as an inline node, but it still belongs to the word.
+      else if (
+        child.type.name === 'latex_inline' &&
+        child.attrs.source === "'" &&
+        child.attrs.label === '’'
+      )
+        text += '’';
       else text += child.type.name === 'hard_break' ? '\n' : ' '.repeat(child.nodeSize);
     });
     blocks.push({ start, end: text.length, from: pos + 1 });
