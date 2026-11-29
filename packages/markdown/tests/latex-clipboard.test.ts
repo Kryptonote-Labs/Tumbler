@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { AllSelection, TextSelection } from 'prosemirror-state';
 import { parseLatexProject, serializeLatex, serializeLatexProject } from '../src/latex';
 
+import type { EditorView } from '../src/editor';
 import { withLatexEditor } from './latex-editor-fixture';
 
 test('copy and paste preserves equations, delimiters and opaque LaTeX', async () => {
@@ -27,6 +28,54 @@ raw & <value>
     expect(view.pasteHTML(clipboard.dom.innerHTML)).toBe(true);
     view.state.doc.check();
     expect(serializeLatex(view.state.doc)).toBe(source);
+  });
+});
+
+function pasteFromClipboard(view: EditorView, text: string) {
+  const clipboard = new window.DataTransfer();
+  clipboard.setData('text/plain', text);
+  view.dom.dispatchEvent(new window.ClipboardEvent('paste', {
+    bubbles: true,
+    cancelable: true,
+    clipboardData: clipboard,
+  }));
+}
+
+test('pasting prose repairs paired quotes and leaves ambiguous marks alone', async () => {
+  await withLatexEditor('', (view) => {
+    const clipboard = `”Software is solved by AI” and "plain quotes" with 'single quotes'. It says "Fits 5" screens". Size "5" by 7"". “Unfinished`;
+    pasteFromClipboard(view, clipboard);
+    expect(view.state.doc.textContent).toBe(
+      '“Software is solved by AI” and “plain quotes” with ‘single quotes’. It says “Fits 5" screens”. Size “5" by 7"”. “Unfinished',
+    );
+    expect(serializeLatex(view.state.doc)).toBe(
+      "``Software is solved by AI'' and ``plain quotes'' with `single quotes'. It says ``Fits 5\" screens''. Size ``5\" by 7\"''. “Unfinished",
+    );
+  });
+});
+
+test('pasting formatted prose repairs quotes across marks and leaves code alone', async () => {
+  await withLatexEditor('', (view) => {
+    expect(view.pasteHTML('<p>”<strong>Formatted</strong> text” and <code>"literal"</code>.</p>')).toBe(true);
+    expect(view.state.doc.textContent).toBe('“Formatted text” and "literal".');
+    expect(view.dom.querySelector('strong')?.textContent).toBe('Formatted');
+    expect(view.dom.querySelector('code')?.textContent).toBe('"literal"');
+  });
+});
+
+test('pasting LaTeX repairs prose around literal commands and formulas', async () => {
+  await withLatexEditor('', (view) => {
+    const literal = String.raw`\verb|"value"|, \texttt{"value"}, and $f'(x)$`;
+    pasteFromClipboard(view, `Replace 'value' in ${literal}.`);
+    expect(serializeLatex(view.state.doc)).toBe("Replace `value' in " + literal + '.');
+  });
+});
+
+test('paste as plain text keeps quotes literal', async () => {
+  await withLatexEditor('', (view) => {
+    const literal = String.raw`See \verb|echo "hello"| and $f("x")$.`;
+    expect(view.pasteText(literal)).toBe(true);
+    expect(view.state.doc.textContent).toBe(literal);
   });
 });
 
