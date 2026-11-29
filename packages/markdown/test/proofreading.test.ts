@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 import { parseNote } from '../src/index';
+import { parseLatex } from '../src/latex';
 import { noteProseSnapshot } from '../src/proofreading';
+
+test('LaTeX proofreading reads contractions as whole words', () => {
+  const snapshot = noteProseSnapshot(parseLatex("You're building."));
+  expect(snapshot.text).toBe('You’re building.\n');
+  expect(snapshot.range(0, 'You’re'.length)).toEqual({ from: 1, to: 7 });
+});
 
 test('proofreading reads whole formatted words and excludes inline and block code', () => {
   const document = parseNote('app**reci**atedd and `ignoreInline`\n\n```java\nignoreBlock();\n```');
