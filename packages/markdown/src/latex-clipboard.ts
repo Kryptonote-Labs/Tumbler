@@ -8,7 +8,7 @@ import {
   type Schema,
   type TagParseRule,
 } from 'prosemirror-model';
-import type { EditorView } from 'prosemirror-view';
+import type { EditorProps, EditorView } from 'prosemirror-view';
 import { pasteLatexQuotes } from './latex-paste-quotes';
 import { latexAtomPasteRules, latexStructureNodes } from './latex-spec';
 import { isLatexProjectPath, readLatexInclude, resolveLatexProjectPath, type LatexProject } from './latex-project';
@@ -101,7 +101,8 @@ function pasteLatexIncludes(slice: Slice, view: EditorView) {
   return new Slice(content, Math.min(slice.openStart, max.openStart), Math.min(slice.openEnd, max.openEnd));
 }
 
-export function latexClipboard(schema: Schema) {
+export function latexClipboard(schema: Schema, parseText: (text: string) => Fragment) {
+  const literalPastes = new WeakSet<Node>();
   const base = DOMSerializer.fromSchema(schema);
   const nodes = { ...base.nodes };
   for (const name of latexStructureNodes) {
@@ -176,7 +177,20 @@ export function latexClipboard(schema: Schema) {
     },
   };
   return {
-    handlePaste: pasteLatexQuotes,
+    clipboardTextParser: (text, _context, plain) => {
+      if (!plain) return Slice.maxOpen(parseText(text));
+      // Track text nodes because ProseMirror can wrap the slice before insertion.
+      const paragraphs = text.split(/\r?\n/).map((line) => {
+        if (!line) return schema.nodes.paragraph!.create();
+        const literal = schema.text(line);
+        literalPastes.add(literal);
+        return schema.nodes.paragraph!.create(null, literal);
+      });
+      return Slice.maxOpen(Fragment.fromArray(paragraphs));
+    },
+    // Paste as plain text explicitly requests literal input.
+    handlePaste: (view, _event, slice) =>
+      pasteLatexQuotes(view, slice, literalPastes),
     transformPasted: pasteLatexIncludes,
     clipboardSerializer: new DOMSerializer(nodes, marks),
     clipboardParser: new DOMParser(schema, [
@@ -187,5 +201,5 @@ export function latexClipboard(schema: Schema) {
       style,
       ...baseRules,
     ]),
-  };
+  } satisfies EditorProps;
 }

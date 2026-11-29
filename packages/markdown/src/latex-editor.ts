@@ -14,8 +14,6 @@ import { InputRule, inputRules, undoInputRule, wrappingInputRule } from 'prosemi
 import { keymap } from 'prosemirror-keymap';
 import {
   DOMParser,
-  Fragment,
-  Slice,
   type Node,
   type ParseOptions,
 } from 'prosemirror-model';
@@ -452,7 +450,7 @@ export function latexState(
           ...(nodeViews ? { nodeViews } : {}),
           handleDOMEvents: { mousedown: continueAfterLatexBlock },
           domParser: latexEditorDOMParser,
-          ...latexClipboard(schema),
+          ...latexClipboard(schema, (text) => parseLatex(pastedLatexText(text)).content),
           clipboardTextSerializer: ({ content }) =>
             serializeLatex(
               schema.topNodeType.create(
@@ -462,18 +460,6 @@ export function latexState(
                   : content,
               ),
             ),
-          clipboardTextParser: (text, _context, plain) =>
-            plain
-              ? Slice.maxOpen(
-                  Fragment.fromArray(
-                    text
-                      .split(/\r?\n/)
-                      .map((line) =>
-                        schema.nodes.paragraph!.create(null, line ? schema.text(line) : undefined),
-                      ),
-                  ),
-                )
-              : Slice.maxOpen(parseLatex(pastedLatexText(text)).content),
         },
       }),
     ],

@@ -6,8 +6,10 @@ const wordCharacter = /[\p{L}\p{M}\p{N}_]/u;
 
 // Project a paragraph to one string so a quote can span links and formatting.
 // Keep the contents of code, math, and opaque commands out of the scan.
-function quoteText(node: Node) {
-  if (node.marks.some((mark) => mark.type.spec.code)) return '\ufffc';
+function quoteText(node: Node, literalPastes: WeakSet<Node>) {
+  if (literalPastes.has(node) || node.marks.some((mark) =>
+    mark.type.spec.code || (mark.type.name === 'latex_style' && mark.attrs.style === 'mono'),
+  )) return '\ufffc';
   if (node.isText) return node.text ?? '';
   // TeX parsing represents both apostrophes and single closing quotes as this atom.
   return node.type.name === 'latex_inline' && node.attrs.source === "'" ? "'" : '\ufffc';
@@ -28,6 +30,11 @@ function pairedQuotes(text: string) {
       opening !== undefined && position > opening + 1 &&
       before && !/\s/u.test(before) && !wordCharacter.test(after)
     ) {
+      // A straight quote after a digit can be an inch mark inside the quoted phrase.
+      if (match[0] === '"' && /\d/u.test(before) &&
+          /^(?:["”]|\s+[\p{L}][^"“”]*["”])(?![\p{L}\p{M}\p{N}_])/u.test(text.slice(position + 1))) {
+        continue;
+      }
       const nestedOpen = /['‘’]/u.test(text.charAt(opening - 1));
       const nestedClose = /['‘’]/u.test(before);
       replacements.set(opening, single
@@ -44,9 +51,9 @@ function pairedQuotes(text: string) {
   return replacements;
 }
 
-function repairTextblock(fragment: Fragment) {
+function repairTextblock(fragment: Fragment, literalPastes: WeakSet<Node>) {
   const children: { node: Node; text: string }[] = [];
-  fragment.forEach((node) => children.push({ node, text: quoteText(node) }));
+  fragment.forEach((node) => children.push({ node, text: quoteText(node, literalPastes) }));
   const replacements = pairedQuotes(children.map(({ text }) => text).join(''));
   if (!replacements.size) return fragment;
 
@@ -68,12 +75,12 @@ function repairTextblock(fragment: Fragment) {
   return Fragment.fromArray(result);
 }
 
-function repairQuotes(fragment: Fragment): Fragment {
-  if (fragment.firstChild?.isInline) return repairTextblock(fragment);
+function repairQuotes(fragment: Fragment, literalPastes: WeakSet<Node>): Fragment {
+  if (fragment.firstChild?.isInline) return repairTextblock(fragment, literalPastes);
   const children: Node[] = [];
   let changed = false;
   fragment.forEach((node) => {
-    const content = node.isLeaf || node.type.spec.code ? node.content : repairQuotes(node.content);
+    const content = node.isLeaf || node.type.spec.code ? node.content : repairQuotes(node.content, literalPastes);
     changed ||= content !== node.content;
     children.push(node.copy(content));
   });
@@ -81,9 +88,9 @@ function repairQuotes(fragment: Fragment): Fragment {
 }
 
 /** Repair prose quotes at insertion time. Clipboard parsing also serves drag and drop. */
-export function pasteLatexQuotes(view: EditorView, _event: ClipboardEvent, slice: Slice) {
+export function pasteLatexQuotes(view: EditorView, slice: Slice, literalPastes: WeakSet<Node>) {
   if (view.state.selection.$from.parent.type.spec.code) return false;
-  const content = repairQuotes(slice.content);
+  const content = repairQuotes(slice.content, literalPastes);
   if (content === slice.content) return false;
   view.dispatch(view.state.tr
     .replaceSelection(new Slice(content, slice.openStart, slice.openEnd))
