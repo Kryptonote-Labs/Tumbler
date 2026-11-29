@@ -30,6 +30,42 @@ raw & <value>
   });
 });
 
+test('pasting prose repairs paired quotes and leaves ambiguous marks alone', async () => {
+  await withLatexEditor('', (view) => {
+    const clipboard = `”Software is solved by AI” and "plain quotes" with 'single quotes'. It’s 5" wide. “Unfinished`;
+    expect(view.pasteText(clipboard)).toBe(true);
+    expect(view.state.doc.textContent).toBe(
+      '“Software is solved by AI” and “plain quotes” with ‘single quotes’. It’s 5" wide. “Unfinished',
+    );
+    expect(serializeLatex(view.state.doc)).toBe(
+      "``Software is solved by AI'' and ``plain quotes'' with `single quotes'. It’s 5\" wide. “Unfinished",
+    );
+  });
+});
+
+test('pasting formatted prose repairs quotes across marks and leaves code alone', async () => {
+  await withLatexEditor('', (view) => {
+    expect(view.pasteHTML('<p>”<strong>Formatted</strong> text” and <code>"literal"</code>.</p>')).toBe(true);
+    expect(view.state.doc.textContent).toBe('“Formatted text” and "literal".');
+    expect(view.dom.querySelector('strong')?.textContent).toBe('Formatted');
+    expect(view.dom.querySelector('code')?.textContent).toBe('"literal"');
+  });
+});
+
+test('pasting LaTeX repairs prose around literal commands and formulas', async () => {
+  await withLatexEditor('', (view) => {
+    const clipboard = new window.DataTransfer();
+    const literal = String.raw`\verb|"value"| and $f'(x)$`;
+    clipboard.setData('text/plain', `Replace 'value' in ${literal}.`);
+    view.dom.dispatchEvent(new window.ClipboardEvent('paste', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: clipboard,
+    }));
+    expect(serializeLatex(view.state.doc)).toBe("Replace `value' in " + literal + '.');
+  });
+});
+
 test('replacing a project selection with its clipboard keeps the included file separate', async () => {
   const source = new Map([
     ['main.tex', '\\begin{document}\nBefore.\n\n\\input{chapter}\n\nAfter.\n\\end{document}'],

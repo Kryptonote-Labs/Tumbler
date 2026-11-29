@@ -9,6 +9,7 @@ import {
   type TagParseRule,
 } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
+import { pasteLatexQuotes } from './latex-paste-quotes';
 import { latexAtomPasteRules, latexStructureNodes } from './latex-spec';
 import { isLatexProjectPath, readLatexInclude, resolveLatexProjectPath, type LatexProject } from './latex-project';
 
@@ -175,6 +176,7 @@ export function latexClipboard(schema: Schema) {
     },
   };
   return {
+    handlePaste: pasteLatexQuotes,
     transformPasted: pasteLatexIncludes,
     clipboardSerializer: new DOMSerializer(nodes, marks),
     clipboardParser: new DOMParser(schema, [
