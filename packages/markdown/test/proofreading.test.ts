@@ -6,7 +6,7 @@ import { noteProseSnapshot } from '../src/proofreading';
 test('LaTeX proofreading reads contractions as whole words', () => {
   const snapshot = noteProseSnapshot(parseLatex("You're building."));
   expect(snapshot.text).toBe('You’re building.\n');
-  expect(snapshot.range(7, 15)).toEqual({ from: 8, to: 16 });
+  expect(snapshot.range(0, 'You’re'.length)).toEqual({ from: 1, to: 7 });
 });
 
 test('proofreading reads whole formatted words and excludes inline and block code', () => {

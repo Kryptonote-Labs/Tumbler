@@ -4,6 +4,12 @@ import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 
 export type NoteProofreadingSpan = { from: number; to: number; spelling: boolean };
 export const noteProofreadingKey = new PluginKey<DecorationSet>('note-proofreading');
+
+// TeX stores the apostrophe as an inline node, but it still belongs to the word.
+function isLatexApostrophe(node: Node) {
+  return node.type.name === 'latex_inline' && node.attrs.source === "'" && node.attrs.label === '’';
+}
+
 /** Read model text, never DOM text: formatting and presence widgets cannot split a checked word. */
 export function noteProseSnapshot(doc: Node) {
   let text = '';
@@ -17,13 +23,7 @@ export function noteProseSnapshot(doc: Node) {
         text += child.marks.some((mark) => mark.type.name === 'code')
           ? ' '.repeat(child.nodeSize)
           : child.text;
-      // TeX stores the apostrophe as an inline node, but it still belongs to the word.
-      else if (
-        child.type.name === 'latex_inline' &&
-        child.attrs.source === "'" &&
-        child.attrs.label === '’'
-      )
-        text += '’';
+      else if (isLatexApostrophe(child)) text += '’';
       else text += child.type.name === 'hard_break' ? '\n' : ' '.repeat(child.nodeSize);
     });
     blocks.push({ start, end: text.length, from: pos + 1 });
@@ -46,7 +46,10 @@ export function noteProseSnapshot(doc: Node) {
       const to = block.from + end - block.start;
       let excluded = false;
       doc.nodesBetween(from, to, (node) => {
-        if ((node.isInline && !node.isText) || node.marks.some((mark) => mark.type.name === 'code'))
+        if (
+          (node.isInline && !node.isText && !isLatexApostrophe(node)) ||
+          node.marks.some((mark) => mark.type.name === 'code')
+        )
           excluded = true;
         return !excluded;
       });
