@@ -273,3 +273,17 @@ ${close}
   const labels = latexNumbering(parseLatex(source))!.labels;
   expect(Object.fromEntries(labels)).toEqual({ inside: '1', outside: '2' });
 });
+
+test('a paragraph token after an assignment leaves the next group active', () => {
+  const source = document(raw`\section{One}
+\section{Two}
+\begin{figure}
+\let\Alias=
+
+\begingroup
+\caption{Grouped}\label{inside}
+\endgroup
+\label{outside}
+\end{figure}`);
+  expect(Object.fromEntries(latexNumbering(parseLatex(source))!.labels)).toEqual({ inside: '1', outside: '2' });
+});

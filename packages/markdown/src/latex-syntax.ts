@@ -151,16 +151,29 @@ export type LatexCommandScope = Readonly<{ kind: string; parent?: LatexCommandSc
 type SourceCommand = { name: string; start: number; end: number; scope?: LatexCommandScope };
 
 function letAssignmentEnd(source: string, after: number) {
-  const next = (position: number) => {
-    let start = whitespaceEnd(source, position);
-    while (source[start] === '%') start = whitespaceEnd(source, lineEnd(source, start) + 1);
-    return start;
+  const next = (start: number) => {
+    let newLine = false;
+    while (start < source.length) {
+      const character = source[start];
+      if (character === '%') {
+        start = lineEnd(source, start) + 1;
+        newLine = true;
+        continue;
+      }
+      if (character === '\n') {
+        // A blank source line is itself a paragraph token, including in assignments.
+        if (newLine) return { start, end: start + 1 };
+        newLine = true;
+      } else if (character !== ' ' && character !== '\t' && character !== '\r') {
+        return { start, end: Math.max(commandEnd(source, start), start + 1) };
+      }
+      start++;
+    }
+    return { start, end: start };
   };
-  const tokenEnd = (start: number) => Math.max(commandEnd(source, start), start + 1);
   const target = next(after);
-  let value = next(tokenEnd(target));
-  if (source[value] === '=') value = next(value + 1);
-  return tokenEnd(value);
+  const value = next(target.end);
+  return source[value.start] === '=' ? next(value.end).end : value.end;
 }
 
 /** Visit literal commands, skipping comments and verbatim regions. Nested scans retain TeX group scopes. */
