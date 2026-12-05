@@ -76,8 +76,11 @@ export function setLatexCaption(source: string, value: string, tex: boolean, aft
   const caption = outsidePanels(source, 'caption');
   if (caption) {
     if (!value.trim()) {
-      // An empty caption is removed, with the label that depends on it kept in place.
-      return splice(source, caption.start, caption.end, '').replace(/\n[ \t]*\n/, '\n');
+      const lineStart = source.lastIndexOf('\n', caption.start - 1) + 1;
+      const lineEnd = /^[ \t]*(?:\r?\n|$)/.exec(source.slice(caption.end));
+      if (!source.slice(lineStart, caption.start).trim() && lineEnd)
+        return splice(source, lineStart, caption.end + lineEnd[0].length, '');
+      return splice(source, caption.start, caption.end, '');
     }
     return splice(source, caption.body.start, caption.body.end, body);
   }

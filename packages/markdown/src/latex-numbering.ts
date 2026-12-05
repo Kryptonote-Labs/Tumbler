@@ -5,11 +5,12 @@ import { latexEffectivePrefix } from './latex-project';
 import { readLatexSubfigures } from './latex-figures';
 import { readLatexCodeBlock } from './latex-code';
 import { latexBoxTitle, latexEnvironmentName, latexEnvironmentOption, readLatexTheorems, type LatexTheoremStyle } from './latex-environments';
-import { readLatexTextMacros } from './latex-macros';
+import { latexCommandDefinition, readLatexTextMacros } from './latex-macros';
 import { latexRomanNumber } from './latex-number-format';
+import { latexItemLabel, latexListOptions } from './latex-list';
 import { readLatexBookMatter, readLatexClass } from './latex-flow';
 import type { Node } from 'prosemirror-model';
-import { commandEnd, environmentAt, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
+import { argument, commandEnd, environmentAt, groupAt, latexCommands, lineEnd, whitespaceEnd, type LatexCommandScope } from './latex-syntax';
 
 export type LatexNumbering = {
   /** Heading positions and the number LaTeX prints, such as `2.1`, `A` or `I` for a part. */
@@ -39,15 +40,38 @@ const rawCounters =
 const floatEnvironment = /^\\begin\s*\{(figure|table|longtable)\*?\}/;
 const subfloats = /\\begin\s*\{(subfigure|subtable)\}[\s\S]*?\\end\s*\{\1\}/g;
 const numberedEquation = /^\\begin\s*\{(equation|align|gather)\}$/;
-const labelCommand = /\\label\s*\{([^{}]+)\}/g;
 const alph = (value: number) => (value > 0 && value <= 26 ? String.fromCharCode(64 + value) : '?');
+
+function numberingCommands(source: string) {
+  return latexCommands(source, { nested: true, skip: command => latexCommandDefinition(source, command)?.body.end });
+}
+
+function withinScope(scope: LatexCommandScope | undefined, owner: LatexCommandScope) {
+  for (let group = scope; group; group = group.parent)
+    if (group === owner) return true;
+  return false;
+}
+
+const listFormats = ['arabic', 'alph', 'roman', 'Alph'] as const;
+type ListFormat = NonNullable<NonNullable<ReturnType<typeof latexListOptions>>['label']>['counter'];
+
+function listNumber(value: number, format: ListFormat) {
+  switch (format) {
+    case 'arabic': return String(value);
+    case 'alph': return alph(value).toLowerCase();
+    case 'Alph': return alph(value);
+    case 'roman': return latexRomanNumber(value).toLowerCase();
+    case 'Roman': return latexRomanNumber(value);
+  }
+}
 
 /** Split an alignment body at top-level `\\`, ignoring a trailing empty row like amsmath does. */
 export function latexEquationRows(source: string) {
   const rows: string[] = [];
   let start = 0;
   for (let position = 0; position < source.length; position++) {
-    if (source[position] === '{') position = (groupAt(source, position)?.end ?? source.length) - 1;
+    if (source[position] === '%') position = lineEnd(source, position);
+    else if (source[position] === '{') position = (groupAt(source, position)?.end ?? source.length) - 1;
     else if (source.startsWith('\\begin', position))
       position = (environmentAt(source, position)?.end ?? source.length) - 1;
     else if (source.startsWith('\\\\', position)) {
@@ -57,7 +81,8 @@ export function latexEquationRows(source: string) {
     } else if (source[position] === '\\') position = commandEnd(source, position) - 1;
   }
   const last = source.slice(start);
-  if (last.trim() || !rows.length) rows.push(last);
+  if (!rows.length || last.split('\n').some(line => line.trim() && !line.trimStart().startsWith('%')))
+    rows.push(last);
   return rows;
 }
 
@@ -176,6 +201,8 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
   let algorithm = 0;
   const theoremCounts = new Map<string, number>();
   const labelScopes: { end: number; previous: typeof current }[] = [];
+  const lists: { end: number; count: number; format: ListFormat }[] = [];
+  const minipages: { end: number; count: number; known: boolean }[] = [];
   let opaque = false;
   const result: LatexNumbering = {
     headings: new Map(),
@@ -188,9 +215,8 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     listings: new Map(),
     footnotes: new Map(),
   };
-  let footnote = 0;
   // A footnote the editor cannot see, such as one in a caption, makes later marks unknown.
-  let footnotesKnown = true;
+  const bodyFootnotes = { count: 0, known: true };
 
   const value = (name: string): string => {
     const count = counters.get(name) ?? 0;
@@ -201,24 +227,55 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     return value(parent) + '.' + count;
   };
   const within = (count: number) => (chapters ? value('chapter') + '.' + count : String(count));
+  const recordLabel = (source: string, end: number, text: string, kind: string) => {
+    const key = argument(source, end)?.value;
+    if (!key) return;
+    result.labels.set(key, text);
+    result.labelTypes.set(key, kind);
+  };
   const labelsIn = (source: string, text: string, kind: string) => {
-    for (const match of source.matchAll(labelCommand)) {
-      const key = match[1]!.trim();
-      result.labels.set(key, text);
-      result.labelTypes.set(key, kind);
-    }
+    for (const command of numberingCommands(source))
+      if (command.name === 'label') recordLabel(source, command.end, text, kind);
   };
 
-  document.descendants((node, position) => {
+  document.descendants((node, position, parent) => {
     if (opaque) return false;
     while (labelScopes.length && position >= labelScopes.at(-1)!.end)
       current = labelScopes.pop()!.previous;
+    while (lists.length && position >= lists.at(-1)!.end) lists.pop();
+    while (minipages.length && position >= minipages.at(-1)!.end) minipages.pop();
+    const footnotes = minipages.at(-1) ?? bodyFootnotes;
     const type = node.type.name;
+    if (type === 'ordered_list') {
+      const options = latexListOptions(String(node.attrs.open ?? ''), prefix);
+      const format = options?.label?.counter ?? listFormats[lists.length] ?? 'arabic';
+      lists.push({ end: position + node.nodeSize, count: (options?.start ?? node.attrs.order ?? 1) - 1, format });
+      labelScopes.push({ end: position + node.nodeSize, previous: current });
+      return true;
+    }
+    if (type === 'list_item' && parent?.type.name === 'ordered_list') {
+      const list = lists.at(-1);
+      if (list && latexItemLabel(String(node.attrs.open ?? '')) === undefined) {
+        list.count++;
+        const labels = lists.map(({ count, format }) => listNumber(count, format));
+        // The standard classes wrap the second counter when referencing the third or fourth level.
+        if (labels.length >= 3) labels[1] = '(' + labels[1] + ')';
+        current = {
+          number: labels.join(''),
+          type: 'enum' + latexRomanNumber(lists.length).toLowerCase(),
+        };
+      }
+      return true;
+    }
     if (type === 'latex_container') {
       const open = String(node.attrs.open ?? '');
       const name = latexEnvironmentName(open);
       const theorem = name && theoremDefinitions.get(name);
       const option = latexEnvironmentOption(open);
+      if (name === 'minipage') {
+        minipages.push({ end: position + node.nodeSize, count: 0, known: true });
+        labelScopes.push({ end: position + node.nodeSize, previous: current });
+      }
       if (name === 'proof') result.containers.set(position, { title: (option ?? 'Proof') + '.', kind: 'proof' });
       else if (name === 'tcolorbox') result.containers.set(position, { title: latexBoxTitle(open) ?? '', kind: 'box' });
       else if (theorem) {
@@ -258,7 +315,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       if (equationParent && level <= levels.indexOf(equationParent) && name !== 'part') equation = 0;
       if (name === 'chapter') {
         listing = 0;
-        footnote = 0;
+        bodyFootnotes.count = 0;
         floatCount.figure = floatCount.table = 0;
       }
       current = { number: value(name), type: appendix && name === (chapters ? 'chapter' : 'section') ? 'appendix' : name };
@@ -271,9 +328,14 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       const environment = numberedEquation.exec(open)?.[1];
       const rows = environment === 'equation' ? [source] : latexEquationRows(source);
       const numbers = rows.map((row) => {
-        const tag = /\\tag\*?\s*\{([^{}]*)\}/.exec(row)?.[1];
-        if (tag !== undefined) return tag;
-        if (!environment || /\\(?:nonumber|notag)\b/.test(row)) return null;
+        const commands = [...numberingCommands(row)];
+        const tag = commands.find(({ name }) => name === 'tag');
+        if (tag) {
+          const at = whitespaceEnd(row, tag.end);
+          const printed = argument(row, at + Number(row[at] === '*'));
+          if (printed) return printed.value;
+        }
+        if (!environment || commands.some(({ name }) => name === 'nonumber' || name === 'notag')) return null;
         equation++;
         return equationParent ? value(equationParent) + '.' + equation : String(equation);
       });
@@ -288,11 +350,15 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     if (type === 'latex_raw' || type === 'latex_inline') {
       const source = String(node.attrs.source);
       if (type === 'latex_inline' && /^\\footnote\s*\{/.test(source)) {
-        if (footnotesKnown) result.footnotes.set(position, String(++footnote));
-        if (/\\footnote(?:mark|text)?\b/.test(source.slice(9))) footnotesKnown = false;
+        if (footnotes.known) {
+          footnotes.count++;
+          result.footnotes.set(position, footnotes === bodyFootnotes
+            ? String(footnotes.count) : alph(footnotes.count).toLowerCase());
+        }
+        if (/\\footnote(?:mark|text)?\b/.test(source.slice(9))) footnotes.known = false;
         return false;
       }
-      if (/\\footnote(?:mark|text)?\b/.test(source)) footnotesKnown = false;
+      if (/\\footnote(?:mark|text)?\b/.test(source)) footnotes.known = false;
       if (modifiesCounters(source) || !sectionDepthAssignments(source).next().done) {
         opaque = true;
         return false;
@@ -335,18 +401,29 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         environment === 'table' || environment === 'longtable' ? 'table' : undefined;
       if (kind) {
         const body = source.replace(subfloats, '');
-        const captions = [...body.matchAll(/\\caption\b/g)];
-        for (const [index, match] of captions.entries()) {
+        const captions: { scope: LatexCommandScope | undefined; number: string }[] = [];
+        for (const command of numberingCommands(body)) {
+          let scope = captions.at(-1)?.scope;
+          while (scope && !withinScope(command.scope, scope)) {
+            captions.pop();
+            scope = captions.at(-1)?.scope;
+          }
+          if (command.name === 'label') {
+            const caption = captions.at(-1);
+            if (caption) recordLabel(body, command.end, caption.number, kind);
+            else if (current) recordLabel(body, command.end, current.number, current.type);
+            continue;
+          }
+          if (command.name !== 'caption' || body[whitespaceEnd(body, command.end)] === '*') continue;
           const number = within(++floatCount[kind]);
-          if (index === 0) {
+          captions.push({ scope: command.scope, number });
+          if (!result.floats.has(position)) {
             result.floats.set(position, { kind, number });
             const panels = readLatexSubfigures(source).filter(panel => panel.caption);
             panels.forEach((panel, index) => {
               if (panel.label) result.labels.set(panel.label, number + alph(index + 1).toLowerCase());
             });
           }
-          const next = captions[index + 1]?.index ?? body.length;
-          labelsIn(body.slice(match.index, next), number, kind);
         }
         return false;
       }

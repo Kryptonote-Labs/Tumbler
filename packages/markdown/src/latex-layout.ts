@@ -4,8 +4,8 @@ import { latexBaseClass, latexBaseSize, readLatexClass } from './latex-class';
 import { latexTypography, texPoint, type LatexTypography } from './latex-typography';
 import { latexLength } from './latex-lengths';
 import { latexDriverUsesClassPaper } from './latex-preamble';
-import { commandEnd, groupAt } from './latex-syntax';
-import { geometryOption, geometrySides, hasExplicitMargins, latexPaperSizes as paperSizes, readGeometry, writeLatexGeometry, type GeometryChange } from './latex-geometry';
+import { argument, commandEnd, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
+import { geometryOption, geometrySides, hasExplicitMargins, latexPaperSizes as paperSizes, readGeometry, writeLatexGeometry, type GeometryChange, type LatexLayoutChange } from './latex-geometry';
 import { geometryValues, marginValue, physicalGeometry } from './latex-geometry-layout';
 import { withLatexEmptyVersos } from './latex-page-start';
 import { latexFillShares, type LatexFill } from './latex-vertical-space';
@@ -30,10 +30,16 @@ export type LatexPageLayout = {
   paragraphSpacing: number;
   paragraphShrink: number;
   numbered: boolean;
+  twoSided?: true;
   columns: 1 | 2;
   columnGap: number;
   rotated?: true;
 };
+
+/** Width of one text column in the active layout. */
+export function latexColumnWidth({ width, left, right, columns, columnGap }: LatexPageLayout) {
+  return (width - left - right - (columns - 1) * columnGap) / columns;
+}
 
 /** Resolve the horizontal margins for a zero-based TeX page number, preserving text width. */
 export function latexSheetLayout(layout: LatexPageLayout, index: number): LatexPageLayout {
@@ -60,7 +66,9 @@ export function latexLandscapeLayout(portrait: LatexPageLayout): LatexPageLayout
 function readOptions(prefix: string) {
   const source = prefix.replace(/(?<!\\)%[^\n]*/g, '');
   const { name: documentClass, options: classOptions } = readLatexClass(prefix);
-  const { loaded: geometry, options: geometryOptions } = readGeometry(prefix);
+  const { loaded, columnSeparation, options } = readGeometry(prefix);
+  const geometry = loaded && geometryValues(options).get('pass') !== 'true';
+  const geometryOptions = geometry ? options : [];
   let paperSize: string | undefined;
   let orientation: 'landscape' | 'portrait' | undefined;
   const fontSize = latexBaseSize(prefix);
@@ -74,6 +82,7 @@ function readOptions(prefix: string) {
   return {
     source,
     geometry,
+    columnSeparation: geometry ? columnSeparation : undefined,
     geometryOptions,
     paperSize,
     orientation,
@@ -176,6 +185,10 @@ const hasRoom = (length: number) => Number.isFinite(length) && length > 0;
 
 /** Update the preamble and check the text area after applying all page settings together. */
 export function setLatexGeometry(prefix: string, change: GeometryChange, currentPaperSize?: string) {
+  const { loaded, options } = readGeometry(prefix);
+  if (loaded && geometryValues(options).get('pass') === 'true' &&
+      Object.values(change).some(value => value !== undefined))
+    throw new Error('Page setup is disabled by geometry’s pass option. Remove pass in Source to change it.');
   const next = writeLatexGeometry(prefix, change, currentPaperSize);
   if ((change.margin !== undefined || change.margins !== undefined ||
     change.bindingOffset !== undefined || change.twoSided !== undefined) &&
@@ -186,7 +199,10 @@ export function setLatexGeometry(prefix: string, change: GeometryChange, current
 
 /** Read the standard class and geometry options that determine the editable page. */
 export function latexPageLayout(prefix: string, output?: LatexOutputPaper): LatexPageLayout {
-  const { layout, footSkip } = resolvePageLayout(prefix, output);
+  return editableLayout(resolvePageLayout(prefix, output));
+}
+
+function editableLayout({ layout, footSkip }: ReturnType<typeof resolvePageLayout>) {
   const { width, height, left, right, top, bottom, leading } = layout;
   // Give imported geometry with no text area enough space to edit without changing the source.
   if (!hasRoom(width - left - right)) {
@@ -200,17 +216,30 @@ export function latexPageLayout(prefix: string, output?: LatexOutputPaper): Late
   return layout;
 }
 
+/** Apply a body layout transition without changing paper media or class typography. */
+export function applyLatexLayoutChange(
+  prefix: string, initial: LatexPageLayout, current: LatexPageLayout, change: LatexLayoutChange,
+) {
+  if (change.kind === 'restore') return { ...initial };
+  if (change.kind === 'columns') return { ...current, columns: change.columns };
+  return editableLayout(resolvePageLayout(prefix, {}, { options: change.options, current, initial }));
+}
+
 /** Resolve the values shown when editing a document's margins, before adding its gutter. */
 export function latexMarginSettings(prefix: string, output?: LatexOutputPaper) {
   return resolvePageLayout(prefix, output).marginSettings;
 }
 
-function resolvePageLayout(prefix: string, output: LatexOutputPaper = {}) {
-  const { source, geometry, geometryOptions, paperSize, orientation, fontSize, classOptions, documentClass } =
+function resolvePageLayout(
+  prefix: string, output: LatexOutputPaper = {},
+  region?: { options: string[]; current: LatexPageLayout; initial: LatexPageLayout },
+) {
+  const { source, geometry, columnSeparation, geometryOptions, paperSize, orientation, fontSize, classOptions, documentClass } =
     readOptions(prefix);
   const landscape = orientation === 'landscape';
   const paper = paperSizes.get(paperSize ?? 'letterpaper')!;
   let [width, height] = landscape ? [paper[1]!, paper[0]!] : [paper[0]!, paper[1]!];
+  if (region) ({ width, height } = region.current);
   const slide = documentClass === 'beamer';
   if (slide) {
     const sizes = {
@@ -222,19 +251,21 @@ function resolvePageLayout(prefix: string, output: LatexOutputPaper = {}) {
     width = size[0] * millimeter;
     height = size[1] * millimeter;
   }
-  const sizes = geometryValues(geometryOptions);
-  const activeGeometry = geometry && sizes.get('pass') !== 'true';
-  const sideOptions = activeGeometry ? geometryOptions : [];
+  const layoutOptions = region?.options ?? geometryOptions;
+  const sizes = geometryValues(layoutOptions);
+  const activeGeometry = !!region || geometry;
+  const sideOptions = activeGeometry ? layoutOptions : [];
   const { twoSided, mirror } = geometrySides(documentClass, classOptions, sideOptions);
-  const twoColumns = sizes.has('twocolumn') ? sizes.get('twocolumn') === 'true' :
-    sizes.has('onecolumn') ? sizes.get('onecolumn') === 'false' : classOptions.includes('twocolumn');
+  const classColumns = classOptions.includes('twocolumn');
+  const columnMode = layoutOptions.map(geometryOption).findLast(([key]) => key === 'twocolumn' || key === 'onecolumn');
+  const twoColumns = columnMode ? (columnMode[0] === 'twocolumn') === (columnMode[1] === 'true') : classColumns;
   const textPoints = fontSize;
   const typography = latexTypography(textPoints, source, twoColumns);
   const { size: font, leading } = typography.text;
   // Standard Computer Modern classes set lengths using the font's quad.
   const quad = fontSize === 11 ? 10.95003 * texPoint : font * (fontSize >= 12 ? 11.74988 / 12 : 1);
   const letter = documentClass === 'letter';
-  const defaultIndent = twoColumns
+  const defaultIndent = classColumns
     ? quad
     : fontSize >= 12
       ? 1.5 * quad
@@ -244,7 +275,7 @@ function resolvePageLayout(prefix: string, output: LatexOutputPaper = {}) {
     source, quad, xHeight, letter ? 0 : defaultIndent, leading, letter ? 0.7 * quad : 0,
   );
 
-  if (activeGeometry) {
+  if (activeGeometry && !region) {
     const widthOption = latexLength(sizes.get('paperwidth'));
     const heightOption = latexLength(sizes.get('paperheight'));
     width = (landscape ? heightOption : widthOption) ?? width;
@@ -252,7 +283,7 @@ function resolvePageLayout(prefix: string, output: LatexOutputPaper = {}) {
   }
 
   const classWidths = { 8: 330, 9: 330, 10: 345, 11: 360, 12: 390, 14: 430, 17: 480, 20: 480 };
-  const classWidth = classWidths[fontSize] * texPoint * (twoColumns ? 2 : 1);
+  const classWidth = classWidths[fontSize] * texPoint * (classColumns ? 2 : 1);
   const topskip = Math.max(9, fontSize) * texPoint;
   const classLeading = leading / latexLineSpacing(source, textPoints).stretch;
   const body = Math.max(
@@ -301,13 +332,21 @@ function resolvePageLayout(prefix: string, output: LatexOutputPaper = {}) {
     width: latexLength(/\\pdfpagewidth\s*=?\s*([\d.]+\s*[a-z]+)/.exec(source)?.[1]),
     height: latexLength(/\\pdfpageheight\s*=?\s*([\d.]+\s*[a-z]+)/.exec(source)?.[1]),
   };
-  if (outputDimensions.width && outputDimensions.width > 0) {
+  if (!region && outputDimensions.width && outputDimensions.width > 0) {
     right += outputDimensions.width - width;
     width = outputDimensions.width;
   }
-  if (outputDimensions.height && outputDimensions.height > 0) {
+  if (!region && outputDimensions.height && outputDimensions.height > 0) {
     bottom += outputDimensions.height - height;
     height = outputDimensions.height;
+  }
+  let columnGap = sizes.get('columnsep');
+  if (!region) {
+    for (const command of latexCommands(prefix)) {
+      if (command.start < (columnSeparation?.start ?? 0) || command.name !== 'setlength') continue;
+      const register = argument(prefix, command.end);
+      if (register?.value === '\\columnsep') columnGap = argument(prefix, register.end)?.value;
+    }
   }
   const layout: LatexPageLayout = {
     width,
@@ -320,14 +359,15 @@ function resolvePageLayout(prefix: string, output: LatexOutputPaper = {}) {
     gap: 24,
     fontSize: font,
     leading,
-    ...(['article', 'report', 'book', 'letter'].includes(documentClass) && { typography }),
+    ...(['article', 'report', 'book', 'letter'].includes(documentClass) && { typography: region?.current.typography ?? typography }),
     firstBaseline: slide ? leading / 2 + font * 0.4 : topskip,
     footerBaseline: height - bottom + footSkip,
-    paragraphIndent: paragraphs.parindent,
-    paragraphSpacing: paragraphs.parskip,
-    paragraphShrink: Math.max(0, paragraphs.shrink),
+    paragraphIndent: region?.current.paragraphIndent ?? paragraphs.parindent,
+    paragraphSpacing: region?.current.paragraphSpacing ?? paragraphs.parskip,
+    paragraphShrink: region?.current.paragraphShrink ?? Math.max(0, paragraphs.shrink),
     columns: twoColumns ? 2 : 1,
-    columnGap: length(/\\setlength\s*\{\\columnsep\}\s*\{([^{}]*)\}/.exec(source)?.[1], quad, leading) ?? 10 * texPoint,
+    columnGap: length(columnGap, quad, leading) ?? region?.initial.columnGap ?? 10 * texPoint,
+    ...(twoSided && { twoSided: true }),
     numbered: !slide && !/\\(?:pagestyle\s*\{empty\}|pagenumbering\s*\{gobble\})/.test(source),
   };
   return {
@@ -398,6 +438,7 @@ export function paginateLatex(
   noteGap = 0,
   columns = 1,
   firstSpanHeight = 0,
+  initialFolio = 1,
 ) {
   const breaks: PageBreak[] = [];
   const breakSlots: number[] = [];
@@ -421,7 +462,7 @@ export function paginateLatex(
   const floatGap = 20 * texPoint;
   let start = 0;
   let pages = 1;
-  let folio = 1;
+  let folio = initialFolio;
   let restartOnNextSheet = false;
   let occupied = false;
   let pending: LatexBreak | undefined;
@@ -553,7 +594,7 @@ export function paginateLatex(
       continue;
     }
     if (flow?.kind === 'break') {
-      if (occupied) pending = strongerBreak(pending, flow.boundary);
+      if (occupied || flow.boundary === 'recto') pending = strongerBreak(pending, flow.boundary);
       continue;
     }
     const reset = flow?.startAt ?? (flow?.numbering ? 1 : undefined);
@@ -568,6 +609,11 @@ export function paginateLatex(
       continue;
     }
     if (occupied && before) advance(block, before);
+    else if (before === 'recto' && folio % 2 === 0 && (reset === undefined || pending === 'recto')) {
+      // A region can start on an empty even sheet after an earlier layout change.
+      rectoBlanks.add(sheetOf(pages - 1));
+      advance(block, 'recto');
+    }
     pending = flow?.after;
     if (reset !== undefined) {
       folio = reset;
@@ -610,7 +656,10 @@ export function paginateLatex(
     const sheet = sheetOf(pages - 1) + 1;
     placeWide(sheet, true);
     pages = sheet * columns + 1;
+    folio = restartOnNextSheet ? 1 : folio + 1;
+    restartOnNextSheet = false;
     while (footHeights.length < pages) footHeights.push(0);
   }
-  return { breaks, breakSlots, folioLeadIns, rectoBlanks, pages, footnotes, footHeights, wideFloats, floatSpans, shrinkages, stretches, discardedSpaces };
+  return { breaks, breakSlots, folioLeadIns, rectoBlanks, pages, footnotes, footHeights, wideFloats,
+    floatSpans, shrinkages, stretches, discardedSpaces, nextFolio: restartOnNextSheet ? 1 : folio + 1 };
 }

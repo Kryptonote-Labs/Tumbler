@@ -64,8 +64,40 @@ function geometryDeclarations(prefix: string) {
 
 export function readGeometry(prefix: string) {
   const declarations = geometryDeclarations(prefix);
-  const options = declarations.flatMap(item => item.options);
-  return { loaded: declarations.some(item => item.name !== 'geometry'), options: options.slice(options.findLastIndex(isReset) + 1) };
+  const authored = declarations.flatMap(({ start, options }) => options.map(option => ({ start, option })));
+  const effective = authored.slice(authored.findLastIndex(({ option }) => isReset(option)) + 1);
+  return {
+    loaded: declarations.some(item => item.name !== 'geometry'),
+    options: effective.map(({ option }) => option),
+    columnSeparation: effective.findLast(({ option }) => geometryOption(option)[0] === 'columnsep'),
+  };
+}
+
+export type LatexLayoutChange =
+  | { kind: 'columns'; columns: 1 | 2 }
+  | { kind: 'geometry'; options: string[] }
+  | { kind: 'restore' };
+
+/** A literal page layout command in the document body. */
+export function readLatexLayoutChange(source: string, position = 0): { change: LatexLayoutChange; end: number } | undefined {
+  const end = commandEnd(source, position);
+  switch (source.slice(position, end)) {
+    case '\\onecolumn': return { change: { kind: 'columns', columns: 1 }, end };
+    case '\\twocolumn':
+      // The optional argument has its own spanning content and is kept as authored source.
+      if (source[whitespaceEnd(source, end)] === '[') return;
+      return { change: { kind: 'columns', columns: 2 }, end };
+    case '\\restoregeometry': return { change: { kind: 'restore' }, end };
+    case '\\newgeometry': {
+      const group = groupAt(source, whitespaceEnd(source, end));
+      if (!group) return;
+      const options = splitOptions(source.slice(group.from, group.to)).filter(option => {
+        const kind = optionKind(option);
+        return kind !== 'paperSize' && kind !== 'orientation' && geometryOption(option)[0] !== 'pass';
+      });
+      return { change: { kind: 'geometry', options }, end: group.end };
+    }
+  }
 }
 
 const aliases = new Map([

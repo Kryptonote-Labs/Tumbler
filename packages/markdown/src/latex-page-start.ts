@@ -17,7 +17,7 @@ export function latexPageOpening(prefix: string) {
   const geometry = readGeometry(prefix);
   const { twoSided } = geometrySides(base, options, geometry.loaded ? geometry.options : []);
   const openRight = !options.includes('openany') && (book || options.includes('openright'));
-  return { base, options, chaptered, twoSided, chapterOnRight: chaptered && twoSided && openRight };
+  return { base, options, chaptered, twoSided, openRight, chapterOnRight: chaptered && twoSided && openRight };
 }
 
 function redefinesDoublePage(prefix: string, after = -1) {

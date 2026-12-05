@@ -2,7 +2,7 @@ import { readLatexColours, resolveLatexColour } from './latex-colour';
 import { latexDeclarations } from './latex-presentation';
 import { latexLength } from './latex-lengths';
 import { usesLatexPackage } from './latex-preamble';
-import { commandEnd, groupAt, latexCommands, lineEnd, whitespaceEnd } from "./latex-syntax";
+import { commandEnd, groupAt, latexCommands, lineEnd, whitespaceEnd, type Group } from "./latex-syntax";
 
 export type LatexTextStyle = "strong" | "em" | "sans" | "mono" | "normal";
 type Macro = { count: number; optional?: string; replacement: string };
@@ -16,7 +16,7 @@ const styles: ReadonlyMap<string, LatexTextStyle> = new Map([
   ["texttt", "mono"],
   ["textnormal", "normal"],
 ]);
-const primitiveDeclarations = new Set(['def', 'gdef']);
+const primitiveDeclarations = new Set(['def', 'gdef', 'edef', 'xdef']);
 const declarations = new Set([
   "newcommand",
   "renewcommand",
@@ -47,6 +47,62 @@ function documentArguments(signature: string) {
   if (position === signature.length && count <= 9) return { count, optional };
 }
 
+type CommandDefinition = {
+  command: string;
+  body: Group;
+  args?: { count: number; optional?: string | undefined };
+};
+
+/** Read the extent of a definition and the arguments the text interpreter can expand. */
+export function latexCommandDefinition(source: string, { name, end }: { name: string; end: number }): CommandDefinition | undefined {
+  const documentCommand = documentDeclarations.has(name);
+  const primitive = primitiveDeclarations.has(name);
+  if (!declarations.has(name) && !documentCommand && !primitive) return;
+  const declaration = whitespaceEnd(source, end + Number(source[end] === '*'));
+  const group = groupAt(source, declaration);
+  const from = group?.from ?? declaration;
+  const to = commandEnd(source, from);
+  if (to === from || (group && to !== group.to)) return;
+  const command = source.slice(from + 1, to);
+  const start = whitespaceEnd(source, group?.end ?? to);
+  if (primitive) {
+    if (group) return;
+    let position = start;
+    let count = 0;
+    while (count < 9 && source.startsWith('#' + (count + 1), position)) {
+      count++;
+      position += 2;
+    }
+    const positionalBody = groupAt(source, whitespaceEnd(source, position));
+    if (positionalBody)
+      return { command, body: positionalBody, ...((name === 'def' || name === 'gdef') && { args: { count } }) };
+
+    // A delimited parameter still has an inert body, but this interpreter cannot expand it.
+    while (position < source.length && source[position] !== '{') {
+      if (source[position] === '%') position = lineEnd(source, position) + 1;
+      else position = Math.max(position + 1, commandEnd(source, position));
+    }
+    const body = groupAt(source, position);
+    if (body) return { command, body };
+    return;
+  }
+  if (documentCommand) {
+    const signature = groupAt(source, start);
+    const body = signature && groupAt(source, whitespaceEnd(source, signature.end));
+    if (!signature || !body) return;
+    const args = documentArguments(source.slice(signature.from, signature.to));
+    return { command, body, ...(args && { args }) };
+  }
+  const arity = groupAt(source, start, '[', ']');
+  const count = arity ? Number(source.slice(arity.from, arity.to)) : 0;
+  if (!Number.isInteger(count) || count < 0 || count > 9) return;
+  const fallback = arity && count > 0 ? groupAt(source, whitespaceEnd(source, arity.end), '[', ']') : undefined;
+  const body = groupAt(source, whitespaceEnd(source, fallback?.end ?? arity?.end ?? start));
+  if (body) return {
+    command, body, args: { count, ...(fallback && { optional: source.slice(fallback.from, fallback.to) }) },
+  };
+}
+
 export function readLatexTextMacros(prefix: string) {
   const macros = new Map<string, Macro>();
   if (usesLatexPackage(prefix, 'siunitx')) {
@@ -58,61 +114,17 @@ export function readLatexTextMacros(prefix: string) {
     })) macros.set(name, { count: 0, replacement: replacement === '%' ? '\\%' : replacement });
   }
   let consumed = 0;
-  for (const { name, start, end } of latexCommands(prefix)) {
-    const documentCommand = documentDeclarations.has(name);
-    const primitive = primitiveDeclarations.has(name);
-    if (start < consumed || (!declarations.has(name) && !documentCommand && !primitive)) continue;
-    const declaration = whitespaceEnd(prefix, end + Number(prefix[end] === "*"));
-    const group = groupAt(prefix, declaration);
-    const from = group?.from ?? declaration;
-    const to = commandEnd(prefix, from);
-    if (to === from || (group && to !== group.to)) continue;
-    const command = prefix.slice(from + 1, to);
-    const argumentStart = whitespaceEnd(prefix, group?.end ?? to);
-    if (primitive) {
-      // Delimited parameters require TeX's token matching. Only read positional arguments.
-      let argument = argumentStart;
-      let count = 0;
-      while (count < 9 && prefix.startsWith('#' + (count + 1), argument)) {
-        count++;
-        argument += 2;
-      }
-      const body = groupAt(prefix, whitespaceEnd(prefix, argument));
-      if (group || !body) continue;
-      consumed = body.end;
-      macros.set(command, { count, replacement: prefix.slice(body.from, body.to) });
-      continue;
-    }
-    if (documentCommand) {
-      const signature = groupAt(prefix, argumentStart);
-      const body = signature && groupAt(prefix, whitespaceEnd(prefix, signature.end));
-      if (!signature || !body) continue;
-      consumed = body.end;
-      const args = documentArguments(prefix.slice(signature.from, signature.to));
-      if (!args || (name === 'ProvideDocumentCommand' && (macros.has(command) || styles.has(command))))
-        continue;
-      macros.set(command, {
-        count: args.count,
-        ...(args.optional !== undefined && { optional: args.optional }),
-        replacement: prefix.slice(body.from, body.to),
-      });
-      continue;
-    }
-    const arity = groupAt(prefix, argumentStart, "[", "]");
-    const count = arity ? Number(prefix.slice(arity.from, arity.to)) : 0;
-    if (!Number.isInteger(count) || count < 0 || count > 9) continue;
-    const fallback =
-      arity && count > 0 ? groupAt(prefix, whitespaceEnd(prefix, arity.end), "[", "]") : undefined;
-    const body = groupAt(
-      prefix,
-      whitespaceEnd(prefix, fallback?.end ?? arity?.end ?? group?.end ?? to),
-    );
-    if (!body) continue;
+  for (const token of latexCommands(prefix)) {
+    if (token.start < consumed) continue;
+    const definition = latexCommandDefinition(prefix, token);
+    if (!definition) continue;
+    const { command, body, args } = definition;
     consumed = body.end;
-    if (name === "providecommand" && (macros.has(command) || styles.has(command))) continue;
+    if (!args || ((token.name === 'providecommand' || token.name === 'ProvideDocumentCommand') &&
+        (macros.has(command) || styles.has(command)))) continue;
     macros.set(command, {
-      count,
-      ...(fallback && { optional: prefix.slice(fallback.from, fallback.to) }),
+      count: args.count,
+      ...(args.optional !== undefined && { optional: args.optional }),
       replacement: prefix.slice(body.from, body.to),
     });
   }
