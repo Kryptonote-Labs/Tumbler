@@ -150,6 +150,19 @@ export function documentBody(source: string) {
 export type LatexCommandScope = Readonly<{ kind: string; parent?: LatexCommandScope }>;
 type SourceCommand = { name: string; start: number; end: number; scope?: LatexCommandScope };
 
+function letAssignmentEnd(source: string, after: number) {
+  const next = (position: number) => {
+    let start = whitespaceEnd(source, position);
+    while (source[start] === '%') start = whitespaceEnd(source, lineEnd(source, start) + 1);
+    return start;
+  };
+  const tokenEnd = (start: number) => Math.max(commandEnd(source, start), start + 1);
+  const target = next(after);
+  let value = next(tokenEnd(target));
+  if (source[value] === '=') value = next(value + 1);
+  return tokenEnd(value);
+}
+
 /** Visit literal commands, skipping comments and verbatim regions. Nested scans retain TeX group scopes. */
 export function* latexCommands(source: string, { nested = false, skip }: {
   nested?: boolean;
@@ -189,6 +202,11 @@ export function* latexCommands(source: string, { nested = false, skip }: {
         else if (name === 'egroup') leave('brace');
       }
       yield { name, start, end, ...(scope && { scope }) };
+      if (nested && name === 'let') {
+        // The assigned token is read without executing it, even if it opens a group.
+        start = letAssignmentEnd(source, end);
+        continue;
+      }
       if (tag?.kind === 'begin' && verbatimEnvironments.has(tag.name)) {
         start = environmentAt(source, start)?.end ?? source.length;
         continue;

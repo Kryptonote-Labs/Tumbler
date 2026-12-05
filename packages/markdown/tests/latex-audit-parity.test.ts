@@ -255,6 +255,7 @@ test('the placed position of a wide figure does not affect the next region’s b
 });
 
 test.each([
+  ['brace group', '{', '}'],
   ['explicit group', raw`\begingroup`, raw`\endgroup`],
   ['environment', raw`\begin{center}`, raw`\end{center}`],
 ])('caption references end at the containing %s', (_name, open, close) => {
@@ -263,6 +264,8 @@ test.each([
 \begin{figure}
 \newcommand{\OpenGroup}{\begingroup}
 ${open}
+\let\AliasToGroup= % The assigned control sequence is not executed here.
+  \begingroup
 \caption{Grouped}\label{inside}
 ${close}
 \label{outside}
