@@ -10,7 +10,7 @@ import { latexRomanNumber } from './latex-number-format';
 import { latexItemLabel, latexListOptions } from './latex-list';
 import { readLatexBookMatter, readLatexClass } from './latex-flow';
 import type { Node } from 'prosemirror-model';
-import { argument, commandEnd, environmentAt, groupAt, latexCommands, lineEnd, whitespaceEnd } from './latex-syntax';
+import { argument, commandEnd, environmentAt, groupAt, latexCommands, lineEnd, whitespaceEnd, type LatexCommandScope } from './latex-syntax';
 
 export type LatexNumbering = {
   /** Heading positions and the number LaTeX prints, such as `2.1`, `A` or `I` for a part. */
@@ -42,14 +42,14 @@ const subfloats = /\\begin\s*\{(subfigure|subtable)\}[\s\S]*?\\end\s*\{\1\}/g;
 const numberedEquation = /^\\begin\s*\{(equation|align|gather)\}$/;
 const alph = (value: number) => (value > 0 && value <= 26 ? String.fromCharCode(64 + value) : '?');
 
-function* numberingCommands(source: string) {
-  let consumed = 0;
-  for (const command of latexCommands(source, { nested: true })) {
-    if (command.start < consumed) continue;
-    const definition = latexCommandDefinition(source, command);
-    if (definition) consumed = definition.body.end;
-    else yield command;
-  }
+function numberingCommands(source: string) {
+  return latexCommands(source, { nested: true, skip: command => latexCommandDefinition(source, command)?.body.end });
+}
+
+function withinScope(scope: LatexCommandScope | undefined, owner: LatexCommandScope) {
+  for (let group = scope; group; group = group.parent)
+    if (group === owner) return true;
+  return false;
 }
 
 const listFormats = ['arabic', 'alph', 'roman', 'Alph'] as const;
@@ -401,9 +401,13 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         environment === 'table' || environment === 'longtable' ? 'table' : undefined;
       if (kind) {
         const body = source.replace(subfloats, '');
-        const captions: { end: number; number: string }[] = [];
+        const captions: { scope: LatexCommandScope | undefined; number: string }[] = [];
         for (const command of numberingCommands(body)) {
-          while (captions.length && command.start >= captions.at(-1)!.end) captions.pop();
+          let scope = captions.at(-1)?.scope;
+          while (scope && !withinScope(command.scope, scope)) {
+            captions.pop();
+            scope = captions.at(-1)?.scope;
+          }
           if (command.name === 'label') {
             const caption = captions.at(-1);
             if (caption) recordLabel(body, command.end, caption.number, kind);
@@ -412,8 +416,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
           }
           if (command.name !== 'caption' || body[whitespaceEnd(body, command.end)] === '*') continue;
           const number = within(++floatCount[kind]);
-          const group = command.groupStart === undefined ? undefined : groupAt(body, command.groupStart);
-          captions.push({ end: group?.end ?? body.length, number });
+          captions.push({ scope: command.scope, number });
           if (!result.floats.has(position)) {
             result.floats.set(position, { kind, number });
             const panels = readLatexSubfigures(source).filter(panel => panel.caption);

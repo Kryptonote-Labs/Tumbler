@@ -147,18 +147,28 @@ export function documentBody(source: string) {
 }
 
 
-/** Visit literal commands, skipping comments and verbatim regions. */
-export function* latexCommands(source: string, { nested = false } = {}) {
-  const groups: number[] = [];
+export type LatexCommandScope = Readonly<{ kind: string; parent?: LatexCommandScope }>;
+type SourceCommand = { name: string; start: number; end: number; scope?: LatexCommandScope };
+
+/** Visit literal commands, skipping comments and verbatim regions. Nested scans retain TeX group scopes. */
+export function* latexCommands(source: string, { nested = false, skip }: {
+  nested?: boolean;
+  skip?: (command: SourceCommand) => number | undefined;
+} = {}): Generator<SourceCommand> {
+  let scope: LatexCommandScope | undefined;
+  const enter = (kind: string) => { scope = { kind, ...(scope && { parent: scope }) }; };
+  const leave = (kind: string) => { if (scope?.kind === kind) scope = scope.parent; };
   for (let start = 0; start < source.length;) {
     const character = source[start];
     if (character === '%') {
       start = lineEnd(source, start) + 1;
     } else if (character === '{') {
-      if (nested) groups.push(start++);
-      else start = groupAt(source, start)?.end ?? source.length;
+      if (nested) {
+        enter('brace');
+        start++;
+      } else start = groupAt(source, start)?.end ?? source.length;
     } else if (character === '}' && nested) {
-      groups.pop();
+      leave('brace');
       start++;
     } else if (character === '\\') {
       const end = commandEnd(source, start);
@@ -167,12 +177,28 @@ export function* latexCommands(source: string, { nested = false } = {}) {
         start = verbatimEnd(source, end);
         continue;
       }
-      const groupStart = groups.at(-1);
-      yield { name, start, end, ...(groupStart !== undefined && { groupStart }) };
-      const tag = name === 'begin' ? environmentTag(source, start) : undefined;
-      start = tag && verbatimEnvironments.has(tag.name)
-        ? (environmentAt(source, start)?.end ?? source.length)
-        : end;
+      const after = skip?.({ name, start, end });
+      if (after !== undefined && after >= end) {
+        start = after;
+        continue;
+      }
+      const tag = name === 'begin' || (nested && name === 'end') ? environmentTag(source, start) : undefined;
+      if (nested) {
+        if (tag?.kind === 'end') leave('environment:' + tag.name);
+        else if (name === 'endgroup') leave('group');
+        else if (name === 'egroup') leave('brace');
+      }
+      yield { name, start, end, ...(scope && { scope }) };
+      if (tag?.kind === 'begin' && verbatimEnvironments.has(tag.name)) {
+        start = environmentAt(source, start)?.end ?? source.length;
+        continue;
+      }
+      if (nested) {
+        if (tag?.kind === 'begin') enter('environment:' + tag.name);
+        else if (name === 'begingroup') enter('group');
+        else if (name === 'bgroup') enter('brace');
+      }
+      start = end;
     } else {
       start++;
     }

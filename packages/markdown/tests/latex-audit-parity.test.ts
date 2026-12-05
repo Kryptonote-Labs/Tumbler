@@ -253,3 +253,20 @@ test('the placed position of a wide figure does not affect the next region’s b
   ], initial);
   expect(plan(2500)).toEqual(plan(0));
 });
+
+test.each([
+  ['explicit group', raw`\begingroup`, raw`\endgroup`],
+  ['environment', raw`\begin{center}`, raw`\end{center}`],
+])('caption references end at the containing %s', (_name, open, close) => {
+  const source = document(raw`\section{One}
+\section{Two}
+\begin{figure}
+\newcommand{\OpenGroup}{\begingroup}
+${open}
+\caption{Grouped}\label{inside}
+${close}
+\label{outside}
+\end{figure}`);
+  const labels = latexNumbering(parseLatex(source))!.labels;
+  expect(Object.fromEntries(labels)).toEqual({ inside: '1', outside: '2' });
+});
