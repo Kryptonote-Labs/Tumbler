@@ -64,8 +64,9 @@ function geometryDeclarations(prefix: string) {
 
 export function readGeometry(prefix: string) {
   const declarations = geometryDeclarations(prefix);
+  const load = declarations.find(item => item.name !== 'geometry');
   const options = declarations.flatMap(item => item.options);
-  return { loaded: declarations.some(item => item.name !== 'geometry'), options: options.slice(options.findLastIndex(isReset) + 1) };
+  return { loaded: !!load, loadAt: load?.start, options: options.slice(options.findLastIndex(isReset) + 1) };
 }
 
 export type LatexLayoutChange =
@@ -88,7 +89,7 @@ export function readLatexLayoutChange(source: string, position = 0): { change: L
       if (!group) return;
       const options = splitOptions(source.slice(group.from, group.to)).filter(option => {
         const kind = optionKind(option);
-        return kind !== 'paperSize' && kind !== 'orientation';
+        return kind !== 'paperSize' && kind !== 'orientation' && geometryOption(option)[0] !== 'pass';
       });
       return { change: { kind: 'geometry', options }, end: group.end };
     }

@@ -58,6 +58,12 @@ test('list labels follow the selected item and minipage footnotes use a fresh co
 \item \label{item:outer} First.
 \begin{enumerate}
 \item \label{item:inner} Nested.
+\begin{enumerate}
+\item \label{item:third} Third level.
+\begin{enumerate}
+\item \label{item:fourth} Fourth level.
+\end{enumerate}
+\end{enumerate}
 \end{enumerate}
 \item \label{item:next} Second.
 \end{enumerate}
@@ -68,7 +74,7 @@ Local note\footnote{Inside}.
 Text\footnote{After}.`);
   const numbers = latexNumbering(parseLatex(source))!;
   expect(Object.fromEntries(numbers.labels)).toEqual({
-    'item:outer': '1', 'item:inner': '1a', 'item:next': '2',
+    'item:outer': '1', 'item:inner': '1a', 'item:third': '1(a)i', 'item:fourth': '1(a)iA', 'item:next': '2',
   });
   expect([...numbers.footnotes.values()]).toEqual(['1', 'a', '2']);
 });
@@ -148,4 +154,68 @@ Restored.
   });
   for (const paper of plan.papers)
     expect(paper.paragraphIndent / (96 / 72.27)).toBeCloseTo(10, 3);
+});
+
+test('new geometry resets the current columns to the class defaults and applies its own separation', () => {
+  const source = document(raw`Opening.
+
+\twocolumn
+Two columns.
+
+\newgeometry{margin=2in,columnsep=30pt,pass}
+One column.
+
+\restoregeometry
+Restored.`, raw`\usepackage[margin=1in,columnsep=20pt]{geometry}`);
+  const model = parseLatex(source);
+  const initial = latexPageLayout(model.attrs.prefix);
+  const papers = [...latexFlow(model, initial).values()].flatMap(effect =>
+    effect.kind === 'break' && effect.layout ? [effect.layout] : []);
+  expect(papers.map(paper => paper.columns)).toEqual([2, 1, 1]);
+  expect(papers.map(paper => Math.round(paper.columnGap / (96 / 72.27)))).toEqual([20, 30, 20]);
+  expect(papers.map(paper => paper.left)).toEqual([96, 192, 96]);
+});
+
+test('grouped captions and equation labels still set their reference values', () => {
+  const source = document(raw`\begin{figure}
+{\small\caption{First}\label{grouped}}
+\end{figure}
+\begin{figure}
+\caption{Second}\label{plain}
+\end{figure}
+\begin{align}
+a&=1{\label{groupedeq}}\\
+b&=2\label{plaineq}
+\end{align}`, raw`\usepackage{amsmath}`);
+  expect(Object.fromEntries(latexNumbering(parseLatex(source))!.labels)).toEqual({
+    grouped: '1', plain: '2', groupedeq: '1', plaineq: '2',
+  });
+});
+
+test.each([
+  ['chapter', raw`\chapter{Second}`],
+  ['explicit break', raw`\cleardoublepage
+Second paragraph.`],
+])('%s at the start of a geometry region still opens on the next recto', (_name, second) => {
+  const source = raw`\documentclass{book}
+\usepackage[margin=1in]{geometry}
+\begin{document}
+\chapter{First}
+First paragraph.
+
+\newgeometry{margin=2in}
+${second}
+\end{document}`;
+  const model = parseLatex(source);
+  const initial = latexPageLayout(model.attrs.prefix);
+  const flow = latexFlow(model, initial);
+  const at = latexPageRegions(flow, initial);
+  const blocks: LatexRegionBlock[] = [];
+  model.forEach((_node, position, index) => {
+    const effect = flow.get(position);
+    blocks.push({ position, top: index * 18, bottom: index * 18 + 12, ...(effect && { flow: effect }), paper: at(position) });
+  });
+  const plan = paginateLatexRegions(blocks, initial);
+  expect(plan.pages).toBe(3);
+  expect([...plan.rectoBlanks]).toEqual([1]);
 });

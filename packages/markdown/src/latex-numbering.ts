@@ -218,7 +218,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
   };
   const within = (count: number) => (chapters ? value('chapter') + '.' + count : String(count));
   const labelsIn = (source: string, text: string, kind: string) => {
-    for (const command of latexCommands(source)) {
+    for (const command of latexCommands(source, { nested: true })) {
       if (command.name !== 'label') continue;
       const key = argument(source, command.end)?.value;
       if (!key) continue;
@@ -246,8 +246,11 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       const list = lists.at(-1);
       if (list && latexItemLabel(String(node.attrs.open ?? '')) === undefined) {
         list.count++;
+        const labels = lists.map(({ count, format }) => listNumber(count, format));
+        // The standard classes wrap the second counter when referencing the third or fourth level.
+        if (labels.length >= 3) labels[1] = '(' + labels[1] + ')';
         current = {
-          number: lists.map(({ count, format }) => listNumber(count, format)).join(''),
+          number: labels.join(''),
           type: 'enum' + latexRomanNumber(lists.length).toLowerCase(),
         };
       }
@@ -314,7 +317,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       const environment = numberedEquation.exec(open)?.[1];
       const rows = environment === 'equation' ? [source] : latexEquationRows(source);
       const numbers = rows.map((row) => {
-        const commands = [...latexCommands(row)];
+        const commands = [...latexCommands(row, { nested: true })];
         const tag = commands.find(({ name }) => name === 'tag');
         if (tag) {
           const at = whitespaceEnd(row, tag.end);
@@ -387,7 +390,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         environment === 'table' || environment === 'longtable' ? 'table' : undefined;
       if (kind) {
         const body = source.replace(subfloats, '');
-        const captions = [...latexCommands(body)].filter(({ name, end }) =>
+        const captions = [...latexCommands(body, { nested: true })].filter(({ name, end }) =>
           name === 'caption' && body[whitespaceEnd(body, end)] !== '*');
         for (const [index, match] of captions.entries()) {
           const number = within(++floatCount[kind]);

@@ -65,7 +65,7 @@ export function latexLandscapeLayout(portrait: LatexPageLayout): LatexPageLayout
 function readOptions(prefix: string) {
   const source = prefix.replace(/(?<!\\)%[^\n]*/g, '');
   const { name: documentClass, options: classOptions } = readLatexClass(prefix);
-  const { loaded, options } = readGeometry(prefix);
+  const { loaded, loadAt, options } = readGeometry(prefix);
   const geometry = loaded && geometryValues(options).get('pass') !== 'true';
   const geometryOptions = geometry ? options : [];
   let paperSize: string | undefined;
@@ -81,6 +81,7 @@ function readOptions(prefix: string) {
   return {
     source,
     geometry,
+    geometryLoadAt: loadAt,
     geometryOptions,
     paperSize,
     orientation,
@@ -232,7 +233,7 @@ function resolvePageLayout(
   prefix: string, output: LatexOutputPaper = {},
   region?: { options: string[]; current: LatexPageLayout },
 ) {
-  const { source, geometry, geometryOptions, paperSize, orientation, fontSize, classOptions, documentClass } =
+  const { source, geometry, geometryLoadAt, geometryOptions, paperSize, orientation, fontSize, classOptions, documentClass } =
     readOptions(prefix);
   const landscape = orientation === 'landscape';
   const paper = paperSizes.get(paperSize ?? 'letterpaper')!;
@@ -251,13 +252,12 @@ function resolvePageLayout(
   }
   const layoutOptions = region?.options ?? geometryOptions;
   const sizes = geometryValues(layoutOptions);
-  const activeGeometry = region ? sizes.get('pass') !== 'true' : geometry;
+  const activeGeometry = !!region || geometry;
   const sideOptions = activeGeometry ? layoutOptions : [];
   const { twoSided, mirror } = geometrySides(documentClass, classOptions, sideOptions);
   const classColumns = classOptions.includes('twocolumn');
-  const twoColumns = sizes.has('twocolumn') ? sizes.get('twocolumn') === 'true' :
-    sizes.has('onecolumn') ? sizes.get('onecolumn') === 'false' :
-    region ? region.current.columns === 2 : classColumns;
+  const columnMode = layoutOptions.map(geometryOption).findLast(([key]) => key === 'twocolumn' || key === 'onecolumn');
+  const twoColumns = columnMode ? (columnMode[0] === 'twocolumn') === (columnMode[1] === 'true') : classColumns;
   const textPoints = fontSize;
   const typography = latexTypography(textPoints, source, twoColumns);
   const { size: font, leading } = typography.text;
@@ -339,6 +339,16 @@ function resolvePageLayout(
     bottom += outputDimensions.height - height;
     height = outputDimensions.height;
   }
+  const explicitColumnGap = (input: string) =>
+    [...input.matchAll(/\\setlength\s*\{\\columnsep\}\s*\{([^{}]*)\}/g)].at(-1)?.[1];
+  const originalColumnGap = geometryLoadAt === undefined ? undefined : explicitColumnGap(
+    prefix.slice(0, geometryLoadAt).replace(/(?<!\\)%[^\n]*/g, ''),
+  );
+  const columnGap = region
+    ? sizes.get('columnsep') ?? originalColumnGap
+    : geometryLoadAt === undefined ? explicitColumnGap(source) :
+      explicitColumnGap(prefix.slice(geometryLoadAt).replace(/(?<!\\)%[^\n]*/g, '')) ??
+        sizes.get('columnsep') ?? originalColumnGap;
   const layout: LatexPageLayout = {
     width,
     height,
@@ -357,7 +367,7 @@ function resolvePageLayout(
     paragraphSpacing: region?.current.paragraphSpacing ?? paragraphs.parskip,
     paragraphShrink: region?.current.paragraphShrink ?? Math.max(0, paragraphs.shrink),
     columns: twoColumns ? 2 : 1,
-    columnGap: length(/\\setlength\s*\{\\columnsep\}\s*\{([^{}]*)\}/.exec(source)?.[1], quad, leading) ?? 10 * texPoint,
+    columnGap: length(columnGap, quad, leading) ?? 10 * texPoint,
     numbered: !slide && !/\\(?:pagestyle\s*\{empty\}|pagenumbering\s*\{gobble\})/.test(source),
   };
   return {
@@ -584,7 +594,7 @@ export function paginateLatex(
       continue;
     }
     if (flow?.kind === 'break') {
-      if (occupied) pending = strongerBreak(pending, flow.boundary);
+      if (occupied || flow.boundary === 'recto') pending = strongerBreak(pending, flow.boundary);
       continue;
     }
     const reset = flow?.startAt ?? (flow?.numbering ? 1 : undefined);
@@ -599,6 +609,11 @@ export function paginateLatex(
       continue;
     }
     if (occupied && before) advance(block, before);
+    else if (before === 'recto' && folio % 2 === 0 && (reset === undefined || pending === 'recto')) {
+      // A region can start on an empty even sheet after an earlier layout change.
+      rectoBlanks.add(sheetOf(pages - 1));
+      advance(block, 'recto');
+    }
     pending = flow?.after;
     if (reset !== undefined) {
       folio = reset;
