@@ -64,9 +64,13 @@ function geometryDeclarations(prefix: string) {
 
 export function readGeometry(prefix: string) {
   const declarations = geometryDeclarations(prefix);
-  const load = declarations.find(item => item.name !== 'geometry');
-  const options = declarations.flatMap(item => item.options);
-  return { loaded: !!load, loadAt: load?.start, options: options.slice(options.findLastIndex(isReset) + 1) };
+  const authored = declarations.flatMap(({ start, options }) => options.map(option => ({ start, option })));
+  const effective = authored.slice(authored.findLastIndex(({ option }) => isReset(option)) + 1);
+  return {
+    loaded: declarations.some(item => item.name !== 'geometry'),
+    options: effective.map(({ option }) => option),
+    columnSeparation: effective.findLast(({ option }) => geometryOption(option)[0] === 'columnsep'),
+  };
 }
 
 export type LatexLayoutChange =

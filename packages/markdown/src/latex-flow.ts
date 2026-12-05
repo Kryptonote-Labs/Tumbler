@@ -147,7 +147,7 @@ export function readLatexPageDirective(source: string, position = 0) {
  * explicit break commands. The measured layout and edit history remain independent. */
 export function latexFlow(document: Node, initialLayout?: LatexPageLayout): ReadonlyMap<number, LatexBlockFlow> {
   const prefix = latexEffectivePrefix(document);
-  const { base: name, options, chaptered: chapters, twoSided: recto, chapterOnRight } = latexPageOpening(prefix);
+  const { base: name, options, chaptered: chapters, openRight } = latexPageOpening(prefix);
   const macros = readLatexTextMacros(prefix);
   const customTitle = latexCustomTitlePage(prefix, macros);
   const titled = readLatexTitledEnvironments(prefix, macros);
@@ -155,13 +155,12 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
   let layout = initial;
   const geometryLoaded = readGeometry(prefix).loaded;
   const standard = chapters || name === 'article';
-  const chapterBoundary: LatexBreak = chapterOnRight ? 'recto' : 'page';
   const titleOption = options.findLast(
     (option) => option === 'titlepage' || option === 'notitlepage',
   );
   const titlePage = standard && (titleOption ? titleOption === 'titlepage' : chapters);
   const flow = new Map<number, LatexBlockFlow>();
-  const bounded: { node: Node; position: number; before?: LatexBreak | undefined; after?: LatexBreak | undefined; title?: true }[] = [];
+  const bounded: { node: Node; position: number; before?: LatexBreak | undefined; after?: LatexBreak | undefined; title?: { restartAfter: boolean } }[] = [];
   let titlePrinted = false;
   let numbering: LatexPageNumberFormat | undefined;
   let startAt: number | undefined;
@@ -200,9 +199,11 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
     }
   }
   const boundary = (value: 'page' | 'recto' | undefined) =>
-    value === 'recto' && !recto ? 'page' : value;
+    value === 'recto' && !layout.twoSided ? 'page' : value;
 
   document.descendants((node, position, parent) => {
+    const recto = !!layout.twoSided;
+    const chapterBoundary: LatexBreak = recto && openRight ? 'recto' : 'page';
     if (node.type.name === 'latex_include' && /^\\include\b/.test(node.attrs.open ?? ''))
       bounded.push({ node, position, before: 'page', after: 'page' });
     if (node.type.name === 'blockquote') {
@@ -215,7 +216,7 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
         node, position, before: explicit ?? boundary(environment.before), after: boundary(environment.after),
       });
       else if (titlePage && group === 'abstract' && name !== 'book')
-        bounded.push({ node, position, before: explicit ?? 'page', after: 'page', title: true });
+        bounded.push({ node, position, before: explicit ?? 'page', after: 'page', title: { restartAfter: !recto } });
       else if (group === 'abstract' && (explicit || (name === 'book' && hasStandardBookAbstract(prefix))))
         bounded.push({ node, position, before: explicit ?? 'page' });
     }
@@ -415,7 +416,7 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
       start?.kind === 'content' && start.before === 'recto' ? 'recto' : before });
     if (title) flow.set(first, {
       ...flow.get(first), kind: 'content', startAt: 1, pageStyle: 'empty',
-      folio: { visible: false, restartAfter: !recto },
+      folio: { visible: false, restartAfter: title.restartAfter },
     });
     const end = flow.get(last);
     if (after) flow.set(last, { ...end, kind: 'content', after:

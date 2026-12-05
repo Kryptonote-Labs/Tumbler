@@ -54,24 +54,28 @@ export function paginateLatexRegions(blocks: LatexRegionBlock[], portrait: Latex
   let initialTop = portrait.top;
   let inserted = 0;
   let nextFolio = 1;
+  let lastBodyBottom = 0;
   for (const group of groups) {
     if (groups.length > 1 && group.every(block => block.flow && block.flow.kind !== 'content')) continue;
     const first = group[0]!;
+    const body = group.filter(block => !block.flow || (block.flow.kind === 'content' && !block.flow.wideFloat));
+    const top = body[0]?.top ?? lastBodyBottom;
+    lastBodyBottom = body.at(-1)?.bottom ?? top;
     const base = first.paper ?? portrait;
     const paper = first.landscape === undefined ? base : latexLandscapeLayout(base);
     const pageOffset = papers.length;
     const slotOffset = slots.length;
     if (!pageOffset) initialTop = paper.top;
     if (pageOffset) {
-      const height = Math.max(0, pageTop + paper.top - initialTop - first.top - inserted);
+      const height = Math.max(0, pageTop + paper.top - initialTop - top - inserted);
       breaks.push({ position: first.landscape ?? first.position, height });
       breakSlots.push(slotOffset);
       inserted += height;
     }
     const move = <T extends PageLine>(line: T): T => ({
       ...line,
-      top: line.top - first.top,
-      bottom: line.bottom - first.top,
+      top: line.top - top,
+      bottom: line.bottom - top,
     });
     const plan = paginateLatex(
       group.map((block) => {

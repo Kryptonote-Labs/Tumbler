@@ -149,12 +149,17 @@ export function documentBody(source: string) {
 
 /** Visit literal commands, skipping comments and verbatim regions. */
 export function* latexCommands(source: string, { nested = false } = {}) {
+  const groups: number[] = [];
   for (let start = 0; start < source.length;) {
     const character = source[start];
     if (character === '%') {
       start = lineEnd(source, start) + 1;
-    } else if (character === '{' && !nested) {
-      start = groupAt(source, start)?.end ?? source.length;
+    } else if (character === '{') {
+      if (nested) groups.push(start++);
+      else start = groupAt(source, start)?.end ?? source.length;
+    } else if (character === '}' && nested) {
+      groups.pop();
+      start++;
     } else if (character === '\\') {
       const end = commandEnd(source, start);
       const name = source.slice(start + 1, end);
@@ -162,7 +167,8 @@ export function* latexCommands(source: string, { nested = false } = {}) {
         start = verbatimEnd(source, end);
         continue;
       }
-      yield { name, start, end };
+      const groupStart = groups.at(-1);
+      yield { name, start, end, ...(groupStart !== undefined && { groupStart }) };
       const tag = name === 'begin' ? environmentTag(source, start) : undefined;
       start = tag && verbatimEnvironments.has(tag.name)
         ? (environmentAt(source, start)?.end ?? source.length)

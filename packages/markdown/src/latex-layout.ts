@@ -4,7 +4,7 @@ import { latexBaseClass, latexBaseSize, readLatexClass } from './latex-class';
 import { latexTypography, texPoint, type LatexTypography } from './latex-typography';
 import { latexLength } from './latex-lengths';
 import { latexDriverUsesClassPaper } from './latex-preamble';
-import { commandEnd, groupAt } from './latex-syntax';
+import { argument, commandEnd, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
 import { geometryOption, geometrySides, hasExplicitMargins, latexPaperSizes as paperSizes, readGeometry, writeLatexGeometry, type GeometryChange, type LatexLayoutChange } from './latex-geometry';
 import { geometryValues, marginValue, physicalGeometry } from './latex-geometry-layout';
 import { withLatexEmptyVersos } from './latex-page-start';
@@ -30,6 +30,7 @@ export type LatexPageLayout = {
   paragraphSpacing: number;
   paragraphShrink: number;
   numbered: boolean;
+  twoSided?: true;
   columns: 1 | 2;
   columnGap: number;
   rotated?: true;
@@ -65,7 +66,7 @@ export function latexLandscapeLayout(portrait: LatexPageLayout): LatexPageLayout
 function readOptions(prefix: string) {
   const source = prefix.replace(/(?<!\\)%[^\n]*/g, '');
   const { name: documentClass, options: classOptions } = readLatexClass(prefix);
-  const { loaded, loadAt, options } = readGeometry(prefix);
+  const { loaded, columnSeparation, options } = readGeometry(prefix);
   const geometry = loaded && geometryValues(options).get('pass') !== 'true';
   const geometryOptions = geometry ? options : [];
   let paperSize: string | undefined;
@@ -81,7 +82,7 @@ function readOptions(prefix: string) {
   return {
     source,
     geometry,
-    geometryLoadAt: loadAt,
+    columnSeparation: geometry ? columnSeparation : undefined,
     geometryOptions,
     paperSize,
     orientation,
@@ -221,7 +222,7 @@ export function applyLatexLayoutChange(
 ) {
   if (change.kind === 'restore') return { ...initial };
   if (change.kind === 'columns') return { ...current, columns: change.columns };
-  return editableLayout(resolvePageLayout(prefix, {}, { options: change.options, current }));
+  return editableLayout(resolvePageLayout(prefix, {}, { options: change.options, current, initial }));
 }
 
 /** Resolve the values shown when editing a document's margins, before adding its gutter. */
@@ -231,9 +232,9 @@ export function latexMarginSettings(prefix: string, output?: LatexOutputPaper) {
 
 function resolvePageLayout(
   prefix: string, output: LatexOutputPaper = {},
-  region?: { options: string[]; current: LatexPageLayout },
+  region?: { options: string[]; current: LatexPageLayout; initial: LatexPageLayout },
 ) {
-  const { source, geometry, geometryLoadAt, geometryOptions, paperSize, orientation, fontSize, classOptions, documentClass } =
+  const { source, geometry, columnSeparation, geometryOptions, paperSize, orientation, fontSize, classOptions, documentClass } =
     readOptions(prefix);
   const landscape = orientation === 'landscape';
   const paper = paperSizes.get(paperSize ?? 'letterpaper')!;
@@ -339,16 +340,14 @@ function resolvePageLayout(
     bottom += outputDimensions.height - height;
     height = outputDimensions.height;
   }
-  const explicitColumnGap = (input: string) =>
-    [...input.matchAll(/\\setlength\s*\{\\columnsep\}\s*\{([^{}]*)\}/g)].at(-1)?.[1];
-  const originalColumnGap = geometryLoadAt === undefined ? undefined : explicitColumnGap(
-    prefix.slice(0, geometryLoadAt).replace(/(?<!\\)%[^\n]*/g, ''),
-  );
-  const columnGap = region
-    ? sizes.get('columnsep') ?? originalColumnGap
-    : geometryLoadAt === undefined ? explicitColumnGap(source) :
-      explicitColumnGap(prefix.slice(geometryLoadAt).replace(/(?<!\\)%[^\n]*/g, '')) ??
-        sizes.get('columnsep') ?? originalColumnGap;
+  let columnGap = sizes.get('columnsep');
+  if (!region) {
+    for (const command of latexCommands(prefix)) {
+      if (command.start < (columnSeparation?.start ?? 0) || command.name !== 'setlength') continue;
+      const register = argument(prefix, command.end);
+      if (register?.value === '\\columnsep') columnGap = argument(prefix, register.end)?.value;
+    }
+  }
   const layout: LatexPageLayout = {
     width,
     height,
@@ -367,7 +366,8 @@ function resolvePageLayout(
     paragraphSpacing: region?.current.paragraphSpacing ?? paragraphs.parskip,
     paragraphShrink: region?.current.paragraphShrink ?? Math.max(0, paragraphs.shrink),
     columns: twoColumns ? 2 : 1,
-    columnGap: length(columnGap, quad, leading) ?? 10 * texPoint,
+    columnGap: length(columnGap, quad, leading) ?? region?.initial.columnGap ?? 10 * texPoint,
+    ...(twoSided && { twoSided: true }),
     numbered: !slide && !/\\(?:pagestyle\s*\{empty\}|pagenumbering\s*\{gobble\})/.test(source),
   };
   return {

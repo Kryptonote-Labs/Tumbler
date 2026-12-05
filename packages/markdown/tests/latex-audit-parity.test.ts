@@ -10,6 +10,18 @@ const article = raw`\documentclass{article}`;
 const document = (body: string, packages = '') =>
   [article, packages, raw`\begin{document}`, body, raw`\end{document}`].join('\n');
 
+function measuredRegionPlan(model: ReturnType<typeof parseLatex>) {
+  const initial = latexPageLayout(model.attrs.prefix);
+  const flow = latexFlow(model, initial);
+  const at = latexPageRegions(flow, initial);
+  const blocks: LatexRegionBlock[] = [];
+  model.forEach((_node, position, index) => {
+    const effect = flow.get(position);
+    blocks.push({ position, top: index * 18, bottom: index * 18 + 12, ...(effect && { flow: effect }), paper: at(position) });
+  });
+  return paginateLatexRegions(blocks, initial);
+}
+
 test('deleting a table column updates partial rules above rows and after the last row', () => {
   const source = raw`\begin{tabular}{lll}
 A & B & C \\
@@ -135,15 +147,7 @@ One narrow column.
 Restored.
 \end{document}`;
   const model = parseLatex(source);
-  const base = latexPageLayout(model.attrs.prefix);
-  const flow = latexFlow(model, base);
-  const blocks: LatexRegionBlock[] = [];
-  const at = latexPageRegions(flow, base);
-  model.forEach((_node, position, index) => {
-    const effect = flow.get(position);
-    blocks.push({ position, top: index * 18, bottom: index * 18 + 12, ...(effect && { flow: effect }), paper: at(position) });
-  });
-  const plan = paginateLatexRegions(blocks, base);
+  const plan = measuredRegionPlan(model);
   expect(serializeLatex(model)).toBe(source);
   // Expected physical sheets and column widths come from pdfLaTeX's \columnwidth register.
   expect(plan.papers.map(paper => paper.columns)).toEqual([1, 2, 2, 1, 1]);
@@ -165,30 +169,41 @@ Two columns.
 \newgeometry{margin=2in,columnsep=30pt,pass}
 One column.
 
+\newgeometry{margin=1.5in}
+One column with the preamble separation.
+
 \restoregeometry
-Restored.`, raw`\usepackage[margin=1in,columnsep=20pt]{geometry}`);
+Restored.`, raw`\setlength{\columnsep}{19pt}
+\usepackage[margin=1in,columnsep=20pt]{geometry}
+\setlength{\columnsep}{25pt}
+\geometry{columnsep=21pt}`);
   const model = parseLatex(source);
   const initial = latexPageLayout(model.attrs.prefix);
   const papers = [...latexFlow(model, initial).values()].flatMap(effect =>
     effect.kind === 'break' && effect.layout ? [effect.layout] : []);
-  expect(papers.map(paper => paper.columns)).toEqual([2, 1, 1]);
-  expect(papers.map(paper => Math.round(paper.columnGap / (96 / 72.27)))).toEqual([20, 30, 20]);
-  expect(papers.map(paper => paper.left)).toEqual([96, 192, 96]);
+  expect(papers.map(paper => paper.columns)).toEqual([2, 1, 1, 1]);
+  expect(papers.map(paper => Math.round(paper.columnGap / (96 / 72.27)))).toEqual([21, 30, 21, 21]);
+  expect(papers.map(paper => paper.left)).toEqual([96, 192, 144, 96]);
 });
 
-test('grouped captions and equation labels still set their reference values', () => {
-  const source = document(raw`\begin{figure}
+test('grouped captions and equation labels set scoped values while definitions stay inert', () => {
+  const source = document(raw`\section{One}
+\section{Two}
+\begin{figure}
+\newcommand{\UnusedCaption}{\caption{Never}\label{never}}
 {\small\caption{First}\label{grouped}}
+\label{outside}
 \end{figure}
 \begin{figure}
 \caption{Second}\label{plain}
 \end{figure}
 \begin{align}
+\def\UnusedTag{\tag{X}\label{invisible}}
 a&=1{\label{groupedeq}}\\
 b&=2\label{plaineq}
 \end{align}`, raw`\usepackage{amsmath}`);
   expect(Object.fromEntries(latexNumbering(parseLatex(source))!.labels)).toEqual({
-    grouped: '1', plain: '2', groupedeq: '1', plaineq: '2',
+    grouped: '1', outside: '2', plain: '2', groupedeq: '1', plaineq: '2',
   });
 });
 
@@ -206,16 +221,35 @@ First paragraph.
 \newgeometry{margin=2in}
 ${second}
 \end{document}`;
-  const model = parseLatex(source);
-  const initial = latexPageLayout(model.attrs.prefix);
-  const flow = latexFlow(model, initial);
-  const at = latexPageRegions(flow, initial);
-  const blocks: LatexRegionBlock[] = [];
-  model.forEach((_node, position, index) => {
-    const effect = flow.get(position);
-    blocks.push({ position, top: index * 18, bottom: index * 18 + 12, ...(effect && { flow: effect }), paper: at(position) });
-  });
-  const plan = paginateLatexRegions(blocks, initial);
+  const plan = measuredRegionPlan(parseLatex(source));
   expect(plan.pages).toBe(3);
   expect([...plan.rectoBlanks]).toEqual([1]);
+});
+
+test('an authored one-sided geometry region drops the previous chapter recto requirement', () => {
+  const source = raw`\documentclass{book}
+\usepackage[margin=1in]{geometry}
+\begin{document}
+\chapter{First}
+First paragraph.
+
+\newgeometry{margin=2in,twoside=false}
+\chapter{Second}
+\end{document}`;
+  const plan = measuredRegionPlan(parseLatex(source));
+  expect(plan.pages).toBe(2);
+  expect([...plan.rectoBlanks]).toEqual([]);
+});
+
+test('the placed position of a wide figure does not affect the next region’s body breaks', () => {
+  const initial = latexPageLayout(article);
+  const paper = { ...initial, columns: 2 as const, top: 30, bottom: initial.height - 130 };
+  const plan = (floatTop: number) => paginateLatexRegions([
+    { position: 0, top: 0, bottom: 20, paper: initial },
+    { position: 2, top: floatTop, bottom: floatTop + 30, paper, flow: { kind: 'content', wideFloat: true } },
+    ...Array.from({ length: 8 }, (_, index) => ({
+      position: 4 + index * 2, top: 20 + index * 30, bottom: 50 + index * 30, paper,
+    })),
+  ], initial);
+  expect(plan(2500)).toEqual(plan(0));
 });

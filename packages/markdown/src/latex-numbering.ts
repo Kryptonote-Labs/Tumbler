@@ -5,7 +5,7 @@ import { latexEffectivePrefix } from './latex-project';
 import { readLatexSubfigures } from './latex-figures';
 import { readLatexCodeBlock } from './latex-code';
 import { latexBoxTitle, latexEnvironmentName, latexEnvironmentOption, readLatexTheorems, type LatexTheoremStyle } from './latex-environments';
-import { readLatexTextMacros } from './latex-macros';
+import { latexCommandDefinition, readLatexTextMacros } from './latex-macros';
 import { latexRomanNumber } from './latex-number-format';
 import { latexItemLabel, latexListOptions } from './latex-list';
 import { readLatexBookMatter, readLatexClass } from './latex-flow';
@@ -41,6 +41,16 @@ const floatEnvironment = /^\\begin\s*\{(figure|table|longtable)\*?\}/;
 const subfloats = /\\begin\s*\{(subfigure|subtable)\}[\s\S]*?\\end\s*\{\1\}/g;
 const numberedEquation = /^\\begin\s*\{(equation|align|gather)\}$/;
 const alph = (value: number) => (value > 0 && value <= 26 ? String.fromCharCode(64 + value) : '?');
+
+function* numberingCommands(source: string) {
+  let consumed = 0;
+  for (const command of latexCommands(source, { nested: true })) {
+    if (command.start < consumed) continue;
+    const definition = latexCommandDefinition(source, command);
+    if (definition) consumed = definition.body.end;
+    else yield command;
+  }
+}
 
 const listFormats = ['arabic', 'alph', 'roman', 'Alph'] as const;
 type ListFormat = NonNullable<NonNullable<ReturnType<typeof latexListOptions>>['label']>['counter'];
@@ -217,14 +227,15 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     return value(parent) + '.' + count;
   };
   const within = (count: number) => (chapters ? value('chapter') + '.' + count : String(count));
+  const recordLabel = (source: string, end: number, text: string, kind: string) => {
+    const key = argument(source, end)?.value;
+    if (!key) return;
+    result.labels.set(key, text);
+    result.labelTypes.set(key, kind);
+  };
   const labelsIn = (source: string, text: string, kind: string) => {
-    for (const command of latexCommands(source, { nested: true })) {
-      if (command.name !== 'label') continue;
-      const key = argument(source, command.end)?.value;
-      if (!key) continue;
-      result.labels.set(key, text);
-      result.labelTypes.set(key, kind);
-    }
+    for (const command of numberingCommands(source))
+      if (command.name === 'label') recordLabel(source, command.end, text, kind);
   };
 
   document.descendants((node, position, parent) => {
@@ -317,7 +328,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       const environment = numberedEquation.exec(open)?.[1];
       const rows = environment === 'equation' ? [source] : latexEquationRows(source);
       const numbers = rows.map((row) => {
-        const commands = [...latexCommands(row, { nested: true })];
+        const commands = [...numberingCommands(row)];
         const tag = commands.find(({ name }) => name === 'tag');
         if (tag) {
           const at = whitespaceEnd(row, tag.end);
@@ -390,19 +401,26 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         environment === 'table' || environment === 'longtable' ? 'table' : undefined;
       if (kind) {
         const body = source.replace(subfloats, '');
-        const captions = [...latexCommands(body, { nested: true })].filter(({ name, end }) =>
-          name === 'caption' && body[whitespaceEnd(body, end)] !== '*');
-        for (const [index, match] of captions.entries()) {
+        const captions: { end: number; number: string }[] = [];
+        for (const command of numberingCommands(body)) {
+          while (captions.length && command.start >= captions.at(-1)!.end) captions.pop();
+          if (command.name === 'label') {
+            const caption = captions.at(-1);
+            if (caption) recordLabel(body, command.end, caption.number, kind);
+            else if (current) recordLabel(body, command.end, current.number, current.type);
+            continue;
+          }
+          if (command.name !== 'caption' || body[whitespaceEnd(body, command.end)] === '*') continue;
           const number = within(++floatCount[kind]);
-          if (index === 0) {
+          const group = command.groupStart === undefined ? undefined : groupAt(body, command.groupStart);
+          captions.push({ end: group?.end ?? body.length, number });
+          if (!result.floats.has(position)) {
             result.floats.set(position, { kind, number });
             const panels = readLatexSubfigures(source).filter(panel => panel.caption);
             panels.forEach((panel, index) => {
               if (panel.label) result.labels.set(panel.label, number + alph(index + 1).toLowerCase());
             });
           }
-          const next = captions[index + 1]?.start ?? body.length;
-          labelsIn(body.slice(match.start, next), number, kind);
         }
         return false;
       }
