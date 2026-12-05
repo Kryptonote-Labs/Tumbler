@@ -14,13 +14,23 @@ export type LatexTextMetrics = Readonly<{
   stretch: number;
   shrink: number;
   expansion?: { stretch: number; shrink: number };
+  /** Use TeX's forced breaks even when they leave a line wider than the measure. */
+  allowOverfullLines?: boolean;
   gapAfter?(word: string): Glue;
   hyphenate?(word: string): readonly number[];
 }>;
 
 type Word = { from: number; to: number; advance: number };
 type Break = { word: number; offset: number; hyphen?: true };
-type Choice = { end: number; adjustment: number; cost: number; badness: number; letters?: number };
+type Fitness = 0 | 1 | 2 | 3;
+type Path = {
+  point: number;
+  fitness: Fitness;
+  cost: number;
+  line?: LatexLine;
+  previous?: Path;
+};
+const decent = 1;
 
 function planLines(
   text: string,
@@ -29,6 +39,8 @@ function planLines(
   indent: number,
   metrics: LatexTextMetrics,
   hyphenation: boolean,
+  tolerance: number,
+  finalPass: boolean,
 ) {
   const points: Break[] = [];
   const advances = [0];
@@ -51,91 +63,81 @@ function planLines(
   points.push({ word: words.length, offset: text.length });
 
   const terminal = points.length - 1;
-  const best = new Array<Choice>(points.length);
-  best[terminal] = { end: terminal, adjustment: 0, cost: 0, badness: 0 };
-  for (let start = terminal - 1; start >= 0; start--) {
-    const first = points[start]!;
-    const word = words[first.word]!;
-    const firstWidth = first.hyphen
-      ? metrics.word(text.slice(first.offset, word.to), first.offset, word.to)
-      : word.advance;
-    const available = start === 0 ? width - indent : width;
-    let choice: Choice | undefined;
-    for (let end = start + 1; end < points.length; end++) {
-      const last = points[end]!;
-      const finalWord = last.hyphen ? last.word : last.word - 1;
-      const finalOffset = last.hyphen ? last.offset : words[finalWord]!.to;
+  let active: Path[] = [{ point: 0, fitness: decent, cost: 0 }];
+  for (let end = 1; end <= terminal && active.length; end++) {
+    const last = points[end]!;
+    const finalWord = last.hyphen ? last.word : last.word - 1;
+    const finalOffset = last.hyphen ? last.offset : words[finalWord]!.to;
+    const finalAdvance = last.hyphen
+      ? metrics.word(text.slice(words[finalWord]!.from, finalOffset) + '-', words[finalWord]!.from, finalOffset)
+      : words[finalWord]!.advance;
+    const surviving: Path[] = [];
+    const choices: (Path | undefined)[] = [];
+    for (const [index, previous] of active.entries()) {
+      const first = points[previous.point]!;
+      const word = words[first.word]!;
       const gaps = finalWord - first.word;
       const beginGlue = glue[first.word]!;
       const endGlue = glue[finalWord]!;
       const gapWidth = endGlue.width - beginGlue.width;
-      const lineShrink = endGlue.shrink - beginGlue.shrink;
-      const lineStretch = endGlue.stretch - beginGlue.stretch;
-      const advance =
-        gaps === 0
-          ? last.hyphen
-            ? metrics.word(text.slice(first.offset, finalOffset) + '-', first.offset, finalOffset)
-            : firstWidth
-          : firstWidth +
-            advances[finalWord]! -
-            advances[first.word + 1]! +
-            gapWidth +
-            (last.hyphen
-              ? metrics.word(
-                  text.slice(words[finalWord]!.from, finalOffset) + '-',
-                  words[finalWord]!.from,
-                  finalOffset,
-                )
-              : words[finalWord]!.advance);
+      const shrink = endGlue.shrink - beginGlue.shrink;
+      const stretch = endGlue.stretch - beginGlue.stretch;
+      const firstWidth = first.hyphen
+        ? metrics.word(text.slice(first.offset, word.to), first.offset, word.to)
+        : word.advance;
+      const advance = gaps
+        ? firstWidth + advances[finalWord]! - advances[first.word + 1]! + gapWidth + finalAdvance
+        : last.hyphen
+          ? metrics.word(text.slice(first.offset, finalOffset) + '-', first.offset, finalOffset)
+          : firstWidth;
+      const available = previous.point === 0 ? width - indent : width;
       const remaining = available - advance;
-      const glyphs = advance - gapWidth;
-      const expansion = glyphs * (remaining < 0 ? metrics.expansion?.shrink ?? 0 : metrics.expansion?.stretch ?? 0);
-      if ((gaps || expansion) && remaining < -(lineShrink + expansion)) {
-        if (!last.hyphen) break;
-        continue;
-      }
-      if (!best[end] || (last.hyphen && remaining < 0 && !gaps)) continue;
-      const capacity = (remaining < 0 ? lineShrink : lineStretch) + expansion;
-      const ratio =
-        remaining === 0
-          ? 0
-          : capacity > 0
-            ? Math.abs(remaining) / capacity
-            : Number.POSITIVE_INFINITY;
-      const badness = end === terminal && remaining >= 0 ? 0 : Math.min(10_000, 100 * ratio ** 3);
-      const cost =
-        (10 + badness) ** 2 +
-        best[end]!.cost +
-        (last.hyphen ? 50 ** 2 : 0) +
-        (first.hyphen && last.hyphen ? 10_000 : 0);
-      if (!choice || cost < choice.cost) {
-        const justify = end !== terminal || remaining < 0;
-        const scaled = justify ? Math.sign(remaining) * Math.min(1, ratio) * expansion : 0;
-        const characters = scaled ? text.slice(first.offset, finalOffset).replace(/[ \t\r\n\f]+/g, ' ').length + Number(!!last.hyphen) : 0;
-        const adjustment = gaps ? (gapWidth - gaps * metrics.space + (justify ? remaining - scaled : 0)) / gaps : 0;
-        choice = { end, cost, adjustment, badness, ...(scaled && characters ? { letters: scaled / characters } : {}) };
-      }
+      const expansion = (advance - gapWidth) *
+        (remaining < 0 ? metrics.expansion?.shrink ?? 0 : metrics.expansion?.stretch ?? 0);
+      const capacity = (remaining < 0 ? shrink : stretch) + expansion;
+      const overfull = remaining < 0 && -remaining > capacity + 1e-6;
+      if (!overfull && end !== terminal) surviving.push(previous);
+      const ratio = remaining === 0 ? 0 : capacity > 0 ? Math.abs(remaining) / capacity : Infinity;
+      const scaledRatio = Math.floor(297 * ratio);
+      const badness = end === terminal && remaining >= 0 ? 0
+        : overfull ? 10_001 : Math.min(10_000, Math.floor((scaledRatio ** 3 + 131_072) / 262_144));
+      // The final pass forces a break if this candidate would exhaust all active paths.
+      const forced = finalPass && (overfull || end === terminal) && index === active.length - 1 &&
+        !surviving.length && !choices.some(Boolean) && badness > tolerance;
+      if (badness > tolerance && !forced) continue;
+      const fitness: Fitness = badness <= 12 ? decent : remaining < 0 ? 0 : badness <= 99 ? 2 : 3;
+      const hyphenDemerits = first.hyphen && (last.hyphen || end === terminal)
+        ? last.hyphen ? 10_000 : 5_000 : 0;
+      const demerits = forced ? 0 :
+        Math.min(10_000, 10 + badness) ** 2 + (last.hyphen ? 50 ** 2 : 0) + hyphenDemerits +
+        (Math.abs(previous.fitness - fitness) > 1 ? 10_000 : 0);
+      const cost = previous.cost + demerits;
+      if (cost > (choices[fitness]?.cost ?? Infinity)) continue;
+      const justify = end !== terminal || remaining < 0;
+      const scaled = justify ? Math.sign(remaining) * Math.min(1, ratio) * expansion : 0;
+      const characters = scaled ? text.slice(first.offset, finalOffset).replace(/[ \t\r\n\f]+/g, ' ').length + Number(!!last.hyphen) : 0;
+      const adjustedGlue = justify ? Math.max(-shrink, remaining - scaled) : 0;
+      const line = {
+        from: first.offset,
+        to: finalOffset,
+        spaceAdjustment: gaps ? (gapWidth - gaps * metrics.space + adjustedGlue) / gaps : 0,
+        ...(characters && { letterSpacing: scaled / characters }),
+        ...(last.hyphen && { hyphen: last.hyphen }),
+      };
+      choices[fitness] = { point: end, fitness, cost, line, previous };
     }
-    if (choice) best[start] = choice;
+    const feasible = choices.filter(choice => choice !== undefined);
+    if (end === terminal) {
+      const best = feasible.reduce<Path | undefined>((best, path) =>
+        !best || path.cost < best.cost ? path : best, undefined);
+      if (!best) return;
+      const lines: LatexLine[] = [];
+      for (let path: Path | undefined = best; path?.line; path = path.previous) lines.push(path.line);
+      return lines.reverse();
+    }
+    const minimum = Math.min(...feasible.map(path => path.cost));
+    active = surviving.concat(feasible.filter(path => path.cost <= minimum + 10_000));
   }
-
-  const lines: LatexLine[] = [];
-  let highestBadness = 0;
-  for (let start = 0; start < terminal;) {
-    const choice = best[start];
-    if (!choice) return;
-    const end = points[choice.end]!;
-    highestBadness = Math.max(highestBadness, choice.badness);
-    lines.push({
-      from: points[start]!.offset,
-      to: end.hyphen ? end.offset : words[end.word - 1]!.to,
-      spaceAdjustment: choice.adjustment,
-      ...(choice.letters ? { letterSpacing: choice.letters } : {}),
-      ...(end.hyphen ? { hyphen: true } : {}),
-    });
-    start = choice.end;
-  }
-  return { lines, highestBadness, cost: best[0]!.cost };
 }
 
 /**
@@ -156,12 +158,11 @@ export function composeLatexParagraph(
     advance: metrics.word(match[0], match.index, match.index + match[0].length),
   }));
   if (!words.length || words.some(({ advance }) => !Number.isFinite(advance))) return [];
-  const plain = planLines(text, words, width, indent, metrics, false);
-  if (metrics.hyphenate && (!plain || plain.highestBadness > 100)) {
-    const hyphenated = planLines(text, words, width, indent, metrics, true);
-    if (hyphenated && (!plain || hyphenated.cost < plain.cost)) return hyphenated.lines;
-  }
-  return plain?.lines ?? [];
+  // TeX tries the unhyphenated paragraph first and keeps the first successful pass.
+  const allowHyphens = metrics.hyphenate !== undefined;
+  return planLines(text, words, width, indent, metrics, false, 100, false) ??
+    planLines(text, words, width, indent, metrics, allowHyphens, 200, metrics.allowOverfullLines === true) ??
+    planLines(text, words, width, indent, metrics, allowHyphens, 10_000, true) ?? [];
 }
 
 /** Standard TeX space factors for plain Roman prose at a word boundary. */

@@ -15,6 +15,8 @@ import { latexCustomTitlePage, readLatexContentsEntry, readLatexListSequence, re
 import { readLatexTitledEnvironments } from './latex-titled-environments';
 import { readLatexTitleSetter } from './latex-metadata';
 import { latexVerticalSpace } from './latex-vertical-space';
+import { readGeometry, readLatexLayoutChange } from './latex-geometry';
+import { applyLatexLayoutChange, latexPageLayout, type LatexPageLayout } from './latex-layout';
 import type { Node } from 'prosemirror-model';
 import { commandEnd, groupAt, latexCommands, latexDocumentStartCommands, whitespaceEnd } from './latex-syntax';
 
@@ -35,7 +37,7 @@ type FolioEffect = {
 };
 
 export type LatexBlockFlow =
-  | { kind: 'break'; boundary: LatexBreak }
+  | { kind: 'break'; boundary: LatexBreak; layout?: LatexPageLayout }
   | ({ kind: 'omit' } & FolioEffect)
   | ({
       kind: 'content';
@@ -78,6 +80,7 @@ export function readLatexBookMatter(source: string) {
 }
 
 export function latexBreakCommand(source: string): LatexBreak | undefined {
+  if (readLatexForcedPageBreak(source.trim()) === source.trim().length) return 'column';
   switch (source.trim()) {
     case '\\newpage':
       return 'column';
@@ -86,6 +89,16 @@ export function latexBreakCommand(source: string): LatexBreak | undefined {
     case '\\cleardoublepage':
       return 'recto';
   }
+}
+
+/** Return the extent of a forced LaTeX pagebreak, excluding following whitespace. */
+export function readLatexForcedPageBreak(source: string, position = 0) {
+  const end = commandEnd(source, position);
+  if (source.slice(position, end) !== '\\pagebreak') return;
+  const at = whitespaceEnd(source, end);
+  if (source[at] !== '[') return end;
+  const option = groupAt(source, at, '[', ']');
+  if (option && source.slice(option.from, option.to).trim() === '4') return option.end;
 }
 
 /** Page commands that are meaningful without any printed text. */
@@ -132,13 +145,15 @@ export function readLatexPageDirective(source: string, position = 0) {
 
 /** Resolve source directives into layout effects at editor positions. Unknown classes keep
  * explicit break commands. The measured layout and edit history remain independent. */
-export function latexFlow(document: Node): ReadonlyMap<number, LatexBlockFlow> {
+export function latexFlow(document: Node, initialLayout?: LatexPageLayout): ReadonlyMap<number, LatexBlockFlow> {
   const prefix = latexEffectivePrefix(document);
   const { base: name, options, chaptered: chapters, twoSided: recto, chapterOnRight } = latexPageOpening(prefix);
   const macros = readLatexTextMacros(prefix);
   const customTitle = latexCustomTitlePage(prefix, macros);
   const titled = readLatexTitledEnvironments(prefix, macros);
-  const columns = options.includes('twocolumn');
+  const initial = initialLayout ?? latexPageLayout(prefix);
+  let layout = initial;
+  const geometryLoaded = readGeometry(prefix).loaded;
   const standard = chapters || name === 'article';
   const chapterBoundary: LatexBreak = chapterOnRight ? 'recto' : 'page';
   const titleOption = options.findLast(
@@ -187,7 +202,7 @@ export function latexFlow(document: Node): ReadonlyMap<number, LatexBlockFlow> {
   const boundary = (value: 'page' | 'recto' | undefined) =>
     value === 'recto' && !recto ? 'page' : value;
 
-  document.descendants((node, position) => {
+  document.descendants((node, position, parent) => {
     if (node.type.name === 'latex_include' && /^\\include\b/.test(node.attrs.open ?? ''))
       bounded.push({ node, position, before: 'page', after: 'page' });
     if (node.type.name === 'blockquote') {
@@ -205,6 +220,15 @@ export function latexFlow(document: Node): ReadonlyMap<number, LatexBlockFlow> {
         bounded.push({ node, position, before: explicit ?? 'page' });
     }
     const source = node.type.name === 'latex_raw' ? String(node.attrs.source).trim() : '';
+    if (source && (parent === document || parent?.type.name === 'latex_include')) {
+      const directive = readLatexLayoutChange(source);
+      if (directive?.end === source.length && (directive.change.kind === 'columns' || geometryLoaded)) {
+        layout = applyLatexLayoutChange(prefix, initial, layout, directive.change);
+        flow.set(position, { kind: 'break', boundary: 'page', layout });
+        pageHasContent = false;
+        return false;
+      }
+    }
     const spacing = readLatexSpacingCommand(source, 0);
     if (spacing?.end === source.length) {
       flow.set(position, { kind: 'omit' });
@@ -346,7 +370,7 @@ export function latexFlow(document: Node): ReadonlyMap<number, LatexBlockFlow> {
         effect({ before: 'page', after: 'page' });
         return;
       }
-      if (columns && /^\\begin\s*\{figure\*\}/.test(source)) {
+      if (layout.columns === 2 && /^\\begin\s*\{figure\*\}/.test(source)) {
         effect({ wideFloat: true });
         return;
       }

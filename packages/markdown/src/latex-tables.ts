@@ -407,23 +407,43 @@ export function deleteLatexTableRow(source: string, row: number) {
   return writeLatexTabular(source, table);
 }
 
+/** Keep partial rules attached to the surviving columns, in rows and after the final row. */
+function shiftColumnRules(table: LatexTabular, column: number, change: -1 | 1) {
+  const position = column + 1;
+  const shift = (rules: string) => rules.replace(
+    /(\\(?:cline|cmidrule)\b\s*(?:\([^)]*\))?\s*(?:\[[^\]]*\])?\s*\{\s*)(\d+)(\s*-\s*)(\d+)(\s*\})/g,
+    (command: string, open: string, from: string, dash: string, to: string, close: string) => {
+      const first = Number(from);
+      const last = Number(to);
+      if (first > last || last < position) return command;
+      if (change < 0 && first === position && last === position) return '';
+      const moveStart = change > 0 ? position <= first : position < first;
+      return open + (moveStart ? first + change : from) + dash + (last + change) + close;
+    },
+  );
+  for (const row of table.rows) row.rules = shift(row.rules);
+  table.tail = shift(table.tail);
+}
+
 /** Add an empty column before or after `column`, aligned like the column beside it. */
 export function insertLatexTableColumn(source: string, column: number, after: boolean) {
   const table = readLatexTabular(source);
-  if (!table?.grid) return source;
+  if (!table?.grid || !table.spec.columns[column]) return source;
   const at = column + (after ? 1 : 0);
   const like = table.spec.columns[column]!.replace(/[|]+/g, '').replace(/^[@!<>]\{[^}]*\}/, '');
   table.spec.columns.splice(at, 0, /^[lcr]/.test(like) ? like[0]! : like);
   for (const row of table.rows) row.cells.splice(at, 0, { lead: ' ', body: '', trail: ' ' });
+  shiftColumnRules(table, at, 1);
   return writeLatexTabular(source, table);
 }
 
 /** Remove a column and its cells. */
 export function deleteLatexTableColumn(source: string, column: number) {
   const table = readLatexTabular(source);
-  if (!table?.grid || table.spec.columns.length < 2) return source;
+  if (!table?.grid || table.spec.columns.length < 2 || !table.spec.columns[column]) return source;
   table.spec.columns.splice(column, 1);
   for (const row of table.rows) row.cells.splice(column, 1);
+  shiftColumnRules(table, column, -1);
   return writeLatexTabular(source, table);
 }
 

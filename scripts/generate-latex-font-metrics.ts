@@ -30,10 +30,13 @@ async function font(name: string) {
       const next = data.getUint8(at * 4 + 1);
       const op = data.getUint8(at * 4 + 2);
       const value = data.getUint8(at * 4 + 3);
-      // Computer Modern uses simple replacement ligatures.
-      if (op === 0) pairs[code * 256 + next] = ['ligature', value];
-      else if (op >= 128)
-        pairs[code * 256 + next] = ['kern', fixed(kerning + (op - 128) * 256 + value)];
+      const pair = code * 256 + next;
+      // TeX stops at the first match, even when the program shares a suffix
+      // with a later character that specifies another kern for this pair.
+      if (!Object.hasOwn(pairs, pair)) {
+        if (op === 0) pairs[pair] = ['ligature', value];
+        else if (op >= 128) pairs[pair] = ['kern', fixed(kerning + (op - 128) * 256 + value)];
+      }
       if (skip >= 128) break;
       at += skip + 1;
     }

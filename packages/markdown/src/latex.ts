@@ -39,7 +39,8 @@ export type { LatexTitleItem, LatexTitleRun, LatexTitleStyle } from './latex-tit
 import { readLatexTitledEnvironments } from './latex-titled-environments';
 export { readLatexTitledEnvironments } from './latex-titled-environments';
 import { readLatexTitleSetter } from './latex-metadata';
-import { latexBreakCommand, readLatexBookMatter, readLatexClass, readLatexPageDirective } from './latex-flow';
+import { latexBreakCommand, readLatexBookMatter, readLatexClass, readLatexForcedPageBreak, readLatexPageDirective } from './latex-flow';
+import { readLatexLayoutChange } from './latex-geometry';
 import { latexColourDefinition, readLatexColours } from './latex-colour';
 import { readLatexTheorems, latexBoxTitle, latexEnvironmentName } from './latex-environments';
 import { latexLetterCommandAt } from './latex-letter';
@@ -93,11 +94,11 @@ export { hyphenateLatexEnglish } from './latex-hyphenation';
 export { latexBeamerLayout, readLatexBeamerFrame } from './latex-beamer';
 export { layoutLatexTikzStateDiagram, readLatexTikzStateDiagram } from './latex-tikz';
 export type { LatexTypography } from './latex-typography';
-export { latexLandscapeLayout, latexMarginSettings, latexPageLayout, latexPaperSettings, latexSheetLayout, paginateLatex, setLatexGeometry } from './latex-layout';
-export { paginateLatexRegions, type LatexRegionBlock } from './latex-page-regions';
-export { latexMarginSides, type LatexMargins } from './latex-geometry';
+export { latexColumnWidth, latexLandscapeLayout, latexMarginSettings, latexPageLayout, latexPaperSettings, latexSheetLayout, paginateLatex, setLatexGeometry } from './latex-layout';
+export { latexPageRegions, paginateLatexRegions, type LatexRegionBlock } from './latex-page-regions';
+export { latexMarginSides, readLatexLayoutChange, type LatexMargins } from './latex-geometry';
 export type { LatexPageLayout, PageBlock, PageBreak, PageLine } from './latex-layout';
-export { latexBreakCommand, latexFlow, latexPageLabel, latexPageNumbers, readLatexPageDirective, readLatexBookMatter, readLatexClass } from './latex-flow';
+export { latexBreakCommand, latexFlow, latexPageLabel, latexPageNumbers, readLatexForcedPageBreak, readLatexPageDirective, readLatexBookMatter, readLatexClass } from './latex-flow';
 export { decodeLatexRunningText, latexPageFurniture, readLatexPageStyle, setLatexPageStyle, type LatexPageStyle, type LatexPageNumberPosition } from './latex-page-style';
 export { latexPageNumberFormats } from './latex-flow';
 export { createLatexStructure, readLatexPageNumberSection, setLatexPageNumberSection, setLatexBookMatter, type LatexBookMatter, type LatexPageNumberSection } from './latex-page-authoring';
@@ -394,6 +395,7 @@ function blockStart(source: string, position: number, context: SourceContext) {
     !!readLatexParagraphMacro(source, context.macros, position) ||
     !!latexContentsLineAt(source, context.macros, position) ||
     blockCommands.has(command) ||
+    !!readLatexLayoutChange(source, position) ||
     !!readLatexSpacingCommand(source, position) ||
     bibliographyCommands.has(command) ||
     latexHeadingLevel(command.slice(1)) > 0 ||
@@ -447,10 +449,10 @@ type SourceContext = {
 
 function sourceContext(prefix: string): SourceContext {
   const macros = readLatexTextMacros(prefix);
-  const { name, options } = readLatexClass(prefix);
+  const { name } = readLatexClass(prefix);
   const base = latexBaseClass(name);
   return { prefix, macros, titled: readLatexTitledEnvironments(prefix, macros), enumitem: usesLatexPackage(prefix, 'enumitem'), setspace: usesLatexPackage(prefix, 'setspace'), letter: base === 'letter',
-    composedPages: ['article', 'report', 'book'].includes(base), twoColumns: options.includes('twocolumn'),
+    composedPages: ['article', 'report', 'book'].includes(base), twoColumns: latexPageLayout(prefix).columns === 2,
     colours: readLatexColours(prefix), theorems: readLatexTheorems(prefix),
     proof: usesLatexPackage(prefix, 'amsthm'), boxes: usesLatexPackage(prefix, 'tcolorbox') };
 }
@@ -676,10 +678,11 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
       continue;
     }
     const directive = readLatexPageDirective(source, start);
+    const page = readLatexLayoutChange(source, start)?.end ?? readLatexForcedPageBreak(source, start);
     const titleSetter = readLatexTitleSetter(source, start);
     const state = latexGeneratedListAt(source, start) ?? readLatexSpacingCommand(source, start) ?? readLatexContentsEntry(source, start) ?? readLatexStateMacro(source, context.macros, start) ?? readLatexListSequence(source, context.macros, start);
-    if (directive || titleSetter || state || source[start] === '%') {
-      const end = directive?.end ?? titleSetter?.argument.end ?? state?.end ?? lineEnd(source, start);
+    if (directive || page !== undefined || titleSetter || state || source[start] === '%') {
+      const end = directive?.end ?? page ?? titleSetter?.argument.end ?? state?.end ?? lineEnd(source, start);
       nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, end) }));
       position = end;
       continue;

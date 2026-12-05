@@ -46,6 +46,7 @@ test('the Roman metric engine honors ligatures, kerning and optical sizes', () =
     measureLatexRoman(text, font, 10)!;
   expect(width('fi')).toBeLessThan(width('f') + width('i'));
   expect(width('AV')).toBeLessThan(width('A') + width('V'));
+  expect(width('valley')).toBeCloseTo(25.00008, 3);
   expect(width('Visual', 'cmr12')).not.toBe(width('Visual'));
   expect(measureLatexRoman('España', 'cmr10', 10)).toBeUndefined();
   expect(latexPageLayout('\\documentclass[12pt]{article}').typography?.romanFont).toBe('cmr12');

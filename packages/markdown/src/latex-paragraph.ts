@@ -1,4 +1,4 @@
-import { readLatexPageDirective } from './latex-flow';
+import { readLatexForcedPageBreak, readLatexPageDirective } from './latex-flow';
 import { latexLength } from './latex-lengths';
 import { commandEnd, groupAt, whitespaceEnd } from './latex-syntax';
 import { latexMeasureFraction } from './latex-text-layout';
@@ -74,6 +74,7 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
     if (child.type.name === 'latex_inline') {
       const source = String(child.attrs.source).trim();
       if (source === '\\null' || /^\\label\s*\{[^{}]+\}$/.test(source) || readLatexPageDirective(source) ||
+          readLatexForcedPageBreak(source) === source.length ||
           latexVerticalSpace(source)?.end === source.length) return;
     }
     const segment = segments.at(-1)!;

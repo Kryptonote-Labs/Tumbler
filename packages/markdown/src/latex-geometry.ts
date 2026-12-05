@@ -68,6 +68,33 @@ export function readGeometry(prefix: string) {
   return { loaded: declarations.some(item => item.name !== 'geometry'), options: options.slice(options.findLastIndex(isReset) + 1) };
 }
 
+export type LatexLayoutChange =
+  | { kind: 'columns'; columns: 1 | 2 }
+  | { kind: 'geometry'; options: string[] }
+  | { kind: 'restore' };
+
+/** A literal page layout command in the document body. */
+export function readLatexLayoutChange(source: string, position = 0): { change: LatexLayoutChange; end: number } | undefined {
+  const end = commandEnd(source, position);
+  switch (source.slice(position, end)) {
+    case '\\onecolumn': return { change: { kind: 'columns', columns: 1 }, end };
+    case '\\twocolumn':
+      // The optional argument has its own spanning content and is kept as authored source.
+      if (source[whitespaceEnd(source, end)] === '[') return;
+      return { change: { kind: 'columns', columns: 2 }, end };
+    case '\\restoregeometry': return { change: { kind: 'restore' }, end };
+    case '\\newgeometry': {
+      const group = groupAt(source, whitespaceEnd(source, end));
+      if (!group) return;
+      const options = splitOptions(source.slice(group.from, group.to)).filter(option => {
+        const kind = optionKind(option);
+        return kind !== 'paperSize' && kind !== 'orientation';
+      });
+      return { change: { kind: 'geometry', options }, end: group.end };
+    }
+  }
+}
+
 const aliases = new Map([
   ['inner', 'left'], ['lmargin', 'left'], ['innermargin', 'left'],
   ['outer', 'right'], ['rmargin', 'right'], ['outermargin', 'right'],
