@@ -2,7 +2,7 @@ import { texPoint } from './latex-typography';
 import { environmentAt, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
 
 type OverlayRange = { from: number; through?: number };
-type ProjectedEdit = { from: number; to: number; source: string; ranges?: OverlayRange[] };
+type ProjectedEdit = { pause?: number; close?: string; from: number; to: number; source: string; ranges?: OverlayRange[] };
 
 function overlay(source: string, at: number) {
   const group = groupAt(source, at, '<', '>');
@@ -53,14 +53,33 @@ export function readLatexBeamerFrame(source: string) {
   };
   if (selection) setExtent(selection.ranges);
   let erasedUntil = 0;
+  let pause = 1;
+  const environments: string[] = [];
   for (const command of latexCommands(body)) {
     if (command.start < erasedUntil) continue;
+    if (command.name === 'begin' || command.name === 'end') {
+      const group = groupAt(body, whitespaceEnd(body, command.end));
+      if (!group) continue;
+      const name = body.slice(group.from, group.to);
+      if (command.name === 'begin') environments.push(name);
+      else if (environments.at(-1) === name) environments.pop();
+    }
+    if (command.name === 'pause') {
+      const option = groupAt(body, whitespaceEnd(body, command.end), '[', ']');
+      pause = option ? Number(body.slice(option.from, option.to)) : pause + 1;
+      if (!Number.isSafeInteger(pause) || pause < 1) return;
+      highest = Math.max(highest, pause);
+      // A partial list or block must still parse as an environment on earlier slides.
+      const close = environments.toReversed().map(name => '\\end{' + name + '}').join('');
+      edits.push({ from: command.start, to: option?.end ?? command.end, source: '', pause, close });
+      continue;
+    }
     if (command.name !== 'item' && command.name !== 'only') continue;
     const at = whitespaceEnd(body, command.end);
     const spec = overlay(body, at);
     if (body[at] === '<' && !spec) return;
     if (command.name === 'item') {
-      items.push(spec?.ranges ?? [{ from: 1 }]);
+      items.push(spec?.ranges ?? [{ from: pause }]);
       if (spec) edits.push({ from: at, to: spec.end, source: ' ' });
     } else if (spec) {
       const group = groupAt(body, whitespaceEnd(body, spec.end));
@@ -92,14 +111,19 @@ export function readLatexBeamerFrame(source: string) {
     for (let step = from; step <= through; step++) {
       let previous = 0;
       let output = '';
+      let shown = true;
       for (const edit of edits) {
-        output += body.slice(previous, edit.from);
-        if (!edit.ranges || visible(edit.ranges, step)) output += edit.source;
+        if (shown) output += body.slice(previous, edit.from);
+        if (edit.pause !== undefined) {
+          if (shown && step < edit.pause) output += edit.close;
+          shown = step >= edit.pause;
+        }
+        else if (shown && (!edit.ranges || visible(edit.ranges, step))) output += edit.source;
         previous = edit.to;
       }
       overlays.push({
         step,
-        body: output + body.slice(previous),
+        body: shown ? output + body.slice(previous) : output,
         hiddenItems: items.flatMap((range, index) => (visible(range, step) ? [] : [index])),
       });
     }

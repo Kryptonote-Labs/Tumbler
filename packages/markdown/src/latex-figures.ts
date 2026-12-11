@@ -1,7 +1,7 @@
 import { latexFieldSource, latexFieldText } from './latex-metadata';
 import { findLatexCommand, splice } from './latex-scan';
 import { latexLength } from './latex-lengths';
-import { environmentAt, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
+import { environmentAt, groupAt, latexCommands, splitOptions, whitespaceEnd } from './latex-syntax';
 
 function panelRanges(source: string) {
   const panels: { from: number; to: number; width: string; body: string }[] = [];
@@ -111,18 +111,22 @@ export function readLatexFigure(source: string) {
   const environment = /^\s*\\begin\s*\{(figure\*?)\}/.exec(source);
   if (!environment) return;
   const graphic = outsidePanels(source, 'includegraphics');
-  const width = graphic?.option
-    ? /(?:^|,)\s*width\s*=\s*([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth)\s*(?:,|$)/.exec(
-        graphic.option.text,
-      )
-    : undefined;
-  const page = /(?:^|,)\s*page\s*=\s*(\d+)\s*(?:,|$)/.exec(graphic?.option?.text ?? '');
+  const options = splitOptions(graphic?.option?.text ?? '');
+  function value(key: string) {
+    const option = options.findLast(part => part.split('=', 1)[0]!.trim() === key);
+    if (!option?.includes('=')) return;
+    const raw = option.slice(option.indexOf('=') + 1).trim();
+    const group = groupAt(raw, 0);
+    return group?.end === raw.length ? raw.slice(group.from, group.to).trim() : raw;
+  }
+  const width = /^([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth)$/.exec(value('width') ?? '');
+  const page = value('page');
   return {
     graphic,
     wide: environment[1] === 'figure*',
     panels: readLatexSubfigures(source),
     path: graphic?.body.text.trim(),
-    page: page ? Number(page[1]) : 1,
+    page: page && /^\d+$/.test(page) ? Number(page) : 1,
     tikz: graphic ? undefined : figureTikzPicture(source, environment[0].length),
     /** Undefined when the width is not a share of the line, such as `5cm`. */
     width: width ? Number(width[1] || 1) : graphic?.option ? undefined : 1,
@@ -140,14 +144,13 @@ export function setLatexFigureWidth(source: string, share: number) {
     '\\linewidth';
   if (!graphic.option)
     return splice(source, graphic.body.start - 1, graphic.body.start - 1, '[' + width + ']');
-  const options = graphic.option.text
-    .split(',')
+  const options = splitOptions(graphic.option.text)
     .filter((option) => !/^\s*(?:width|height|scale)\s*=/.test(option) && option.trim());
   return splice(
     source,
     graphic.option.start,
     graphic.option.end,
-    [width, ...options.map((option) => option.trim())].join(','),
+    [width, ...options].join(','),
   );
 }
 

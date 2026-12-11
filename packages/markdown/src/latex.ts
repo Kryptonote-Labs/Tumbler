@@ -126,6 +126,7 @@ export {
   readLatexBibliography,
   insertEmptyLatexBibliography,
   isEmptyLatexBibliography,
+  latexCitationArguments,
   latexCitationKeys,
   latexCitationNumbers,
   parseBibtex,
@@ -444,7 +445,7 @@ type SourceContext = {
   titled: ReturnType<typeof readLatexTitledEnvironments>;
   proof: boolean;
   boxes: boolean;
-  include?: (name: string, depth: number) => { path: string; nodes: Node[]; tail: string } | undefined;
+  include?: (call: NonNullable<ReturnType<typeof readLatexInclude>>, depth: number) => { path: string; nodes: Node[]; tail: string } | undefined;
 };
 
 function sourceContext(prefix: string): SourceContext {
@@ -732,7 +733,7 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     if (context.include) {
       const call = readLatexInclude(source, start);
       if (call) {
-        const fragment = context.include(call.name, depth);
+        const fragment = context.include(call, depth);
         nodes.push(fragment
           ? schema.nodes.latex_include!.create({
               before, open: source.slice(start, call.end), close: fragment.tail, path: fragment.path,
@@ -863,10 +864,21 @@ function projectSourceContext(
   prefix: string, entry: string, files: ReadonlyMap<string, string>, initialFile: string,
   used = new Set<string>(), onCycle?: (path: string) => void,
 ) {
-  const context = sourceContext(resolveLatexProjectPrefix(prefix, entry, files));
+  const effective = resolveLatexProjectPrefix(prefix, entry, files);
+  const context = sourceContext(effective);
+  let includeOnly: Set<string> | undefined;
+  for (const command of latexCommands(effective)) {
+    if (command.name !== 'includeonly') continue;
+    const group = groupAt(effective, whitespaceEnd(effective, command.end));
+    if (group) {
+      const list = effective.slice(group.from, group.to);
+      if (!list.includes('\\')) includeOnly = new Set(list.split(',').map(part => part.trim()));
+    }
+  }
   const ancestors = new Set([entry, initialFile]);
   let from = initialFile;
-  context.include = (name, depth) => {
+  context.include = ({ name, command }, depth) => {
+    if (command === '\\include' && includeOnly && !includeOnly.has(name)) return;
     const path = latexProjectFile(files, entry, from, name, '.tex');
     if (!path || depth >= 64) return;
     if (ancestors.has(path)) {
@@ -912,7 +924,7 @@ function projectInclude(
       if (ancestors.has(path)) recursive = true;
     },
   );
-  const fragment = context.include?.(reference.name, 0);
+  const fragment = context.include?.(reference, 0);
   if (!fragment || recursive || ancestors.has(fragment.path)) return;
   const include = schema.nodes.latex_include!.create({
     before, open: call, close: fragment.tail, path: fragment.path,

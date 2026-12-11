@@ -62,10 +62,16 @@ export function readLatexInclude(source: string, start: number) {
   const end = commandEnd(source, start);
   const command = source.slice(start, end);
   if (command !== '\\input' && command !== '\\include') return;
-  const group = groupAt(source, whitespaceEnd(source, end));
-  if (!group) return;
+  const at = whitespaceEnd(source, end);
+  const group = groupAt(source, at);
+  if (!group) {
+    if (command !== '\\input') return;
+    const name = /^[^\s{}\\%#"]+(?=\s|%|$)/.exec(source.slice(at))?.[0];
+    if (name) return { name, end: at + name.length, command };
+    return;
+  }
   const name = source.slice(group.from, group.to).trim();
-  if (name && !/[{}\\%#]/.test(name)) return { name, end: group.end };
+  if (name && !/[{}\\%#]/.test(name)) return { name, end: group.end, command };
 }
 
 /** Interpret literal definitions in local preamble files without evaluating arbitrary TeX. */
@@ -86,14 +92,17 @@ export function resolveLatexProjectPrefix(
       if (name === 'endinput') return output + source.slice(cursor, start);
       const first = whitespaceEnd(source, end);
       const option = groupAt(source, first, '[', ']');
-      const arg = groupAt(source, whitespaceEnd(source, option?.end ?? first));
+      const input = name === 'input' && readLatexInclude(source, start);
+      const arg = input
+        ? { from: first, to: input.end, end: input.end }
+        : groupAt(source, whitespaceEnd(source, option?.end ?? first));
       if (!arg) continue;
       output += source.slice(cursor, start);
       const settings = option
         ? source.slice(option.from, option.to)
         : name.endsWith('WithOptions') ? inheritedOptions : undefined;
       const extension = isClass ? '.cls' : isPackage ? '.sty' : '.tex';
-      const argument = source.slice(arg.from, arg.to);
+      const argument = input ? input.name : source.slice(arg.from, arg.to);
       for (const specifier of isPackage ? argument.split(',') : [argument]) {
         const filename = specifier.trim();
         // A braced input may name a style or an extensionless file explicitly.
