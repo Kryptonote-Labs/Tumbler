@@ -127,9 +127,9 @@ export function withoutLatexPackage(prefix: string, name: string, effectivePrefi
       continue;
     }
     const lineStart = prefix.lastIndexOf('\n', command.start - 1) + 1;
-    const after = /^[^\S\r\n]*(?:\r?\n|$)/.exec(prefix.slice(names.end))![0];
+    const after = /^[^\S\r\n]*(?:\r?\n|$)/.exec(prefix.slice(names.end))?.[0];
     const whole = /^\s*$/.test(prefix.slice(lineStart, command.start));
-    edits.push(whole
+    edits.push(whole && after !== undefined
       ? { from: lineStart, to: names.end + after.length, text: '' }
       : { from: command.start, to: names.end, text: '' });
   }

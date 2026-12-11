@@ -1,7 +1,7 @@
 import { readLatexClass } from './latex-class';
 import { latexLength } from './latex-lengths';
 import { withLatexPackage } from './latex-preamble';
-import { commandEnd, groupAt, latexCommands, lineEnd, whitespaceEnd } from './latex-syntax';
+import { commandEnd, groupAt, latexCommands, splitOptions, whitespaceEnd } from './latex-syntax';
 
 export const latexPaperSizes = new Map<string, [number, number]>([
   ['letterpaper', [8.5 * 96, 11 * 96]],
@@ -12,29 +12,6 @@ export const latexPaperSizes = new Map<string, [number, number]>([
   ['b5paper', [176 * (96 / 25.4), 250 * (96 / 25.4)]],
   ['executivepaper', [7.25 * 96, 10.5 * 96]],
 ]);
-
-function splitOptions(source: string) {
-  const options: string[] = [];
-  let start = 0;
-  let option = '';
-  for (let at = 0; at <= source.length; at++) {
-    const token = source[at];
-    if (token === '\\') at = commandEnd(source, at) - 1;
-    else if (token === '{') at = (groupAt(source, at)?.end ?? source.length) - 1;
-    else if (token === '%') {
-      option += source.slice(start, at);
-      at = lineEnd(source, at);
-      start = at + 1;
-      if (at === source.length) at--;
-    } else if (token === ',' || token === undefined) {
-      const value = (option + source.slice(start, at)).trim();
-      if (value) options.push(value);
-      option = '';
-      start = at + 1;
-    }
-  }
-  return options;
-}
 
 function geometryDeclarations(prefix: string) {
   const declarations = [];

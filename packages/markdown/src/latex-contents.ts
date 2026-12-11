@@ -99,7 +99,8 @@ export function setLatexHeadingMode(tr: Transform, position: number, mode: Latex
   const end = commandEnd(open, 0);
   const option = !isStarred(node) && groupAt(open, whitespaceEnd(open, end), '[', ']');
   const entry = headingEntry(tr.doc, position, node);
-  const title = option ? open.slice(option.from, option.to) : headingTitle(tr.doc, position, node);
+  const full = headingTitle(tr.doc, position, node);
+  const title = option ? open.slice(option.from, option.to) : full;
   const after = position + node.nodeSize;
   if (entry && mode !== 'contents') {
     const raw = tr.doc.nodeAt(after);
@@ -112,8 +113,11 @@ export function setLatexHeadingMode(tr: Transform, position: number, mode: Latex
   }
   const rest = open.slice(option ? option.end : end + Number(isStarred(node)));
   const starred = mode !== 'numbered';
+  const short = !starred && entry && entry.title !== full
+    ? '[' + (entry.title.includes(']') ? '{' + entry.title + '}' : entry.title) + ']'
+    : '';
   tr.setNodeAttribute(position, 'open', '\\' + command + (starred ? '*' : '') +
-    (option && !starred ? open.slice(end, option.end) : '') + rest);
+    short + rest);
 }
 
 /** Keep a matching adjacent contents title in step with visual heading edits. */

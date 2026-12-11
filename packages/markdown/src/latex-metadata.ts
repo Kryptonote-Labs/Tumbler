@@ -1,5 +1,5 @@
 import type { Node } from 'prosemirror-model';
-import { argumentAt, commandEnd, groupAt, latexCommands, lineEnd, verbatimEnd } from './latex-syntax';
+import { argumentAt, commandEnd, latexCommands } from './latex-syntax';
 
 /** The argument of a preamble command, with offsets into the preamble source. */
 export type LatexCommandArgument = {
@@ -9,7 +9,7 @@ export type LatexCommandArgument = {
   line: number;
 };
 
-const opener = /^[ \t]*\\begin\s*\{document\}/m;
+const opener = /[ \t]*\\begin\s*\{document\}\s*$/;
 
 /**
  * Find the effective top-level `\name{…}` in a preamble. TeX uses the last definition, so this
@@ -20,32 +20,21 @@ export function latexPreambleCommand(
   name: string,
 ): LatexCommandArgument | undefined {
   let found: LatexCommandArgument | undefined;
-  for (let position = 0; position < prefix.length; position++) {
-    const character = prefix[position];
-    if (character === '%') position = lineEnd(prefix, position);
-    else if (character === '{') position = (groupAt(prefix, position)?.end ?? prefix.length) - 1;
-    else if (character === '\\') {
-      const end = commandEnd(prefix, position);
-      const command = prefix.slice(position + 1, end);
-      if (command === 'verb') {
-        position = verbatimEnd(prefix, end) - 1;
-        continue;
-      }
-      if (command === name) {
-        const group = argumentAt(prefix, end);
-        if (group) {
-          found = {
-            from: group.from,
-            to: group.to,
-            source: prefix.slice(group.from, group.to),
-            line: prefix.slice(0, position).split('\n').length,
-          };
-          position = group.end - 1;
-          continue;
-        }
-      }
-      position = end - 1;
-    }
+  const branches: boolean[] = [];
+  for (const command of latexCommands(prefix)) {
+    if (command.name === 'iffalse' || command.name === 'iftrue')
+      branches.push(command.name === 'iftrue');
+    else if (branches.length && command.name.startsWith('if')) branches.push(true);
+    else if (branches.length && command.name === 'else') branches[branches.length - 1] = !branches.at(-1);
+    else if (command.name === 'fi') branches.pop();
+    if (command.name !== name || branches.includes(false)) continue;
+    const group = argumentAt(prefix, command.end);
+    if (group) found = {
+      from: group.from,
+      to: group.to,
+      source: prefix.slice(group.from, group.to),
+      line: prefix.slice(0, command.start).split('\n').length,
+    };
   }
   return found;
 }

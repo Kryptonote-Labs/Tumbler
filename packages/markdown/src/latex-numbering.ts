@@ -349,6 +349,12 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     }
     if (type === 'latex_raw' || type === 'latex_inline') {
       const source = String(node.attrs.source);
+      const explicit = type === 'latex_inline' && /^\\footnote\s*\[\s*([+-]?\d+)\s*\]\s*\{/.exec(source);
+      if (explicit) {
+        const mark = Number(explicit[1]);
+        result.footnotes.set(position, footnotes === bodyFootnotes ? String(mark) : alph(mark).toLowerCase());
+        return false;
+      }
       if (type === 'latex_inline' && /^\\footnote\s*\{/.test(source)) {
         if (footnotes.known) {
           footnotes.count++;

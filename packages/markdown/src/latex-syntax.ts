@@ -41,7 +41,11 @@ export function groupAt(
     const character = source[next];
     if (character === '\\') next = commandWithUrlEnd(source, next) - 1;
     else if (character === '%') next = lineEnd(source, next);
-    else if (character === open) depth++;
+    else if (open !== '{' && character === '{') {
+      const group = groupAt(source, next);
+      if (!group) return;
+      next = group.end - 1;
+    } else if (character === open) depth++;
     else if (character === close && --depth === 0)
       return { from: position + 1, to: next, end: next + 1 };
   }
@@ -265,4 +269,27 @@ export function* latexDocumentStartCommands(source: string) {
     for (const command of latexCommands(source.slice(body.from, body.to)))
       yield { name: command.name, start: body.from + command.start, end: body.from + command.end };
   }
+}
+
+export function splitOptions(source: string) {
+  const options: string[] = [];
+  let start = 0;
+  let option = '';
+  for (let at = 0; at <= source.length; at++) {
+    const token = source[at];
+    if (token === '\\') at = commandEnd(source, at) - 1;
+    else if (token === '{') at = (groupAt(source, at)?.end ?? source.length) - 1;
+    else if (token === '%') {
+      option += source.slice(start, at);
+      at = lineEnd(source, at);
+      start = at + 1;
+      if (at === source.length) at--;
+    } else if (token === ',' || token === undefined) {
+      const value = (option + source.slice(start, at)).trim();
+      if (value) options.push(value);
+      option = '';
+      start = at + 1;
+    }
+  }
+  return options;
 }

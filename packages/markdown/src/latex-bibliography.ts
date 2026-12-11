@@ -3,7 +3,9 @@ import type { Transform } from 'prosemirror-transform';
 import { serializeLatex } from './latex';
 import { updateLatexBoundary, updateLatexNodeSource } from './latex-boundary-step';
 import { readLatexBibliographyContents, setLatexBibliographyContents } from './latex-contents';
-import { commandEnd, environmentAt, groupAt, latexCommands, lineEnd, whitespaceEnd } from './latex-syntax';
+import { readLatexPackages } from './latex-preamble';
+import { latexEffectivePrefix } from './latex-project';
+import { environmentAt, groupAt, latexCommands, latexUrlArgument, whitespaceEnd } from './latex-syntax';
 
 /** One BibTeX entry. Field values are kept as written, without their outer braces. */
 export type BibEntry = { type: string; key: string; fields: Record<string, string> };
@@ -23,14 +25,28 @@ export function parseBibtex(text: string): BibEntry[] {
   return bibtexSpans(text).map(({ entry }) => entry);
 }
 
+/** An entry delimiter is active only outside braced and quoted field values. */
+function bibEntryGroup(text: string, open: number) {
+  const close = text[open] === '(' ? ')' : '}';
+  let depth = 0;
+  let quoted = false;
+  for (let at = open + 1; at < text.length; at++) {
+    const token = text[at];
+    if (token === '\\') at++;
+    else if (token === '{') depth++;
+    else if (token === '}' && depth) depth--;
+    else if (!depth && token === '"') quoted = !quoted;
+    else if (!depth && !quoted && token === close) return { from: open + 1, to: at, end: at + 1 };
+  }
+}
+
 function bibtexSpans(text: string) {
   const entries: { entry: BibEntry; from: number; to: number; values: Record<string, string> }[] = [];
   const start = /@([A-Za-z]+)\s*([{(])/g;
   for (let match = start.exec(text); match; match = start.exec(text)) {
     const type = match[1]!.toLowerCase();
     const open = match.index + match[0].length - 1;
-    const close = match[2] === '{' ? '}' : ')';
-    const group = groupAt(text, open, match[2], close);
+    const group = bibEntryGroup(text, open);
     if (!group) break;
     start.lastIndex = group.end;
     if (type === 'comment' || type === 'string' || type === 'preamble') continue;
@@ -181,23 +197,17 @@ export function setLatexBibliographyEntries(
 export function latexBibliographyFiles(source: string) {
   const files: string[] = [];
   let style: string | undefined;
-  for (let next = 0; next < source.length; next++) {
-    if (source[next] === '%') next = lineEnd(source, next);
-    else if (source[next] === '\\') {
-      const end = commandEnd(source, next);
-      const name = source.slice(next + 1, end);
-      if (name === 'bibliography' || name === 'bibliographystyle' || name === 'addbibresource') {
-        const group = groupAt(source, whitespaceEnd(source, end));
-        if (group) {
-          const value = source.slice(group.from, group.to);
-          if (name === 'bibliographystyle') style = value.trim();
-          else
-            for (const part of value.split(','))
-              if (part.trim()) files.push(part.trim().replace(/(?:\.bib)?$/i, '.bib'));
-        }
-      }
-      next = end - 1;
-    }
+  for (const { name, end } of latexCommands(source, { nested: true })) {
+    if (name !== 'bibliography' && name !== 'bibliographystyle' && name !== 'addbibresource') continue;
+    const at = whitespaceEnd(source, end);
+    const option = name === 'addbibresource' ? groupAt(source, at, '[', ']') : undefined;
+    const group = groupAt(source, whitespaceEnd(source, option?.end ?? at));
+    if (!group) continue;
+    const value = source.slice(group.from, group.to);
+    if (name === 'bibliographystyle') style = value.trim();
+    else
+      for (const part of value.split(','))
+        if (part.trim()) files.push(part.trim().replace(/(?:\.bib)?$/i, '.bib'));
   }
   return { files, style };
 }
@@ -235,14 +245,30 @@ export function readLatexBibliography(source: string) {
   return { widestLabel: source.slice(widest.from, widest.to), entries };
 }
 
-const citeCommand = /\\(?:no)?cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]*)\}/g;
+/** Key spans leave citation style, stars and both optional notes intact during edits. */
+export function* latexCitationArguments(source: string) {
+  for (const command of latexCommands(source, {
+    nested: true,
+    skip: ({ name, end }) =>
+      name === 'url' || name === 'href' ? latexUrlArgument(source, end)?.end : undefined,
+  })) {
+    if (!/^(?:no)?cite[a-zA-Z]*$/.test(command.name)) continue;
+    let at = whitespaceEnd(source, command.end + Number(source[command.end] === '*'));
+    for (let index = 0; index < 2; index++) {
+      const note = groupAt(source, at, '[', ']');
+      if (!note) break;
+      at = whitespaceEnd(source, note.end);
+    }
+    const group = groupAt(source, at);
+    if (group && !/[{}]/.test(source.slice(group.from, group.to)))
+      yield { ...group, start: command.start };
+  }
+}
 
-/** The keys a `\cite` command names, in order. */
 export function latexCitationKeys(source: string) {
   const keys: string[] = [];
-  citeCommand.lastIndex = 0;
-  for (const match of source.matchAll(citeCommand))
-    for (const part of match[1]!.split(',')) if (part.trim()) keys.push(part.trim());
+  for (const group of latexCitationArguments(source))
+    for (const part of source.slice(group.from, group.to).split(',')) if (part.trim()) keys.push(part.trim());
   return keys;
 }
 
@@ -250,13 +276,18 @@ export function latexCitationKeys(source: string) {
  * Citation numbers in the order of first citation, as `unsrt` and `ieeetr` print them. Other
  * styles sort their lists, so they get no numbers rather than guessed ones.
  */
-export function latexCitationNumbers(document: Node, style: string | undefined) {
+export function latexCitationNumbers(document: Node, style: string | undefined, known?: ReadonlyMap<string, unknown>) {
   if (style !== 'unsrt' && style !== 'ieeetr' && style !== 'unsrtnat') return;
+  if (style === 'unsrtnat') {
+    const natbib = readLatexPackages(latexEffectivePrefix(document)).find(item => item.name === 'natbib');
+    const mode = natbib?.options.findLast(option => ['authoryear', 'numbers', 'super'].includes(option));
+    if (natbib && (!mode || mode === 'authoryear')) return;
+  }
   const numbers = new Map<string, number>();
   document.descendants((node) => {
     if (node.type.name !== 'latex_inline') return true;
     for (const key of latexCitationKeys(String(node.attrs.source)))
-      if (!numbers.has(key)) numbers.set(key, numbers.size + 1);
+      if ((!known || known.has(key)) && !numbers.has(key)) numbers.set(key, numbers.size + 1);
     return false;
   });
   return numbers;
@@ -264,13 +295,26 @@ export function latexCitationNumbers(document: Node, style: string | undefined) 
 
 /** A short "Author Year" name for an entry, for lists and unnumbered citations. */
 export function bibEntryName(entry: BibEntry) {
-  const authors = (entry.fields.author ?? entry.fields.editor ?? '')
-    .split(/\s+and\s+/i)
-    .map((name) => {
-      const value = name.replace(/[{}]/g, '').trim();
-      return value.includes(',') ? value.split(',')[0]!.trim() : (value.split(/\s+/).at(-1) ?? '');
-    })
-    .filter(Boolean);
+  const source = entry.fields.author ?? entry.fields.editor ?? '';
+  const authors: string[] = [];
+  let from = 0;
+  const separator = /\s+and\s+/iy;
+  for (let at = 0; at <= source.length; at++) {
+    if (source[at] === '{') {
+      at = (groupAt(source, at)?.end ?? source.length) - 1;
+      continue;
+    }
+    separator.lastIndex = at;
+    if (at < source.length && !separator.test(source)) continue;
+    const name = source.slice(from, at).trim();
+    const value = name.replace(/[{}]/g, '').trim();
+    const family = groupAt(name, 0)?.end === name.length
+      ? value : value.includes(',') ? value.split(',')[0]!.trim() : value.split(/\s+/).at(-1);
+    if (family) authors.push(family);
+    if (at === source.length) break;
+    from = separator.lastIndex;
+    at = from - 1;
+  }
   const people =
     authors.length > 2 ? authors[0] + ' et al.' : authors.join(' and ');
   const year = entry.fields.year ?? '';
@@ -318,11 +362,11 @@ export function addLatexBibliographyDatabase(tr: Transform, name: string) {
   if (files.length) {
     tr.doc.descendants((node, position) => {
       const source = node.attrs.source;
-      if (added || typeof source !== 'string' || !/\\bibliography\s*\{/.test(source)) return true;
-      const updated = source.replace(
-        /(\\bibliography\s*\{[^{}]*)\}/,
-        (_match, head: string) => head + ',' + name + '}',
-      );
+      if (added || typeof source !== 'string') return true;
+      const command = Array.from(latexCommands(source)).find(item => item.name === 'bibliography');
+      const group = command && groupAt(source, whitespaceEnd(source, command.end));
+      if (!group) return true;
+      const updated = source.slice(0, group.to) + ',' + name + source.slice(group.to);
       updateLatexNodeSource(tr, position, updated);
       added = updated !== source;
       return false;
