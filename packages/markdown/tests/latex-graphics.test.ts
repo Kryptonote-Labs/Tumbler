@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
-  layoutLatexGraphic, parseLatex, readLatexFigure, readLatexGraphic, serializeLatex,
+  latexBitmapSize, layoutLatexGraphic, parseLatex, readLatexFigure, readLatexGraphic, serializeLatex,
 } from '../src/latex';
 
 const natural = { width: 300, height: 150 };
@@ -43,4 +43,16 @@ test('figure alignment follows declarations before the picture, ignoring example
   expect(align('% \\centering\n')).toBe('left');
   expect(align('\\centering ')).toBe('center');
   expect(align('\\centering\\raggedleft ')).toBe('right');
+});
+
+test('bitmap print size follows PNG, JFIF and Exif density, with a fallback for missing metadata', async () => {
+  const sharp = (await import('sharp')).default;
+  const bitmap = sharp({ create: { width: 300, height: 150, channels: 3, background: 'blue' } });
+  for (const image of [bitmap.clone().png(), bitmap.clone().jpeg()]) {
+    const bytes = await image.withMetadata({ density: 300 }).toBuffer();
+    expect(latexBitmapSize(bytes, 300, 150)).toEqual({ width: 96, height: 48 });
+  }
+  const jfif = Uint8Array.from([255,216,255,224,0,16,74,70,73,70,0,1,2,1,1,44,0,150,0,0]);
+  expect(latexBitmapSize(jfif, 300, 150)).toEqual({ width: 96, height: 96 });
+  expect(latexBitmapSize(jfif.subarray(0, 14), 300, 150)).toEqual({ width: 400, height: 200 });
 });
