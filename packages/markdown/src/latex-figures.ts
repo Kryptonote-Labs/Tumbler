@@ -109,6 +109,23 @@ function figureTikzPicture(source: string, body: number) {
   return tikz;
 }
 
+function figureAlignment(before: string) {
+  let alignment: 'left' | 'center' | 'right' = 'left';
+  for (const { name, end } of latexCommands(before)) {
+    if (name === 'centering') alignment = 'center';
+    if (name === 'raggedright') alignment = 'left';
+    if (name === 'raggedleft') alignment = 'right';
+    if (name === 'begin') {
+      const tag = groupAt(before, whitespaceEnd(before, end));
+      const environment = tag && before.slice(tag.from, tag.to);
+      if (environment === 'center') alignment = 'center';
+      if (environment === 'flushright') alignment = 'right';
+      if (environment === 'flushleft') alignment = 'left';
+    }
+  }
+  return alignment;
+}
+
 /** The picture in a figure: its file or TikZ source and its width as a share of the text width. */
 export function readLatexFigure(source: string) {
   const environment = /^\s*\\begin\s*\{(figure\*?)\}/.exec(source);
@@ -118,6 +135,7 @@ export function readLatexFigure(source: string) {
   const width = /^([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth)$/.exec(picture?.width ?? '');
   return {
     graphic,
+    alignment: graphic && figureAlignment(source.slice(environment[0].length, graphic.start)),
     wide: environment[1] === 'figure*',
     panels: readLatexSubfigures(source),
     picture,

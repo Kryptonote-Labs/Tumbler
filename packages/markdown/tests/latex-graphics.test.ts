@@ -35,3 +35,12 @@ test('graphicx sizes reserve the printed box with distinct line, column and page
   expect(size('scale=0.5,angle=90').width).toBeCloseTo(75);
   expect(size('scale=0.5,angle=90').height).toBeCloseTo(150);
 });
+
+test('figure alignment follows declarations before the picture, ignoring examples in comments', () => {
+  const align = (prefix: string) => readLatexFigure(
+    '\\begin{figure}' + prefix + '\\includegraphics{plot}\\end{figure}',
+  )?.alignment;
+  expect(align('% \\centering\n')).toBe('left');
+  expect(align('\\centering ')).toBe('center');
+  expect(align('\\centering\\raggedleft ')).toBe('right');
+});
