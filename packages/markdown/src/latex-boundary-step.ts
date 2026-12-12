@@ -1,3 +1,4 @@
+import { mergeBibliographyEntries, mergeBibliographyFiles, mergeCitationAdditions } from './latex-bibliography-merge';
 import type { Node, Schema } from 'prosemirror-model';
 import { AttrStep, Step, StepResult, type Mappable, type Transform } from 'prosemirror-transform';
 
@@ -19,6 +20,21 @@ function change(from: string, to: string) {
 function rebase(base: string, value: string, current: string) {
   if (current === base) return value;
   if (current === value || base === value) return current;
+  if (value.includes('filecontents') || current.includes('filecontents')) {
+    const merged = mergeBibliographyEntries(base, value, current);
+    if (merged !== undefined) return merged ?? undefined;
+    // The preamble command may also be the local change and the new entry the remote one.
+    const reverse = mergeBibliographyEntries(base, current, value);
+    if (reverse !== undefined) return reverse ?? undefined;
+  }
+  if (value.includes('\\bibliography') && current.includes('\\bibliography')) {
+    const merged = mergeBibliographyFiles(base, value, current);
+    if (merged !== undefined) return merged;
+  }
+  if (base.includes('cite')) {
+    const merged = mergeCitationAdditions(base, value, current);
+    if (merged !== undefined) return merged;
+  }
   const edit = change(base, value);
   const remote = change(base, current);
   const offset = remote.end <= edit.start ? remote.text.length - (remote.end - remote.start) : 0;

@@ -134,6 +134,7 @@ export {
   setLatexBibliographyEntries,
   writeBibEntry,
 } from './latex-bibliography';
+export { mergeBibEntry } from './latex-bibliography-merge';
 export type { BibEntry, LatexBibliographyDatabase } from './latex-bibliography';
 export type { LatexNumbering } from './latex-numbering';
 export { latexBitmapSize } from './latex-bitmap';
