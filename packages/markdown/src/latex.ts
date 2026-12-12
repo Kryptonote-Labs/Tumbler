@@ -387,6 +387,7 @@ function blockStart(source: string, position: number, context: SourceContext) {
   // vertical block without changing the authored whitespace or breaking mid-paragraph prose.
   if (space && /^(?:\s*$|[^\S\r\n]*\r?\n[^\S\r\n]*\r?\n)/.test(source.slice(space.end))) return true;
   return (
+    command === '\\par' ||
     command === '\\begin' ||
     (command === '\\begingroup' && !!latexGeneratedListAt(source, position)) ||
     !!readLatexTitleSetter(source, position) ||
@@ -642,7 +643,10 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
   const nodes: Node[] = [];
   let position = 0;
   while (position < source.length) {
-    const start = whitespaceEnd(source, position);
+    // Keep explicit paragraph breaks in the same lossless separator as blank lines.
+    let start = whitespaceEnd(source, position);
+    while (source.startsWith('\\par', start) && commandEnd(source, start) === start + 4)
+      start = whitespaceEnd(source, start + 4);
     const before = source.slice(position, start);
     if (start === source.length) return { nodes, tail: before };
     const abstract = latexAbstractAt(source, start);
@@ -1154,7 +1158,9 @@ function withBlankLine(before: string) {
  */
 function separatorSource(parent: Node, index: number, authored: string | null = parent.child(index).attrs.before) {
   const node = parent.child(index);
-  const before = authored ?? (index === 0 ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
+  let before = authored ?? (index === 0 ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
+  // Replacing an image after a bare \par with prose must not form a new control word.
+  if (before.endsWith('\\par') && /^[a-zA-Z@]/.test(blockSource(node))) before += ' ';
   const previous = index ? parent.child(index - 1) : undefined;
   if (!previous || parent.type.name === 'latex_contents_line') return before;
   if (previous.type.name === 'paragraph' && previous.attrs.before == null && joinsParagraph(node))
