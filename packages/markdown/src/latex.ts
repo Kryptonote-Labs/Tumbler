@@ -117,12 +117,13 @@ export {
 } from './latex-metadata';
 export type { LatexCommandArgument } from './latex-metadata';
 export { latexEquationRows, latexNumbering } from './latex-numbering';
-import { latexBibliographyFallbackEnd } from './latex-bibliography';
+import { latexBibliographyFallbackEnd, latexBibliographyFiles } from './latex-bibliography';
 export {
   addLatexBibliographyDatabase,
   bibEntryName,
   latexBibliographyDatabases,
   latexBibliographyFiles,
+  isLatexBibliographyBlock,
   readLatexBibliography,
   insertEmptyLatexBibliography,
   isEmptyLatexBibliography,
@@ -1350,6 +1351,14 @@ function flattenSelectedIncludes(content: Fragment): Fragment {
     }
   });
   return Fragment.fromArray(nodes);
+}
+
+/** Read bibliography directives in document order, including only active project files. */
+export function latexDocumentBibliography(document: Node) {
+  const expanded = document.attrs.latexProject
+    ? document.copy(flattenSelectedIncludes(document.content))
+    : document;
+  return latexBibliographyFiles(serializeLatex(expanded));
 }
 
 /** Replace an include instance with independent copies of its expanded blocks. */

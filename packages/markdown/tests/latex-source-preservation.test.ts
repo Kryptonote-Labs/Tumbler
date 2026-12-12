@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Transform } from 'prosemirror-transform';
 import {
-  bibEntryName, latexBibliographyFiles, latexCitationKeys, latexCitationNumbers, latexNumbering,
+  bibEntryName, latexBibliographyFiles, latexDocumentBibliography, latexCitationKeys, latexCitationNumbers, latexNumbering,
   latexPreambleCommand, parseBibtex, parseLatex, parseLatexProject, readLatexBeamerFrame,
   readLatexFigure, serializeLatex, serializeLatexProject, setLatexDocumentFont,
   setLatexFigureWidth, setLatexHeadingMode, setLatexPreambleCommand,
@@ -94,4 +94,15 @@ test('prose replacing an image does not join the preceding paragraph command', (
   const start = doc.child(0).nodeSize + 1;
   const edited = new Transform(doc).replaceWith(start, start + 1, doc.type.schema.text('Two'));
   expect(serializeLatex(edited.doc)).toBe('One\\par Two');
+});
+
+test('bibliography settings follow included chapters and ignore unused files', () => {
+  const main = article('\\input{chapter}');
+  const doc = parseLatexProject('main.tex', new Map([
+    ['main.tex', main],
+    ['chapter.tex', String.raw`See \cite{entry}.\bibliographystyle{unsrt}\bibliography{used}`],
+    ['unused.tex', String.raw`\bibliographystyle{plain}\bibliography{ignored}`],
+  ]));
+  expect(latexDocumentBibliography(doc)).toEqual({ style: 'unsrt', files: ['used.bib'] });
+  expect(serializeLatex(doc)).toBe(main);
 });
