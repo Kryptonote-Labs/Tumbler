@@ -1,3 +1,5 @@
+import { transform } from './matrix.ts';
+import type { readType1Program } from './type1-program.ts';
 import { invalid, unsupported } from './objects.ts';
 
 const accentNames = new Map([
@@ -26,11 +28,8 @@ function standardGlyph(code: number) {
   );
 }
 
-/** Interpret an Adobe Type 1 charstring as outline geometry in its design units. */
-export function type1Outline(
-  font: { subrs: ReadonlyMap<number, Uint8Array>; glyphs: ReadonlyMap<string, Uint8Array> },
-  glyph: string,
-) {
+/** Interpret an Adobe Type 1 charstring in thousandths of an em. */
+export function type1Outline(font: ReturnType<typeof readType1Program>, glyph: string) {
   const path: string[] = [];
   let operations = 0;
   const paint = (name: string, offsetX: number, offsetY: number, depth: number) => {
@@ -48,9 +47,10 @@ export function type1Outline(
       return stack.splice(-count, count);
     };
     const point = (px: number, py: number) => {
-      if (!Number.isFinite(px) || !Number.isFinite(py))
+      const [tx, ty] = transform(font.outlineMatrix, px + offsetX, py + offsetY);
+      if (!Number.isFinite(tx) || !Number.isFinite(ty))
         invalid('Invalid Type 1 outline coordinate.');
-      return `${px + offsetX} ${py + offsetY}`;
+      return `${tx} ${ty}`;
     };
     const move = (dx: number, dy: number) => {
       if (flex) flex.push([dx, dy]);
