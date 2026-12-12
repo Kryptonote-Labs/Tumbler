@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { receiveTransaction, sendableSteps } from 'prosemirror-collab';
-import { undo } from 'prosemirror-history';
+import { redo, undo } from 'prosemirror-history';
 import type { Transaction } from 'prosemirror-state';
 import { latexState } from '../src/latex-editor';
 import {
@@ -77,4 +77,49 @@ test('concurrent additions to a citation keep both keys and the original locator
   const cite = (keys: string) => updateLatexNodeSource(start.tr, 1, '\\cite[p. 3]{book,' + keys + '}');
   const merged = receive(start.apply(cite('a,b')), cite('b,c'));
   expect(serializeLatex(merged.doc)).toContain('\\cite[p. 3]{book,b,c,a}');
+});
+
+test('the first author can undo and redo after the other author has synced', () => {
+  const empty = '\\begin{thebibliography}{9}\n\\end{thebibliography}';
+  for (const [body, database, biblatex] of [
+    ['Text.', 'references', false],
+    [empty, 'references', false],
+    ['\\bibliography{external}', 'references', false],
+    ['Text.', 'other', false],
+    [empty, 'other', false],
+    ['Text.', 'references', true],
+    ['Text.', 'other', true],
+  ] as const) {
+    const doc = parseLatex('\\documentclass{article}\n' + (biblatex ? '\\usepackage{biblatex}\n' : '') +
+      '\\begin{document}\n' + body + '\n\\end{document}');
+    let first = latexState(doc, 0, 'first');
+    let second = latexState(doc, 0, 'second');
+    const sync = (sender: typeof first, receiver: typeof first) => {
+      const { steps, clientID } = sendableSteps(sender)!;
+      const ids = steps.map(() => clientID);
+      return [sender.apply(receiveTransaction(sender, steps, ids)),
+        receiver.apply(receiveTransaction(receiver, steps, ids))] as const;
+    };
+    first = first.apply(add(first.tr, 'references', 'first'));
+    second = second.apply(add(second.tr, database, 'second'));
+    [first, second] = sync(first, second);
+    [second, first] = sync(second, first);
+    const merged = serializeLatex(first.doc);
+    if (biblatex) expect(merged.match(/\\addbibresource\{references.bib\}/g)).toHaveLength(1);
+    expect(undo(first, tr => { first = first.apply(tr); })).toBe(true);
+    [first, second] = sync(first, second);
+    expect(first.doc.eq(second.doc)).toBe(true);
+    const written = serializeLatex(first.doc);
+    expect(written).not.toContain('@book{first,');
+    expect(written).toContain('@book{second,');
+    if (biblatex) {
+      expect(written).toContain('\\addbibresource{' + database + '.bib}');
+      expect(written).toContain('\\printbibliography');
+    } else {
+      const prefix = body.includes('external') ? 'external,' : '';
+      expect(written).toContain('\\bibliography{' + prefix + database + '}');
+    }
+    expect(redo(first, tr => { first = first.apply(tr); })).toBe(true);
+    expect(serializeLatex(first.doc)).toBe(merged);
+  }
 });

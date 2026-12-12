@@ -7,7 +7,7 @@ import {
   splitBlockAs,
 } from 'prosemirror-commands';
 import { refreshLatexHeadingContents } from './latex-contents';
-import { reconcileBibliographyInsertions } from './latex-bibliography-merge';
+import { reconcileBibliographyInsertions, retainSharedBibliography } from './latex-bibliography-merge';
 import { Mapping } from 'prosemirror-transform';
 import { collab } from 'prosemirror-collab';
 import { history, isHistoryTransaction, redo, undo } from 'prosemirror-history';
@@ -444,7 +444,8 @@ export function latexState(
           syncLatexIncludes(transaction, previous.doc);
           retainDetachedLatexFiles(transaction, previous.doc);
           for (const received of transactions)
-            if (received.getMeta('rebased')) {
+            if (isHistoryTransaction(received)) retainSharedBibliography(transaction, received);
+            else if (received.getMeta('rebased')) {
               reconcileBibliographyInsertions(transaction, received);
               refreshRebasedLatexFiles(transaction, received);
             }

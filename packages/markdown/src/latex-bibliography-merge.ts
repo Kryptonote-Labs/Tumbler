@@ -1,5 +1,6 @@
 import type { Transaction } from 'prosemirror-state';
-import { updateLatexNodeSource } from './latex-boundary-step';
+import { serializeLatex } from './latex';
+import { LatexBoundaryStep, updateLatexNodeSource } from './latex-boundary-step';
 import { ReplaceStep, type Transform } from 'prosemirror-transform';
 import {
   addLatexBibliographyDatabase,
@@ -30,9 +31,46 @@ export function mergeBibEntry(base: BibEntry, local: BibEntry, current: BibEntry
   return { type, key, fields };
 }
 
+function removedDatabase(base: string, value: string) {
+  if (value.length >= base.length || !/^[ \t]*\\begin\s*\{document\}/m.test(value)) return;
+  const kept = latexBibliographyDatabases(value);
+  return latexBibliographyDatabases(base).find(db =>
+    !kept.some(item => item.name === db.name) && setLatexBibliographyEntries(value, db.name, db.entries) === base);
+}
+
+/** Undo of a first insertion also undoes the list. Other authors may now depend on it. */
+export function retainSharedBibliography(tr: Transaction, history: Transaction) {
+  for (const step of history.steps) {
+    if (!(step instanceof LatexBoundaryStep) || step.boundary !== 'prefix') continue;
+    if (!removedDatabase(step.base, step.value)) continue;
+    const previous = latexBibliographyFiles(serializeLatex(history.before)).files;
+    const databases = latexBibliographyDatabases(tr.doc.attrs.prefix);
+    for (const file of previous)
+      if (databases.some(db => db.name === file && db.entries.length))
+        addLatexBibliographyDatabase(tr, file.slice(0, -4));
+    return;
+  }
+}
+
 // Only replay edits produced by the database writer. Hand-written changes to comments,
 // macros or surrounding LaTeX must still go through the ordinary source merge.
 export function mergeBibliographyEntries(base: string, value: string, current: string) {
+  // Two first additions can also register the same BibLaTeX resource.
+  if (value.includes('\\addbibresource') && current.includes('\\addbibresource')) {
+    const begin = /\\begin\s*\{document\}\s*$/.exec(base);
+    if (begin && latexBibliographyFiles(current).files.some(file =>
+      value === base.slice(0, begin.index) + '\\addbibresource{' + file + '}\n' + base.slice(begin.index))) return current;
+  }
+  const removed = removedDatabase(base, value);
+  if (removed) {
+    const target = latexBibliographyDatabases(current).find(item => item.name === removed.name);
+    if (!target) return current;
+    const entries = target.entries.filter(entry => !removed.entries.some(old =>
+      old.key === entry.key && JSON.stringify(old) === JSON.stringify(entry)));
+    if (entries.length || current.slice(target.span.from, target.span.to) !== base.slice(removed.span.from, removed.span.to))
+      return setLatexBibliographyEntries(current, target.name, entries);
+    return current.slice(0, target.span.from) + current.slice(target.span.to).replace(/^\n/, '');
+  }
   const before = latexBibliographyDatabases(base);
   for (const db of latexBibliographyDatabases(value)) {
     const prior = before.find(item => item.name === db.name);
@@ -77,6 +115,14 @@ export function mergeBibliographyFiles(base: string, value: string, current: str
   const from = bibliographyGroup(base);
   const to = bibliographyGroup(value);
   const target = bibliographyGroup(current);
+  // Undo a generated heading after a collaborator has extended its file list.
+  if (from && target && !to && isEmptyLatexBibliography(value) &&
+      latexBibliographyFallbackEnd(base, from.end) === base.length) {
+    const original = base.slice(from.from, from.to);
+    const list = current.slice(target.from, target.to);
+    if (list.startsWith(original + ','))
+      return current.slice(0, target.from) + list.slice(original.length + 1) + current.slice(target.to);
+  }
   if (!to || !target) return;
   const list = value.slice(to.from, to.to);
   let name = list;

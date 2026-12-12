@@ -336,17 +336,18 @@ export function addLatexBibliographyDatabase(tr: Transform, name: string) {
   const source = serializeLatex(tr.doc);
   const { files, style } = latexBibliographyFiles(source);
   const file = name + '.bib';
-  if (files.includes(file)) return;
   const empty = emptyLatexBibliographyPosition(tr.doc);
   const prefix = String(tr.doc.attrs.prefix);
   if (/\\addbibresource\b|\\usepackage\s*(?:\[[^\]]*\]\s*)?\{biblatex\}/.test(prefix)) {
-    const begin = /\\begin\s*\{document\}\s*$/.exec(prefix);
-    if (!begin) throw new Error('Add a document preamble before adding a bibliography.');
-    updateLatexBoundary(
-      tr,
-      'prefix',
-      prefix.slice(0, begin.index) + '\\addbibresource{' + file + '}\n' + prefix.slice(begin.index),
-    );
+    if (!files.includes(file)) {
+      const begin = /\\begin\s*\{document\}\s*$/.exec(prefix);
+      if (!begin) throw new Error('Add a document preamble before adding a bibliography.');
+      updateLatexBoundary(
+        tr,
+        'prefix',
+        prefix.slice(0, begin.index) + '\\addbibresource{' + file + '}\n' + prefix.slice(begin.index),
+      );
+    }
     if (empty !== undefined) {
       const { included } = readLatexBibliographyContents(tr.doc);
       if (included) setLatexBibliographyContents(tr, false);
@@ -358,6 +359,7 @@ export function addLatexBibliographyDatabase(tr: Transform, name: string) {
       );
     return;
   }
+  if (files.includes(file)) return;
   let added = false;
   if (files.length) {
     tr.doc.descendants((node, position) => {

@@ -27,7 +27,7 @@ function rebase(base: string, value: string, current: string) {
     const reverse = mergeBibliographyEntries(base, current, value);
     if (reverse !== undefined) return reverse ?? undefined;
   }
-  if (value.includes('\\bibliography') && current.includes('\\bibliography')) {
+  if (current.includes('\\bibliography') && (value.includes('\\bibliography') || base.includes('\\bibliography'))) {
     const merged = mergeBibliographyFiles(base, value, current);
     if (merged !== undefined) return merged;
   }
@@ -44,7 +44,7 @@ function rebase(base: string, value: string, current: string) {
 }
 
 /** Page setup and source edits must merge over concurrent changes to other preamble lines. */
-class LatexBoundaryStep extends Step {
+export class LatexBoundaryStep extends Step {
   constructor(
     readonly boundary: Boundary,
     readonly base: string,
