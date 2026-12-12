@@ -11,9 +11,9 @@ function encrypt(input: Uint8Array, seed: number) {
   });
 }
 
-test('an embedded Type 1 font decodes its encoding and paints the encrypted glyph outline', () => {
+function sampleFont(matrix = '') {
   const header = bytes(
-    '%!PS-AdobeFont-1.0\n/Encoding 256 array\ndup 65 /sample put\ncurrentfile eexec\n',
+    `%!PS-AdobeFont-1.0\n${matrix}\n/Encoding 256 array\ndup 65 /sample put\ncurrentfile eexec\n`,
   );
   const glyph = encrypt(
     Uint8Array.of(139, 248, 136, 13, 139, 139, 21, 239, 6, 239, 7, 39, 6, 9, 14),
@@ -27,7 +27,18 @@ test('an embedded Type 1 font decodes its encoding and paints the encrypted glyp
     ]),
     55665,
   );
-  const font = readType1Program(Uint8Array.from([...header, ...body]), header.length, body.length);
+  return readType1Program(Uint8Array.from([...header, ...body]), header.length, body.length);
+}
+
+test('an embedded Type 1 font decodes its encoding and paints the encrypted glyph outline', () => {
+  const font = sampleFont();
   expect(font.encoding.get(65)).toBe('sample');
   expect(type1Outline(font, 'sample')).toBe('M0 0 L100 0 L100 100 L0 100 Z');
+});
+
+test('Type 1 outlines use the embedded FontMatrix in PDF thousandths of an em', () => {
+  const large = sampleFont('/FontMatrix [0.00048828125 0 0 0.00048828125 0 0] readonly def');
+  expect(type1Outline(large, 'sample')).toBe('M0 0 L48.828125 0 L48.828125 48.828125 L0 48.828125 Z');
+  const slanted = sampleFont('/FontMatrix [.001 0 .00025 .001 .01 0] def');
+  expect(type1Outline(slanted, 'sample')).toBe('M10 0 L110 0 L135 100 L35 100 Z');
 });

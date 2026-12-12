@@ -1,6 +1,16 @@
+import { identity, matrix } from './matrix.ts';
 import { invalid } from './objects.ts';
 
 const latin1 = new TextDecoder('iso-8859-1');
+
+// Type 1 charstrings use the font's own design grid. Convert their coordinates
+// to the same 1000-unit grid as PDF widths without changing the text advance.
+function outlineMatrix(header: string) {
+  const literal = /\/FontMatrix\s*\[([^\]]*)\]/.exec(header.replace(/%[^\r\n]*/g, ''))?.[1];
+  if (!literal) return identity;
+  const values = literal.trim().split(/\s+/, 7).map((value) => Number(value) * 1000);
+  return matrix(values);
+}
 
 function decrypt(input: Uint8Array, seed: number, discard: number) {
   const output = new Uint8Array(Math.max(0, input.length - discard));
@@ -71,5 +81,5 @@ export function readType1Program(
   const encoding = new Map<number, string>();
   for (const match of clear.matchAll(/\bdup\s+(\d+)\s+\/([^\s/]+)\s+put\b/g))
     encoding.set(Number(match[1]), match[2]!);
-  return { subrs, glyphs, encoding };
+  return { subrs, glyphs, encoding, outlineMatrix: outlineMatrix(clear) };
 }

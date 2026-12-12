@@ -37,7 +37,9 @@ a protected document; password-required and invalid-password errors are distinct
 `PdfInterpreter.page(index)` compiles positioned glyphs, paths, images, Form XObjects and
 annotation appearances into a source-aware scene. Glyphs retain character codes, CIDs, Unicode,
 source ranges, font metrics and explicit transforms. Embedded TrueType, OpenType, CFF and Type 1
-outlines are painted directly. Standard unembedded fonts use individual host glyphs with PDF advances.
+outlines are painted directly. For embedded Type 1 fonts, the font program’s literal `FontMatrix`
+sets the outline scale and orientation while PDF widths determine the spacing.
+Standard unembedded fonts use individual host glyphs with PDF advances.
 `paintPdfPage` accepts a canvas and replaceable image/path host; it never asks the browser to
 lay out PDF text. Its optional `region: {x, y, width, height}` paints an integer device-pixel
 rectangle at the supplied scale, including translated clips, images and shadings. This allows
