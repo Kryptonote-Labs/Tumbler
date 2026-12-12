@@ -1,3 +1,4 @@
+import { latexGraphicOptions } from './latex-graphics';
 import { latexFieldSource, latexFieldText } from './latex-metadata';
 import { findLatexCommand, splice } from './latex-scan';
 import { latexLength } from './latex-lengths';
@@ -48,13 +49,15 @@ function outsidePanels(source: string, name: string) {
 export function readLatexSubfigures(source: string) {
   return panelRanges(source).map(panel => {
     const graphic = findLatexCommand(panel.body, 'includegraphics');
+    const picture = graphic && latexGraphicOptions(graphic);
     const rule = findLatexCommand(panel.body, 'rule');
     const height = rule && groupAt(panel.body, whitespaceEnd(panel.body, rule.end));
     return {
       ...panel,
       caption: readLatexCaption(panel.body),
       label: findLatexCommand(panel.body, 'label')?.body.text.trim(),
-      graphic: graphic?.body.text.trim(),
+      picture,
+      graphic: picture?.path,
       rule: rule && height
         ? { width: latexLength(rule.body.text), height: latexLength(panel.body.slice(height.from, height.to)) }
         : undefined,
@@ -111,22 +114,15 @@ export function readLatexFigure(source: string) {
   const environment = /^\s*\\begin\s*\{(figure\*?)\}/.exec(source);
   if (!environment) return;
   const graphic = outsidePanels(source, 'includegraphics');
-  const options = splitOptions(graphic?.option?.text ?? '');
-  function value(key: string) {
-    const option = options.findLast(part => part.split('=', 1)[0]!.trim() === key);
-    if (!option?.includes('=')) return;
-    const raw = option.slice(option.indexOf('=') + 1).trim();
-    const group = groupAt(raw, 0);
-    return group?.end === raw.length ? raw.slice(group.from, group.to).trim() : raw;
-  }
-  const width = /^([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth)$/.exec(value('width') ?? '');
-  const page = value('page');
+  const picture = graphic && latexGraphicOptions(graphic);
+  const width = /^([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth)$/.exec(picture?.width ?? '');
   return {
     graphic,
     wide: environment[1] === 'figure*',
     panels: readLatexSubfigures(source),
-    path: graphic?.body.text.trim(),
-    page: page && /^\d+$/.test(page) ? Number(page) : 1,
+    picture,
+    path: picture?.path,
+    page: picture?.page ?? 1,
     tikz: graphic ? undefined : figureTikzPicture(source, environment[0].length),
     /** Undefined when the width is not a share of the line, such as `5cm`. */
     width: width ? Number(width[1] || 1) : graphic?.option ? undefined : 1,

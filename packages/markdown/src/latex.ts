@@ -135,6 +135,7 @@ export {
 } from './latex-bibliography';
 export type { BibEntry, LatexBibliographyDatabase } from './latex-bibliography';
 export type { LatexNumbering } from './latex-numbering';
+export { readLatexGraphic, layoutLatexGraphic, type LatexGraphic } from './latex-graphics';
 export { findLatexCommand } from './latex-scan';
 export {
   latexFigureSource,
