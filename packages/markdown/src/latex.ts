@@ -117,12 +117,13 @@ export {
 } from './latex-metadata';
 export type { LatexCommandArgument } from './latex-metadata';
 export { latexEquationRows, latexNumbering } from './latex-numbering';
-import { latexBibliographyFallbackEnd } from './latex-bibliography';
+import { latexBibliographyFallbackEnd, latexBibliographyFiles } from './latex-bibliography';
 export {
   addLatexBibliographyDatabase,
   bibEntryName,
   latexBibliographyDatabases,
   latexBibliographyFiles,
+  isLatexBibliographyBlock,
   readLatexBibliography,
   insertEmptyLatexBibliography,
   isEmptyLatexBibliography,
@@ -135,6 +136,8 @@ export {
 } from './latex-bibliography';
 export type { BibEntry, LatexBibliographyDatabase } from './latex-bibliography';
 export type { LatexNumbering } from './latex-numbering';
+export { latexBitmapSize } from './latex-bitmap';
+export { readLatexGraphic, layoutLatexGraphic, type LatexGraphic } from './latex-graphics';
 export { findLatexCommand } from './latex-scan';
 export {
   latexFigureSource,
@@ -386,6 +389,7 @@ function blockStart(source: string, position: number, context: SourceContext) {
   // vertical block without changing the authored whitespace or breaking mid-paragraph prose.
   if (space && /^(?:\s*$|[^\S\r\n]*\r?\n[^\S\r\n]*\r?\n)/.test(source.slice(space.end))) return true;
   return (
+    command === '\\par' ||
     command === '\\begin' ||
     (command === '\\begingroup' && !!latexGeneratedListAt(source, position)) ||
     !!readLatexTitleSetter(source, position) ||
@@ -641,7 +645,10 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
   const nodes: Node[] = [];
   let position = 0;
   while (position < source.length) {
-    const start = whitespaceEnd(source, position);
+    // Keep explicit paragraph breaks in the same lossless separator as blank lines.
+    let start = whitespaceEnd(source, position);
+    while (source.startsWith('\\par', start) && commandEnd(source, start) === start + 4)
+      start = whitespaceEnd(source, start + 4);
     const before = source.slice(position, start);
     if (start === source.length) return { nodes, tail: before };
     const abstract = latexAbstractAt(source, start);
@@ -1153,7 +1160,9 @@ function withBlankLine(before: string) {
  */
 function separatorSource(parent: Node, index: number, authored: string | null = parent.child(index).attrs.before) {
   const node = parent.child(index);
-  const before = authored ?? (index === 0 ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
+  let before = authored ?? (index === 0 ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
+  // Replacing an image after a bare \par with prose must not form a new control word.
+  if (before.endsWith('\\par') && /^[a-zA-Z@]/.test(blockSource(node))) before += ' ';
   const previous = index ? parent.child(index - 1) : undefined;
   if (!previous || parent.type.name === 'latex_contents_line') return before;
   if (previous.type.name === 'paragraph' && previous.attrs.before == null && joinsParagraph(node))
@@ -1343,6 +1352,14 @@ function flattenSelectedIncludes(content: Fragment): Fragment {
     }
   });
   return Fragment.fromArray(nodes);
+}
+
+/** Read bibliography directives in document order, including only active project files. */
+export function latexDocumentBibliography(document: Node) {
+  const expanded = document.attrs.latexProject
+    ? document.copy(flattenSelectedIncludes(document.content))
+    : document;
+  return latexBibliographyFiles(serializeLatex(expanded));
 }
 
 /** Replace an include instance with independent copies of its expanded blocks. */

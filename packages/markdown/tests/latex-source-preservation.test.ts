@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Transform } from 'prosemirror-transform';
 import {
-  bibEntryName, latexBibliographyFiles, latexCitationKeys, latexCitationNumbers, latexNumbering,
+  bibEntryName, latexBibliographyFiles, latexDocumentBibliography, latexCitationKeys, latexCitationNumbers, latexNumbering,
   latexPreambleCommand, parseBibtex, parseLatex, parseLatexProject, readLatexBeamerFrame,
   readLatexFigure, serializeLatex, serializeLatexProject, setLatexDocumentFont,
   setLatexFigureWidth, setLatexHeadingMode, setLatexPreambleCommand,
@@ -76,4 +76,33 @@ test('unresolved sources and author-year citations do not consume numbers', () =
   const doc = parseLatex(article('\\cite{missing}\\citep{known}', '\\usepackage[authoryear]{natbib}'));
   expect(latexCitationNumbers(doc, 'unsrt', new Map([['known', true]]))?.get('known')).toBe(1);
   expect(latexCitationNumbers(doc, 'unsrtnat')).toBeUndefined();
+});
+
+test('explicit paragraph breaks separate body text and images without becoming printed atoms', () => {
+  const source = article(String.raw`First\par
+\includegraphics[width=5cm]{chart}\par\par Last \parbox{2cm}{a\par b}\par`);
+  const doc = parseLatex(source);
+  expect(doc.children.map(node => node.type.name)).toEqual(['paragraph', 'paragraph', 'paragraph']);
+  expect(doc.child(0).textContent).toBe('First');
+  expect(doc.child(1).firstChild?.attrs.source).toBe('\\includegraphics[width=5cm]{chart}');
+  expect(doc.child(2).lastChild?.attrs.source).toBe('\\parbox{2cm}{a\\par b}');
+  expect(serializeLatex(doc)).toBe(source);
+});
+
+test('prose replacing an image does not join the preceding paragraph command', () => {
+  const doc = parseLatex('One\\par\\includegraphics{chart}');
+  const start = doc.child(0).nodeSize + 1;
+  const edited = new Transform(doc).replaceWith(start, start + 1, doc.type.schema.text('Two'));
+  expect(serializeLatex(edited.doc)).toBe('One\\par Two');
+});
+
+test('bibliography settings follow included chapters and ignore unused files', () => {
+  const main = article('\\input{chapter}');
+  const doc = parseLatexProject('main.tex', new Map([
+    ['main.tex', main],
+    ['chapter.tex', String.raw`See \cite{entry}.\bibliographystyle{unsrt}\bibliography{used}`],
+    ['unused.tex', String.raw`\bibliographystyle{plain}\bibliography{ignored}`],
+  ]));
+  expect(latexDocumentBibliography(doc)).toEqual({ style: 'unsrt', files: ['used.bib'] });
+  expect(serializeLatex(doc)).toBe(main);
 });
