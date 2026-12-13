@@ -85,6 +85,7 @@ export class FormulaCalculation {
   readonly diagnostics: readonly FormulaDiagnostic[];
   readonly #values: ReadonlyMap<string, FormulaScalarValue>;
   readonly #arrays: ReadonlyMap<string, FunctionArray>;
+  readonly #spillOwners: ReadonlyMap<string, string>;
   readonly #dependencies: ReadonlyMap<string, readonly FormulaCellAddress[]>;
 
   constructor(
@@ -92,9 +93,11 @@ export class FormulaCalculation {
     dependencies: ReadonlyMap<string, readonly FormulaCellAddress[]>,
     diagnostics: readonly FormulaDiagnostic[],
     arrays: ReadonlyMap<string, FunctionArray> = new Map(),
+    spillOwners: ReadonlyMap<string, string> = new Map(),
   ) {
     this.#values = new Map(values);
     this.#arrays = new Map(arrays);
+    this.#spillOwners = new Map(spillOwners);
     this.#dependencies = new Map([...dependencies].map(([key, refs]) => [key, Object.freeze([...refs])]));
     this.diagnostics = Object.freeze([...diagnostics]);
   }
@@ -106,6 +109,13 @@ export class FormulaCalculation {
 
   arrayValue(address: FormulaCellAddress): FunctionArray | undefined {
     return this.#arrays.get(addressKey(address));
+  }
+
+  spillOwner(address: FormulaCellAddress): FormulaCellAddress | undefined {
+    const owner = this.#spillOwners.get(addressKey(address));
+    if (!owner) return;
+    const [sheet, row, column] = owner.split("\u0000");
+    return {sheet: sheet!, row: Number(row), column: Number(column)};
   }
 
   *calculatedAddresses(sheet: string): Iterable<FormulaCellAddress> {
@@ -1560,7 +1570,7 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
       throw cause;
     }
   });
-  return {calculation: new FormulaCalculation(values, dependencies, diagnostics, arrays), outcomes};
+  return {calculation: new FormulaCalculation(values, dependencies, diagnostics, arrays, spillOwners), outcomes};
 }
 
 type RangeEvaluationValue = { readonly reference?: FunctionReference; readonly kind: "range"; readonly values: readonly FormulaScalarValue[]; readonly rows: readonly (readonly FormulaScalarValue[])[] };
