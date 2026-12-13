@@ -170,3 +170,10 @@ or unevaluable rule rejects the transaction. Headless callers have no interactiv
 warning override. Date and time rules compare serial values. Worksheet protection
 is an editing constraint, separate from access control. Structural commands honor
 workbook structure protection and sheet insertion and deletion flags.
+
+Row and column commands rebase cell references, whole axes, worksheet filters,
+table bodies, chart sources and cell-based drawing anchors. They expand shared
+formulas before changing coordinates. Operations that would change a table's
+column schema, split an array or collapse a drawing are rejected atomically.
+Pivot, external-link, extended-chart and legacy drawing resources still need
+specialized handling.

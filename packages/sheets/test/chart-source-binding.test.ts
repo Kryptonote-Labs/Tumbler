@@ -33,3 +33,15 @@ test('new roles never overwrite blank cells in existing chart source ranges', as
   expect(values.xValues?.formula).toBe("'Sheet1'!$D$2:$D$3");
   expect(Array.from(values.values?.values ?? [], value => value ?? null)).toEqual([null, null]);
 });
+
+test('inserting before chart data updates its series and preserves the live values', () => {
+  const created = createChartWorkbook(source());
+  const a = applySpreadsheetCommand(created.artifact, {name:'insert-chart',sheetId:'1',x:100,y:150,width:400,height:240,
+    content:{xml:new TextDecoder().decode(created.source)}});
+  const shifted = applySpreadsheetCommand(a, {name:'insert-rows', sheetId:'1', index:1});
+  const drawing = shifted.worksheet.drawing!;
+  const id = spreadsheetDrawingObjectId(drawing, drawing.charts[0]!.anchor)!;
+  const series = readChartData(new TextEncoder().encode(spreadsheetChartContent(shifted,id).xml))[0]!.series[0]!;
+  expect(series.values?.formula).toContain('$B$3:$B$4');
+  expect(series.values?.values).toEqual([2,4]);
+});
