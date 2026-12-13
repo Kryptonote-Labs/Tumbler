@@ -11,7 +11,7 @@ export type {
   FormulaSourceSpan,
   ParsedFormula,
 } from "./ast.ts";
-export { calculateFormulas, FormulaCalculation } from "./evaluator.ts";
+export { calculateFormulas, evaluateFormulaConditions, type FormulaCondition, FormulaCalculation } from "./evaluator.ts";
 export type {
   FormulaCalculationOptions,
   FormulaCellAddress,

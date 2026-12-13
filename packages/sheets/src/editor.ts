@@ -5,11 +5,12 @@ import {
   type LosslessXmlElement,
   type LosslessXmlNode,
 } from "@tumblerjs/ooxml";
-import { parseFormula } from "@tumblerjs/formulas";
+import { collectConstraints, validateConditions } from "./constraints.ts";
+import { parseFormula, type FormulaCondition } from "@tumblerjs/formulas";
 import { beginPackageTransaction, type PackageTransaction, type OpcPackage, type PartName } from "@tumblerjs/opc";
 import { formatCellRange, formatCellReference, parseCellReference, type CellAddress, type CellRange } from "./references.ts";
 import { openWorksheet, type SpreadsheetCellValue } from "./worksheet.ts";
-import { SpreadsheetError, type SpreadsheetSheet, type SpreadsheetWorkbook } from "./workbook.ts";
+import { openSpreadsheet, SpreadsheetError, type SpreadsheetSheet, type SpreadsheetWorkbook } from "./workbook.ts";
 
 export type EditableCellValue = string | number | boolean | null;
 export type SpreadsheetEditorStatus = "active" | "committed" | "rolled_back";
@@ -90,6 +91,7 @@ export class SpreadsheetEditor {
       edits.push(edit);
       editsByPart.set(edit.sheet.partName.equivalenceKey, edits);
     }
+    const checks: FormulaCondition[] = [];
     const replacements = new Map<PartName, Uint8Array>();
     for (const edits of editsByPart.values()) {
       edits.sort((left, right) => left.address.row - right.address.row || left.address.column - right.address.column);
@@ -98,6 +100,7 @@ export class SpreadsheetEditor {
       for (const edit of edits) if (original.arrayRange(edit.address)) {
         throw new SpreadsheetError("unsupported_formula", "Cannot edit part of an array formula.");
       }
+      collectConstraints(original, edits.map(edit => edit.address), checks);
       const bytes = applyCellEdits(original.document, edits);
       if (!equalBytes(bytes, original.document.originalBytes())) replacements.set(sheet.partName, bytes);
     }
@@ -109,6 +112,7 @@ export class SpreadsheetEditor {
     for (const [partName, bytes] of replacements) transaction.replacePart(partName, bytes);
     invalidateCalculationState(transaction, this.workbook);
     const output = transaction.commitPackage();
+    if (checks.length) validateConditions(openSpreadsheet(output), checks);
     this.#status = "committed";
     return output;
   }

@@ -132,7 +132,7 @@ export function calculateSpreadsheetWorksheet(
   }
 }
 
-class SpreadsheetFormulaSource implements FormulaWorkbookSource {
+export class SpreadsheetFormulaSource implements FormulaWorkbookSource {
   readonly formulaCells: readonly { readonly address: FormulaCellAddress; readonly formula: string }[];
   readonly #workbook: SpreadsheetWorkbook;
   readonly #worksheets = new Map<number, SpreadsheetWorksheet>();

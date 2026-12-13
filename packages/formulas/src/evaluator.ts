@@ -125,6 +125,20 @@ export function calculateFormulas(
   source: FormulaWorkbookSource,
   options: FormulaCalculationOptions = {},
 ): FormulaCalculation {
+  return evaluateWorkbook(source, options, []).calculation;
+}
+
+export interface FormulaCondition {
+  readonly address: FormulaCellAddress;
+  readonly formula: string;
+}
+
+/** Evaluate predicates in the target cell context without replacing its value. */
+export function evaluateFormulaConditions(source: FormulaWorkbookSource, conditions: readonly FormulaCondition[], options: FormulaCalculationOptions = {}) {
+  return evaluateWorkbook(source, options, conditions).outcomes;
+}
+
+function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalculationOptions, conditions: readonly FormulaCondition[]) {
   const limits = {
     maxFormulaCells: options.maxFormulaCells ?? 100_000,
     maxArrayCells: options.maxArrayCells ?? options.maxRangeCells ?? 100_000,
@@ -1534,7 +1548,19 @@ export function calculateFormulas(
   pendingCells = formulaCells.filter(cell => !memo.has(addressKey(cell.address)) && !unavailable.has(addressKey(cell.address)));
   if (operations > limits.maxOperations) break;
   }
-  return new FormulaCalculation(values, dependencies, diagnostics, arrays);
+  const outcomes = conditions.map(({address, formula}) => {
+    activeAddress = address;
+    try {
+      const expression = parseFormula(formula).expression;
+      publicExpression = expression;
+      const result = logical(scalar(evaluate(expression, address.sheet, 0)));
+      return result.type === "boolean" ? result.value : undefined;
+    } catch (cause) {
+      if (cause instanceof EvaluationUnavailable || cause instanceof FormulaParseError) return undefined;
+      throw cause;
+    }
+  });
+  return {calculation: new FormulaCalculation(values, dependencies, diagnostics, arrays), outcomes};
 }
 
 type RangeEvaluationValue = { readonly reference?: FunctionReference; readonly kind: "range"; readonly values: readonly FormulaScalarValue[]; readonly rows: readonly (readonly FormulaScalarValue[])[] };

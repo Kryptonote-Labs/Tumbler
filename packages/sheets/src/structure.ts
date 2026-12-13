@@ -1,3 +1,4 @@
+import { assertSheetPermission } from "./constraints.ts";
 import { beginLosslessXmlEdit, parseLosslessXml, type LosslessXmlElement } from '@tumblerjs/ooxml';
 import { beginPackageTransaction } from '@tumblerjs/opc';
 import { SpreadsheetArtifact } from './artifact.ts';
@@ -65,6 +66,8 @@ export function applySpreadsheetStructureCommand(
     (sheet) => String(sheet.sheetId) === command.sheetId || sheet.name === command.sheetId,
   );
   if (!target) throw new Error('Worksheet does not exist.');
+  const permission = (change.remove ? 'delete' : 'insert') + (change.axis === 'row' ? 'Rows' : 'Columns');
+  assertSheetPermission(artifact.selectSheet(target.sheetId).worksheet, permission);
   const transaction = beginPackageTransaction(artifact.workbook.package);
   // These resources contain references whose semantics require their own edit engines.
   if (
