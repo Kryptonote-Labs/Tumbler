@@ -208,12 +208,14 @@ export class LosslessXmlEditor {
         );
       }
     }
-    let source = this.document.source;
-    for (const patch of patches.toReversed()) {
-      source = source.slice(0, patch.span.start) +
-        patch.replacement +
-        source.slice(patch.span.end);
+    const parts: string[] = [];
+    let offset = 0;
+    for (const patch of patches) {
+      parts.push(this.document.source.slice(offset, patch.span.start), patch.replacement);
+      offset = patch.span.end;
     }
+    parts.push(this.document.source.slice(offset));
+    const source = parts.join("");
     const bytes = encodeXmlSource(
       source,
       this.document.encoding,
