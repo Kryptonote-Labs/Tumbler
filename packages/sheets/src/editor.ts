@@ -97,6 +97,9 @@ export class SpreadsheetEditor {
       edits.sort((left, right) => left.address.row - right.address.row || left.address.column - right.address.column);
       const sheet = edits[0]!.sheet;
       const original = openWorksheet(this.workbook, sheet);
+      for (const edit of edits) if (original.arrayRange(edit.address)) {
+        throw new SpreadsheetError("unsupported_formula", "Cannot edit part of an array formula.");
+      }
       let bytes = original.document.originalBytes();
       for (const edit of edits) bytes = applyCellEdit(bytes, this.workbook.conformance, edit.address, edit);
       if (!equalBytes(bytes, original.document.originalBytes())) replacements.set(sheet.partName, bytes);

@@ -40,15 +40,15 @@ describe("SpreadsheetML calculated-value overlays", () => {
     expect(artifact.calculation.displayText("A2")).toBe("10");
   });
 
-  test("retains a producer cache when a formula is not supported", () => {
+  test("marks a producer cache unavailable when a formula is not supported", () => {
     const artifact = openSpreadsheetArtifact(buildWorkbookFixture({ sheets: [{
       name: "Data",
       sheetId: 1,
       relationshipId: "data",
       xml: sheet(`<row r="1"><c r="A1"><f>UNSUPPORTED(B1,0,0)</f><v>42</v></c></row>`),
     }] }));
-    expect(artifact.calculation.value("A1")).toBeUndefined();
-    expect(artifact.calculation.displayText("A1")).toBe("42");
+    expect(artifact.calculation.value("A1")).toEqual({type:"error",value:"#N/A"});
+    expect(artifact.calculation.displayText("A1")).toBe("#N/A");
     expect(artifact.calculation.diagnostics[0]?.code).toBe("unsupported-function");
   });
 
@@ -107,7 +107,7 @@ describe("SpreadsheetML calculated-value overlays", () => {
     expect(changed.displayText("D5")).toBe("30");
   });
 
-  test("retains aggregate caches when saved filter visibility is unsupported", () => {
+  test("marks aggregates unavailable when saved filter visibility is unsupported", () => {
     const artifact = openSpreadsheetArtifact(buildWorkbookFixture({ sheets: [{
       name: "Data",
       sheetId: 1,
@@ -118,12 +118,12 @@ describe("SpreadsheetML calculated-value overlays", () => {
       </sheetData><autoFilter ref="A1:A2"><filterColumn colId="0"><dynamicFilter type="today"/></filterColumn></autoFilter></worksheet>`,
     }] }));
 
-    expect(artifact.calculation.value("B2")).toBeUndefined();
-    expect(artifact.calculation.displayText("B2")).toBe("99");
+    expect(artifact.calculation.value("B2")).toEqual({type:"error",value:"#N/A"});
+    expect(artifact.calculation.displayText("B2")).toBe("#N/A");
     expect(artifact.calculation.diagnostics[0]?.code).toBe("unavailable-dependency");
   });
 
-  test("retains aggregate caches instead of projecting oversized filters", () => {
+  test("marks aggregates unavailable instead of projecting oversized filters", () => {
     const artifact = openSpreadsheetArtifact(buildWorkbookFixture({ sheets: [{
       name: "Data",
       sheetId: 1,
@@ -135,8 +135,8 @@ describe("SpreadsheetML calculated-value overlays", () => {
     }] }));
 
     const limited = calculateSpreadsheetWorksheet(artifact.worksheet, { maxRangeCells: 10 });
-    expect(limited.value("B2")).toBeUndefined();
-    expect(limited.displayText("B2")).toBe("99");
+    expect(limited.value("B2")).toEqual({type:"error",value:"#N/A"});
+    expect(limited.displayText("B2")).toBe("#N/A");
     expect(limited.diagnostics[0]?.code).toBe("unavailable-dependency");
   });
 
@@ -213,7 +213,7 @@ describe("SpreadsheetML calculated-value overlays", () => {
     expect(reopened.calculation.diagnostics).toEqual([]);
   });
 
-  test("keeps cached rendering available when workbook calculation limits are exceeded", () => {
+  test("reports unavailable results when workbook calculation limits are exceeded", () => {
     const artifact = openSpreadsheetArtifact(buildWorkbookFixture({ sheets: [{
       name: "Data",
       sheetId: 1,
@@ -221,8 +221,8 @@ describe("SpreadsheetML calculated-value overlays", () => {
       xml: sheet(`<row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row>`),
     }] }));
     const limited = calculateSpreadsheetWorksheet(artifact.worksheet, { maxFormulaCells: 0 });
-    expect(limited.value("A1")).toBeUndefined();
-    expect(limited.displayText("A1")).toBe("2");
+    expect(limited.value("A1")).toEqual({type:"error",value:"#N/A"});
+    expect(limited.displayText("A1")).toBe("#N/A");
     expect(limited.diagnostics[0]?.code).toBe("evaluation-limit");
   });
 

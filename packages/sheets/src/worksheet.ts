@@ -1,3 +1,4 @@
+import { containsAddress, expandSharedFormulas, type FormulaGroup } from "./formula-groups.ts";
 import type { LosslessXmlElement } from "@tumblerjs/ooxml";
 import { OOXML_NAMESPACES, projectLosslessXml, LosslessXmlDocument } from "@tumblerjs/ooxml";
 import type { OpcPart } from "@tumblerjs/opc";
@@ -36,6 +37,7 @@ export interface SpreadsheetCell {
   readonly address: CellAddress;
   readonly styleIndex: number | undefined;
   readonly formula: string | undefined;
+  readonly group?: FormulaGroup;
   readonly value: SpreadsheetCellValue;
 }
 
@@ -92,6 +94,7 @@ export class SpreadsheetWorksheet {
   readonly styles: SpreadsheetStyles;
   readonly defaultRowHeight: number;
   readonly defaultColumnWidth: number;
+  readonly #arrayRanges: readonly CellRange[];
   readonly #cells: ReadonlyMap<string, SpreadsheetCell>;
   readonly #rows: ReadonlyMap<number, SpreadsheetRow>;
   readonly #mergeRows = new Map<number, readonly CellRange[]>();
@@ -135,6 +138,8 @@ export class SpreadsheetWorksheet {
     this.styles = input.styles;
     this.defaultRowHeight = input.defaultRowHeight;
     this.defaultColumnWidth = input.defaultColumnWidth;
+    this.#arrayRanges = input.rows.flatMap(row => row.cells.flatMap(cell =>
+      cell.group?.kind === "array" ? [cell.group.range] : []));
     this.#cells = new Map(input.rows.flatMap((row) => row.cells.map((cell) => [cell.reference, cell] as const)));
     this.#rows = new Map(input.rows.map((row) => [row.index, row]));
     this.#automaticRowHeights = this.calculateAutomaticRowHeights();
@@ -145,6 +150,10 @@ export class SpreadsheetWorksheet {
       ? formatCellReference(parseCellReference(reference))
       : formatCellReference(reference);
     return this.#cells.get(normalized);
+  }
+
+  arrayRange(address: CellAddress) {
+    return this.#arrayRanges.find(range => containsAddress(range, address));
   }
 
   row(index: number): SpreadsheetRow | undefined {
@@ -305,7 +314,7 @@ export function openWorksheet(workbook: SpreadsheetWorkbook, sheet: SpreadsheetS
     document: new LosslessXmlDocument(bytes),
     dimension: parseDimension(document.root, namespace),
     columns: parseColumns(document.root, namespace),
-    rows,
+    rows: expandSharedFormulas(rows),
     merges: parseMerges(document.root, namespace),
     panes: parsePanes(document.root, namespace),
     views: parseViews(document.root, namespace),
@@ -414,6 +423,15 @@ function parseCell(
   }
   const type = attr(element, "t") ?? "n";
   const formula = formulas[0] === undefined ? undefined : document.textContent(formulas[0]);
+  const f = formulas[0];
+  const kind = f && attr(f, "t");
+  const ref = f && attr(f, "ref");
+  const index = f && attr(f, "si");
+  const group: FormulaGroup | undefined = kind === "array" && ref
+    ? {kind, range: parseCellRange(ref)}
+    : kind === "shared" && index !== undefined
+      ? {kind, index, ...(ref ? {range: parseCellRange(ref)} : {})}
+      : undefined;
   const rawValue = values[0] === undefined ? undefined : document.textContent(values[0]);
   let value: SpreadsheetCellValue;
   switch (type) {
@@ -467,6 +485,7 @@ function parseCell(
     address: Object.freeze({ ...address }),
     styleIndex: rawStyle === undefined ? undefined : unsignedInteger(rawStyle, "style index"),
     formula,
+    ...(group ? {group} : {}),
     value: Object.freeze(value),
   });
 }

@@ -10,7 +10,7 @@ import {
   type FormulaScalarValue,
   type FormulaWorkbookSource,
 } from "@tumblerjs/formulas";
-import { formatCellReference, parseCellReference, type CellAddress } from "./references.ts";
+import { formatCellReference, parseCellReference, type CellAddress, type CellRange } from "./references.ts";
 import { openWorksheet, type SpreadsheetCellValue, type SpreadsheetWorksheet } from "./worksheet.ts";
 import type { SpreadsheetSheet, SpreadsheetWorkbook } from "./workbook.ts";
 import {
@@ -46,7 +46,41 @@ export class SpreadsheetCalculationSnapshot {
   value(reference: string | CellAddress): SpreadsheetCellValue | undefined {
     const address = typeof reference === "string" ? parseCellReference(reference) : reference;
     const value = this.calculation.value({ sheet: sheetKey(this.worksheet.sheet), ...address });
-    return value === undefined ? undefined : spreadsheetValue(value);
+    if (value !== undefined) return spreadsheetValue(value);
+    if (this.worksheet.cell(address)?.formula !== undefined || this.worksheet.arrayRange(address)) {
+      return {type: "error", value: "#N/A"};
+    }
+    return undefined;
+  }
+
+  /** Read the visible value, including virtual spill cells, without consulting formula caches. */
+  effectiveValue(reference: string | CellAddress) {
+    return this.value(reference) ?? this.worksheet.cell(reference)?.value;
+  }
+
+  inspect(range: CellRange) {
+    const addresses = new Map<string, CellAddress>();
+    const add = (address: CellAddress) => {
+      if (address.row >= range.start.row && address.row <= range.end.row &&
+          address.column >= range.start.column && address.column <= range.end.column) {
+        addresses.set(formatCellReference(address), address);
+      }
+    };
+    for (const row of this.worksheet.rows) for (const cell of row.cells) add(cell.address);
+    const sheet = sheetKey(this.worksheet.sheet);
+    for (const address of this.calculation.calculatedAddresses(sheet)) add(address);
+    const failures = new Map(this.diagnostics.filter(d => d.address.sheet === sheet)
+      .map(d => [formatCellReference(d.address), d]));
+    return [...addresses].sort(([, a], [, b]) => a.row - b.row || a.column - b.column)
+      .map(([reference, address]) => {
+        const cell = this.worksheet.cell(address);
+        const computed = this.value(address);
+        const value = computed ?? cell?.value;
+        const diagnostic = failures.get(reference);
+        return {reference, value: !value || value.type === "blank" ? null : value.value,
+          computed, formula: cell?.formula, formatted: this.displayText(address),
+          ...(diagnostic ? {diagnostic} : {})};
+      });
   }
 
   arrayValue(reference: string | CellAddress) {
@@ -54,9 +88,9 @@ export class SpreadsheetCalculationSnapshot {
     return this.calculation.arrayValue({sheet: sheetKey(this.worksheet.sheet), ...address});
   }
 
-  /** Uses a calculated result when available and otherwise retains the worksheet's cached display. */
+
   displayText(reference: string | CellAddress, locale = "en-US"): string {
-    return this.worksheet.formatValue(reference, this.value(reference) ?? this.worksheet.cell(reference)?.value, locale);
+    return this.worksheet.formatValue(reference, this.effectiveValue(reference), locale);
   }
 }
 
@@ -136,6 +170,14 @@ class SpreadsheetFormulaSource implements FormulaWorkbookSource {
     return sheet === undefined ? undefined : sheetKey(sheet);
   }
 
+  arrayRange(address: FormulaCellAddress) {
+    const sheet = this.#sheetByKey(address.sheet);
+    const range = sheet && this.#worksheet(sheet).arrayRange(address);
+    if (!range) return undefined;
+    return {sheet: address.sheet, firstRow: range.start.row, firstColumn: range.start.column,
+      height: range.end.row - range.start.row + 1, width: range.end.column - range.start.column + 1};
+  }
+
   spillBlocked(address: FormulaCellAddress): boolean {
     const sheet = this.#sheetByKey(address.sheet);
     if (!sheet) return true;
@@ -149,6 +191,14 @@ class SpreadsheetFormulaSource implements FormulaWorkbookSource {
   sheetIndex(key: string): number | undefined {
     const index = this.#workbook.sheets.findIndex(sheet => sheetKey(sheet) === key);
     return index < 0 ? undefined : index + 1;
+  }
+
+  *occupiedCells(key: string) {
+    const sheet = this.#sheetByKey(key);
+    if (!sheet) return;
+    for (const row of this.#worksheet(sheet).rows) for (const cell of row.cells) {
+      yield {sheet: key, ...cell.address};
+    }
   }
 
   usedDimensions(key: string) {
@@ -292,16 +342,11 @@ function calculateFilterVisibility(
 }
 
 function calculationValueProvider(worksheet: SpreadsheetWorksheet, calculation: FormulaCalculation): SpreadsheetTableValueProvider {
-  return Object.freeze({
-    value: (row: number, column: number) => {
-      const calculated = calculation.value({ sheet: sheetKey(worksheet.sheet), row, column });
-      return calculated === undefined ? worksheet.cell({ row, column })?.value : spreadsheetValue(calculated);
-    },
-    displayText: (row: number, column: number) => {
-      const calculated = calculation.value({ sheet: sheetKey(worksheet.sheet), row, column });
-      return worksheet.formatValue({ row, column }, calculated === undefined ? worksheet.cell({ row, column })?.value : spreadsheetValue(calculated));
-    },
-  });
+  const snapshot = new SpreadsheetCalculationSnapshot(worksheet, calculation);
+  return {
+    value: (row, column) => snapshot.effectiveValue({row, column}),
+    displayText: (row, column) => snapshot.displayText({row, column}),
+  };
 }
 
 

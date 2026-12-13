@@ -63,8 +63,8 @@ test("unavailable hosts preserve producer caches; available hosts calculate sepa
   const namespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const bytes = buildWorkbookFixture({ sheets: [{ name: "Results", sheetId: 1, relationshipId: "results", xml: `<worksheet xmlns="${namespace}"><sheetData><row r="1"><c r="A1"><f>FIELDVALUE("Contoso","Price")</f><v>42</v></c></row></sheetData></worksheet>` }] });
   const artifact = openSpreadsheetArtifact(bytes);
-  expect(artifact.calculation.value("A1")).toBeUndefined();
-  expect(artifact.calculation.displayText("A1")).toBe("42");
+  expect(artifact.calculation.value("A1")).toEqual({type:"error",value:"#N/A"});
+  expect(artifact.calculation.displayText("A1")).toBe("#N/A");
   expect(artifact.calculation.diagnostics).toHaveLength(1);
   const available = calculateSpreadsheetWorksheet(artifact.worksheet, { services: model("specialized", { name: "cache", formula: 'FIELDVALUE("Contoso","Price")', expected: n(125.5) }) });
   expect(available.value("A1")).toMatchObject(n(125.5));
