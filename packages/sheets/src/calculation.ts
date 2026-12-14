@@ -33,10 +33,14 @@ export interface SpreadsheetCalculationOptions extends FormulaCalculationOptions
 export class SpreadsheetCalculationSnapshot {
   readonly worksheet: SpreadsheetWorksheet;
   readonly calculation: FormulaCalculation;
+  readonly #failures: ReadonlyMap<string, FormulaCalculation["diagnostics"][number]>;
 
   constructor(worksheet: SpreadsheetWorksheet, calculation: FormulaCalculation) {
     this.worksheet = worksheet;
     this.calculation = calculation;
+    const sheet = sheetKey(worksheet.sheet);
+    this.#failures = new Map(calculation.diagnostics.filter(d => d.address.sheet === sheet)
+      .map(d => [formatCellReference(d.address), d]));
   }
 
   get diagnostics() {
@@ -66,17 +70,29 @@ export class SpreadsheetCalculationSnapshot {
         addresses.set(formatCellReference(address), address);
       }
     };
-    for (const row of this.worksheet.rows) for (const cell of row.cells) add(cell.address);
     const sheet = sheetKey(this.worksheet.sheet);
-    for (const address of this.calculation.calculatedAddresses(sheet)) add(address);
-    const failures = new Map(this.diagnostics.filter(d => d.address.sheet === sheet)
-      .map(d => [formatCellReference(d.address), d]));
+    const area = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
+    // Probe the indexes for small selections. Whole axes stay sparse even on an empty sheet.
+    if (area <= this.worksheet.storedCellCount + this.calculation.calculatedCellCount) {
+      for (let row = range.start.row; row <= range.end.row; row++) {
+        for (let column = range.start.column; column <= range.end.column; column++) {
+          const address = {row, column};
+          if (this.worksheet.cell(address) || this.calculation.value({sheet, row, column}) !== undefined) add(address);
+        }
+      }
+    } else {
+      for (const row of this.worksheet.rows) {
+        if (row.index < range.start.row || row.index > range.end.row) continue;
+        for (const cell of row.cells) add(cell.address);
+      }
+      for (const address of this.calculation.calculatedAddresses(sheet)) add(address);
+    }
     return [...addresses].sort(([, a], [, b]) => a.row - b.row || a.column - b.column)
       .map(([reference, address]) => {
         const cell = this.worksheet.cell(address);
         const computed = this.value(address);
         const value = computed ?? cell?.value;
-        const diagnostic = failures.get(reference);
+        const diagnostic = this.#failures.get(reference);
         return {reference, value: !value || value.type === "blank" ? null : value.value,
           computed, formula: cell?.formula, formatted: this.displayText(address),
           ...(diagnostic ? {diagnostic} : {})};

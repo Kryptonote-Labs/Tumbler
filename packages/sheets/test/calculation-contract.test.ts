@@ -48,3 +48,15 @@ test("array outputs belong to the anchor even when the producer wrote cached cel
   const dynamic = createSpreadsheet().editFormula("A1","SEQUENCE(3)");
   expect(inspectSpreadsheet(dynamic, "1", "A2:A3").cells.map(c => c.value)).toEqual([2,3]);
 });
+
+test("local inspection agrees with sparse inspection for spills, blanks and failed formulas", () => {
+  const sheet = imported(`<row r="1"><c r="A1"><f>SEQUENCE(5)</f></c><c r="B1"><f>UNKNOWN()</f></c></row>
+    <row r="2"><c r="B2"/></row><row r="1048576"><c r="XFD1048576"><v>7</v></c></row>`);
+  const start = {row: 1, column: 1};
+  const local = sheet.calculation.inspect({start, end: {row: 2, column: 2}});
+  const all = sheet.calculation.inspect({start, end: {row: 1048576, column: 16384}});
+  expect(local).toEqual(all.slice(0, 4));
+  expect(local.map(cell => cell.value)).toEqual([1, "#N/A", 2, null]);
+  expect(local[1]?.diagnostic).toBeDefined();
+  expect(all.at(-1)?.reference).toBe("XFD1048576");
+});

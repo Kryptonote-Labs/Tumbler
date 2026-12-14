@@ -145,6 +145,10 @@ export class SpreadsheetWorksheet {
     this.#automaticRowHeights = this.calculateAutomaticRowHeights();
   }
 
+  get storedCellCount() {
+    return this.#cells.size;
+  }
+
   cell(reference: string | CellAddress): SpreadsheetCell | undefined {
     const normalized = typeof reference === "string"
       ? formatCellReference(parseCellReference(reference))
