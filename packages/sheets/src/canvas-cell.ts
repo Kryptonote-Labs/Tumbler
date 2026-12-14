@@ -1,3 +1,4 @@
+import { fitSpreadsheetNumber } from './numeric-fit.ts';
 import { applySpreadsheetDifferentialFormats, type SpreadsheetCellFormat, type SpreadsheetColor, type SpreadsheetDifferentialFormat } from './styles.ts';
 import type { CellAddress } from './references.ts';
 import type { SpreadsheetCellValue, SpreadsheetWorksheet } from './worksheet.ts';
@@ -42,6 +43,7 @@ export interface SpreadsheetBorderPaint {
  */
 export interface SpreadsheetCellPaint {
   readonly text: string;
+  readonly numeric?: { readonly value: number; readonly general: boolean };
   readonly fill: string | undefined;
   readonly color: string | undefined;
   readonly fontFamily: string;
@@ -102,7 +104,7 @@ export function spreadsheetPaintStyle(
 }
 
 /** Resolves theme colours, fonts and borders for a style returned by `spreadsheetPaintStyle`. */
-export function resolveSpreadsheetCellPaint(sheet: SpreadsheetWorksheet, style: SpreadsheetCellFormat, text: string): SpreadsheetCellPaint {
+export function resolveSpreadsheetCellPaint(sheet: SpreadsheetWorksheet, style: SpreadsheetCellFormat, text: string, value?: SpreadsheetCellValue): SpreadsheetCellPaint {
   const color = (value: SpreadsheetColor | undefined) => {
     const argb = sheet.styles.resolveColor(value);
     return argb ? `#${argb.slice(2)}` : undefined;
@@ -120,6 +122,9 @@ export function resolveSpreadsheetCellPaint(sheet: SpreadsheetWorksheet, style: 
   const { horizontal, vertical } = style.alignment;
   return {
     text,
+    ...(value?.type === 'number' && !style.alignment.shrinkToFit ? {
+      numeric: { value: value.value, general: style.numberFormatCode?.toLowerCase() === 'general' || (style.numberFormatCode === undefined && style.numberFormatId === 0) },
+    } : {}),
     fill: style.fill.patternType === 'solid' ? color(style.fill.foreground) : undefined,
     color: color(style.font.color),
     fontFamily: sheet.styles.resolveFontName(style.font),
@@ -165,17 +170,24 @@ export function paintSpreadsheetCell(
     for (const side of ['left', 'right', 'top', 'bottom'] as const) {
       const edge = cell.borders[side];
       if (!edge && (!gridlines || side === 'left' || side === 'top')) continue;
-      const size = edge?.width ?? 1;
-      context.strokeStyle = edge ? edge.color ?? colours.foreground : colours.gridline;
+      if (!edge) {
+        // Match the half-pixel endpoints of a one-pixel grid stroke without building a path.
+        context.fillStyle = colours.gridline;
+        if (side === 'right') context.fillRect(left + width - 1, top + 0.5, 1, height - 0.5);
+        else context.fillRect(left + 0.5, top + height - 1, width - 0.5, 1);
+        continue;
+      }
+      const size = edge.width;
+      context.strokeStyle = edge.color ?? colours.foreground;
       context.lineWidth = size;
-      context.setLineDash(edge?.pattern === 'dash' ? [4, 3] : edge?.pattern === 'dot' ? [1, 2] : []);
+      context.setLineDash(edge.pattern === 'dash' ? [4, 3] : edge.pattern === 'dot' ? [1, 2] : []);
       const x = side === 'right' ? left + width - size / 2 : left + size / 2;
       const y = side === 'bottom' ? top + height - size / 2 : top + size / 2;
       context.beginPath();
       context.moveTo(x, y);
       context.lineTo(side === 'left' || side === 'right' ? x : left + width, side === 'top' || side === 'bottom' ? y : top + height);
       context.stroke();
-      if (edge?.pattern === 'double') {
+      if (edge.pattern === 'double') {
         context.strokeStyle = background;
         context.lineWidth = 1;
         context.stroke();
@@ -197,13 +209,18 @@ export function paintSpreadsheetCell(
   context.direction = cell.rtl ? 'rtl' : 'ltr';
   context.textBaseline = 'alphabetic';
   const stacked = cell.rotation === 255;
+  const borderWidth = (side: SpreadsheetBorderSide) => cell.borders[side]?.width ?? (side === 'bottom' || side === 'right' ? 1 : 0);
+  const indent = cell.indent > 0 ? cell.indent * context.measureText('0').width * 3 : 0;
+  const numeric = cell.rotation === 0 && !cell.wrap ? cell.numeric : undefined;
+  const padding = numeric ? 2 : 8;
+  const available = width - borderWidth('left') - borderWidth('right') - 2 * padding - indent;
+  const text = numeric ? fitSpreadsheetNumber(cell.text, numeric.value, numeric.general, available, s => numericWidth(context, font, s)) : cell.text;
   const lines = stacked
     ? [...cell.text.replaceAll('\n', '')]
     : cell.wrap
       ? wrapSpreadsheetText(context, cell.text, Math.max(0, width - 16))
-      : [cell.text.replaceAll('\n', ' ')];
+      : [text.replaceAll('\n', ' ')];
   const blockHeight = font.lineHeight * lines.length;
-  const borderWidth = (side: SpreadsheetBorderSide) => cell.borders[side]?.width ?? (side === 'bottom' || side === 'right' ? 1 : 0);
   const contentTop = top + borderWidth('top') + 1;
   const contentHeight = height - borderWidth('top') - 1 - borderWidth('bottom') - 1;
   const textTop = cell.vertical === 'top'
@@ -211,13 +228,12 @@ export function paintSpreadsheetCell(
     : cell.vertical === 'center'
       ? contentTop + (contentHeight - blockHeight) / 2
       : contentTop + contentHeight - blockHeight;
-  const indent = cell.indent > 0 ? cell.indent * context.measureText('0').width * 3 : 0;
   const horizontal = stacked ? 'center' : cell.horizontal;
   const x = horizontal === 'right'
-    ? left + width - borderWidth('right') - 8 - indent
+    ? left + width - borderWidth('right') - padding - indent
     : horizontal === 'center'
       ? left + (width + borderWidth('left') - borderWidth('right')) / 2
-      : left + borderWidth('left') + 8 + indent;
+      : left + borderWidth('left') + padding + indent;
   context.textAlign = horizontal;
   if (cell.rotation !== 0 && !stacked) {
     context.translate(left + width / 2, top + height / 2);
@@ -245,10 +261,26 @@ export function paintSpreadsheetCell(
 
 interface PaintFont { readonly shorthand: string; readonly fontSize: number; readonly lineHeight: number; readonly baseline: number }
 const fontCache = new Map<string, PaintFont>();
+let numericWidths = new WeakMap<SpreadsheetCellCanvasContext, Map<string, number>>();
+
+function numericWidth(context: SpreadsheetCellCanvasContext, font: PaintFont, text: string) {
+  // Retain only short number labels. A row bitmap can be discarded with its context.
+  if (text.length > 64) return context.measureText(text).width;
+  let widths = numericWidths.get(context);
+  if (!widths) numericWidths.set(context, widths = new Map());
+  const key = font.shorthand + ':' + context.direction + ':' + text;
+  const cached = widths.get(key);
+  if (cached !== undefined) return cached;
+  const width = context.measureText(text).width;
+  if (widths.size >= 2048) widths.clear();
+  widths.set(key, width);
+  return width;
+}
 
 /** Clears measured font metrics after web fonts finish loading. */
 export function invalidateSpreadsheetPaintFonts() {
   fontCache.clear();
+  numericWidths = new WeakMap();
 }
 
 function paintFont(context: SpreadsheetCellCanvasContext, cell: SpreadsheetCellPaint, prepareFont: ((family: string) => string) | undefined): PaintFont {
