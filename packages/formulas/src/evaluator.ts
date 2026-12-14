@@ -118,6 +118,16 @@ export class FormulaCalculation {
     return {sheet: sheet!, row: Number(row), column: Number(column)};
   }
 
+  /** Only successfully published arrays occupy cells beyond their anchors. */
+  *arrayRanges(sheet: string): Iterable<FunctionReference> {
+    for (const [key, array] of this.#arrays) {
+      const [owner, row, column] = key.split("\u0000");
+      if (owner !== sheet) continue;
+      yield {sheet, firstRow: Number(row), firstColumn: Number(column),
+        height: array.rows.length, width: array.rows[0]!.length};
+    }
+  }
+
   *calculatedAddresses(sheet: string): Iterable<FormulaCellAddress> {
     for (const key of this.#values.keys()) {
       const [owner, row, column] = key.split("\u0000");

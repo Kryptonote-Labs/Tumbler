@@ -83,6 +83,13 @@ export class SpreadsheetCalculationSnapshot {
       });
   }
 
+  *spillRanges(): Iterable<CellRange> {
+    for (const {firstRow, firstColumn, height, width} of this.calculation.arrayRanges(sheetKey(this.worksheet.sheet))) {
+      yield {start: {row: firstRow, column: firstColumn},
+        end: {row: firstRow + height - 1, column: firstColumn + width - 1}};
+    }
+  }
+
   spillOwner(address: CellAddress): CellAddress | undefined {
     return this.calculation.spillOwner({sheet: sheetKey(this.worksheet.sheet), ...address});
   }
