@@ -70,14 +70,14 @@ export function paintSpreadsheetViewport<Path, Image>(
   context.rect(left, top, layout.width - left, layout.height - top);
   context.clip();
   const paint = (cell: SpreadsheetViewportCell, phase: 'background' | 'text') => {
-    context.save();
     if (cell.clip) {
+      context.save();
       context.beginPath();
       context.rect(cell.clip.x, cell.clip.y, cell.clip.width, cell.clip.height);
       context.clip();
     }
     paintSpreadsheetCell(context, cell.paint, cell.frame, colours, layout.gridlines, phase, { opaque: true, ...(options.prepareFont ? { prepareFont: options.prepareFont } : {}) });
-    context.restore();
+    if (cell.clip) context.restore();
   };
   // Plain cells paint backgrounds first so overflowing text spans its neighbours.
   // Merges then paint whole, covering any cells they scroll over, as in the editor.
