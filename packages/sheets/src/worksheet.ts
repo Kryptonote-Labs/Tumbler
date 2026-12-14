@@ -1,6 +1,7 @@
 import { containsAddress, expandSharedFormulas, type FormulaGroup } from "./formula-groups.ts";
 import type { LosslessXmlElement } from "@tumblerjs/ooxml";
 import { OOXML_NAMESPACES, projectLosslessXml, LosslessXmlDocument } from "@tumblerjs/ooxml";
+import { dynamicArrayMetadata } from "./dynamic-arrays.ts";
 import type { OpcPart } from "@tumblerjs/opc";
 import { SparseAxisGeometry } from "@tumblerjs/core";
 import {
@@ -156,6 +157,12 @@ export class SpreadsheetWorksheet {
     return this.#arrayRanges.find(range => containsAddress(range, address));
   }
 
+  arrayGroup(address: CellAddress) {
+    const range = this.arrayRange(address);
+    const group = range && this.cell(range.start)?.group;
+    return group?.kind === "array" ? group : undefined;
+  }
+
   row(index: number): SpreadsheetRow | undefined {
     return this.#rows.get(index);
   }
@@ -276,6 +283,7 @@ export function openWorksheet(workbook: SpreadsheetWorkbook, sheet: SpreadsheetS
     : OOXML_NAMESPACES.transitional.spreadsheet;
   const bytes = workbook.package.readPart(part);
   const strings = readSharedStrings(workbook);
+  const dynamic = dynamicArrayMetadata(workbook);
   const rows: SpreadsheetRow[] = [];
   const seenRows = new Set<number>();
   let previousRow = 0;
@@ -287,7 +295,7 @@ export function openWorksheet(workbook: SpreadsheetWorkbook, sheet: SpreadsheetS
       if (depth !== 2 || element.namespaceUri !== namespace || element.localName !== "row" ||
           parent?.namespaceUri !== namespace || parent.localName !== "sheetData") return true;
       const rowDocument = new LosslessXmlDocument('', 'utf-8', false, element, new Uint8Array());
-      const row = parseRow(rowDocument, element, namespace, strings, previousRow);
+      const row = parseRow(rowDocument, element, namespace, strings, previousRow, dynamic);
       if (seenRows.has(row.index)) throw new SpreadsheetError("invalid_worksheet", `Worksheet contains duplicate row ${row.index}.`);
       seenRows.add(row.index);
       previousRow = row.index;
@@ -375,6 +383,7 @@ function parseRow(
   namespace: string,
   strings: SharedStringTable | undefined,
   previousRow: number,
+  dynamic: ReadonlySet<number>,
 ): SpreadsheetRow {
   const rawIndex = attr(rowElement, "r");
   const index = rawIndex === undefined ? previousRow + 1 : gridInteger(rawIndex, EXCEL_MAX_ROWS, "row index");
@@ -393,7 +402,7 @@ function parseRow(
     if (seenCells.has(reference)) throw new SpreadsheetError("invalid_cell", `Worksheet contains duplicate cell ${reference}.`);
     seenCells.add(reference);
     previousColumn = address.column;
-    cells.push(parseCell(document, cellElement, namespace, reference, address, strings));
+    cells.push(parseCell(document, cellElement, namespace, reference, address, strings, dynamic));
   }
   const rawHeight = attr(rowElement, "ht");
   const rawStyle = attr(rowElement, "s");
@@ -414,6 +423,7 @@ function parseCell(
   reference: string,
   address: CellAddress,
   strings: SharedStringTable | undefined,
+  dynamic: ReadonlySet<number>,
 ): SpreadsheetCell {
   const formulas = children(element, namespace, "f");
   const values = children(element, namespace, "v");
@@ -428,7 +438,7 @@ function parseCell(
   const ref = f && attr(f, "ref");
   const index = f && attr(f, "si");
   const group: FormulaGroup | undefined = kind === "array" && ref
-    ? {kind, range: parseCellRange(ref)}
+    ? {kind, range: parseCellRange(ref), ...(dynamic.has(Number(attr(element, "cm"))) ? {dynamic: true as const} : {})}
     : kind === "shared" && index !== undefined
       ? {kind, index, ...(ref ? {range: parseCellRange(ref)} : {})}
       : undefined;
