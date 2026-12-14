@@ -40,6 +40,8 @@ export interface FormulaWorkbookSource {
   readonly formulaCells: Iterable<{ readonly address: FormulaCellAddress; readonly formula: string }>;
   cell(address: FormulaCellAddress): FormulaCellInput | undefined;
   resolveSheet(currentSheet: string, name: string): string | undefined;
+  /** Render supported TEXT formats using the workbook's display rules, or defer to a host. */
+  formatNumber?(value: number, code: string): FormulaScalarValue | undefined;
   sheetNames?(): readonly string[];
   sheetIndex?(sheet: string): number | undefined;
   /** Explicit cells only. Calculation overlays are added by the evaluator. */

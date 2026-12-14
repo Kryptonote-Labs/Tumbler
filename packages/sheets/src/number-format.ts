@@ -34,3 +34,14 @@ export function formatSpreadsheetCellValue(
   const code = options.numberFormatCode ?? BUILT_IN_NUMBER_FORMATS.get(options.numberFormatId ?? 0) ?? "General";
   return formatOoxmlNumber(value.value, code, options.dateSystem ?? "1900", options.locale ?? "en-US");
 }
+
+/** Delegate single-section date/time codes to the same formatter as visible cells. */
+export function formatSpreadsheetDateTime(value: number, code: string, system: "1900" | "1904") {
+  const fields = code.replace(/"[^"]*"|\\./g, "");
+  if (!/[ydhs]|\[m+\]/i.test(fields)) return undefined;
+  const remainder = fields.replace(/AM\/PM|\[(?:h+|m+|s+)\]|[ymdhs]|\.0{1,3}/gi, "");
+  if (/[^ /:.,-]/.test(remainder)) return undefined;
+  const maximum = system === "1900" ? 2958465 : 2957003;
+  if (value < 0 || Math.floor(value) > maximum) return {type: "error", value: "#VALUE!"} as const;
+  return {type: "string", value: formatOoxmlNumber(value, code, system, "en-US")} as const;
+}
