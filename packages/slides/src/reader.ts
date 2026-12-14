@@ -230,6 +230,8 @@ export function openPresentationDocument(
     options,
   ).open();
 }
+/** Private to layout compilation. The package stays complete for relationship and ID allocation. */
+export const layoutSampleIndex = Symbol('layoutSampleIndex');
 class Reader {
   readonly imageBytes: Map<string, Uint8Array>;
   readonly sources: Map<string, LosslessXmlDocument>;
@@ -266,7 +268,7 @@ class Reader {
   }
   constructor(
     readonly pkg: PresentationPackageState,
-    options: OpenPresentationOptions,
+    private readonly options: OpenPresentationOptions & { [layoutSampleIndex]?: number },
     reuse?: { previous: PresentationDocument; part: string; cache: ReadCache },
   ) {
     this.imageBytes = new Map(reuse?.cache.images);
@@ -441,7 +443,8 @@ class Reader {
       throw new PresentationError("limit_exceeded", "Too many slides.");
     const seen = new Set<string>(),
       seenParts = new Set<string>();
-    const slides = ids.map((entry, index) => {
+    const sample = this.options[layoutSampleIndex];
+    const slides = (sample === undefined ? ids : ids.slice(sample, sample + 1)).map((entry, index) => {
       const id = attr(entry, "id"),
         relationship = this.rid(entry);
       if (!id || !relationship || seen.has(id))
@@ -457,7 +460,7 @@ class Reader {
           "Missing or duplicate slide part.",
         );
       seenParts.add(part.name.value);
-      return this.slide(id, this.load(part), index);
+      return this.slide(id, this.load(part), sample ?? index);
     });
     const packageState = this.pkg;
     const document: PresentationDocument = {

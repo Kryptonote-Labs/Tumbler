@@ -1,3 +1,4 @@
+import { decodeSlideBytes } from './base64.ts';
 import type { BackgroundFill } from './background-authoring.ts';
 import type { NativeLayoutContext, NativeSlide, NativeSlideTemplate } from './native-document.ts';
 import { nativeColour, nativeGradient } from './native-shape.ts';
@@ -30,7 +31,7 @@ export function nativeBackground(
       ...empty,
       background: 'none',
       backgroundPicture: {
-        bytes: Uint8Array.from(atob(fill.data), (c) => c.charCodeAt(0)),
+        bytes: decodeSlideBytes(fill.data),
         contentType: fill.contentType,
         crop: fill.crop ?? [0, 0, 0, 0],
         opacity: fill.opacity ?? 1,

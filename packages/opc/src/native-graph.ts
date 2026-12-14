@@ -114,14 +114,20 @@ export function writeNativeGraph(
       return { m: [...input].map(([key, value]) => [encode(key), encode(value)]) };
     const type = classes.get(input);
     if (type) return { c: [type.codec.name, encode(type.data)] };
-    return {
-      o: Object.fromEntries(
-        Object.entries(input)
-          .filter(([, value]) => !options.canonical || value !== undefined)
-          .sort(([a], [b]) => (options.canonical ? (a < b ? -1 : a > b ? 1 : 0) : 0))
-          .map(([key, value]) => [key, encode(value)]),
-      ),
-    };
+    const record = input as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (options.canonical) keys.sort();
+    const fields: Record<string, Value> = {};
+    for (const key of keys) {
+      const value = record[key];
+      if (options.canonical && value === undefined) continue;
+      if (key === '__proto__')
+        Object.defineProperty(fields, key, {
+          value: encode(value), enumerable: true, configurable: true, writable: true,
+        });
+      else fields[key] = encode(value);
+    }
+    return { o: fields };
   };
   return { graph: { root: encode(input), nodes } satisfies NativeGraph, resources };
 }

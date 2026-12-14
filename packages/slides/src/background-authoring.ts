@@ -1,3 +1,4 @@
+import { decodeSlideBytes } from './base64.ts';
 import { gradientFill, gradientFillMarkup } from './gradient-authoring.ts';
 import { z } from 'zod';
 import { beginPackageTransaction } from '@tumblerjs/opc';
@@ -105,7 +106,7 @@ function writeBackground(
   if (fill.kind === 'picture') {
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(fill.data) || fill.data.length % 4)
       throw new TypeError('Image data must be base64.');
-    const bytes = Uint8Array.from(atob(fill.data), (c) => c.charCodeAt(0));
+    const bytes = decodeSlideBytes(fill.data);
     if (
       fill.contentType === 'image/png'
         ? ![137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)

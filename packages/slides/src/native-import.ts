@@ -1,4 +1,4 @@
-import type { PresentationArtifact } from './artifact.ts';
+import { PresentationArtifact } from './artifact.ts';
 import type {
   PresentationDocument,
   PresentationSlide,
@@ -10,6 +10,7 @@ import { applyPresentationLayout, type PresentationLayout } from './authoring-la
 import { insertSlide } from './authoring-slides.ts';
 import { newSlideLayout } from './new-slide-layout.ts';
 import {
+  layoutSampleIndex,
   presentationRunDefaults,
   presentationRunAuthored,
   presentationParagraphAuthored,
@@ -106,24 +107,31 @@ export function compileNativeSlides(artifact: PresentationArtifact): NativeSlide
   };
   const layouts = new Map<string, NativeSlideTemplate>();
   const contexts = new Map<string, NativeLayoutContext>();
-  return artifact.document.slides.map((slide) => {
+  // Only the inserted slide is consumed. Keep every source part for master, media and link lookup.
+  const sampleAt = (source: PresentationArtifact, index: number) => {
+    const options = { ...source.options, [layoutSampleIndex]: index };
+    return new PresentationArtifact(source.document, options);
+  };
+  const donor = sampleAt(artifact, 0);
+  return artifact.document.slides.map((slide, index) => {
     const compiled = compileSlide(artifact.document, slide);
     if (artifact.document.signed) return compiled;
     const layout = newSlideLayout(artifact, slide.id),
       key = `${layout.part ?? ''}:${layout.fallback ?? ''}`;
     let insertion = layouts.get(key);
+    let sample: PresentationArtifact | undefined;
     if (!insertion) {
-      const sample = insertSlide(artifact, 0, undefined, slide.id);
+      sample = insertSlide(donor, 0, undefined, slide.id);
       insertion = compileSlide(sample.document, sample.document.slides[0]!);
       layouts.set(key, insertion);
     }
     let context = layout.masterPart ? contexts.get(layout.masterPart) : undefined;
     if (layout.masterPart && !context) {
-      const sample = insertSlide(artifact, 0, undefined, slide.id),
-        sampleId = sample.document.slides[0]!.id;
+      const base = sample ?? insertSlide(donor, 0, undefined, slide.id);
+      const sampleId = base.document.slides[0]!.id;
       const existing: PresentationLayout[] = [];
       const compileAuthored = (kind: PresentationLayout) => {
-        const changed = applyPresentationLayout(sample, sampleId, kind);
+        const changed = applyPresentationLayout(base, sampleId, kind);
         const part = newSlideLayout(changed, sampleId).currentPart!;
         const markup = new TextDecoder().decode(
           changed.document.package.readPart(changed.document.package.getPart(part)!),
@@ -153,8 +161,8 @@ export function compileNativeSlides(artifact: PresentationArtifact): NativeSlide
       };
       let titleInsertion = authored['title-content'];
       if (layout.hasSecondLayout) {
-        const title = applyPresentationLayout(artifact, slide.id, 'title');
-        const next = insertSlide(title, 0, undefined, slide.id);
+        const title = applyPresentationLayout(sampleAt(artifact, index), slide.id, 'title');
+        const next = insertSlide(sampleAt(title, 0), 0, undefined, slide.id);
         titleInsertion = compileSlide(next.document, next.document.slides[0]!);
       }
       context = {

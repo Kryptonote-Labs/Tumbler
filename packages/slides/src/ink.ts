@@ -146,6 +146,9 @@ export function presentationInkPoints(object: SlideObject) {
   });
 }
 
+// Object identity changes with the transform or the stroke. Keep only its painted bounds.
+const inkBounds = new WeakMap<SlideObject, { left: number; top: number; right: number; bottom: number }>();
+
 /** Stroke erasing follows the swept pointer segment, including sparse/coalesced input events. */
 export function hitPresentationInk(
   object: SlideObject,
@@ -154,6 +157,22 @@ export function hitPresentationInk(
   radius = 8,
 ) {
   if (!object.movable || !object.ink) return false;
+  let bounds = inkBounds.get(object);
+  if (!bounds) {
+    const { x, y, width, height } = object.ink.scene.bounds;
+    const corners = [x, x + width].flatMap((u) =>
+      [y, y + height].map((v) => transformPoint(object.matrix, u / 0.75, v / 0.75)),
+    );
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    bounds = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+    inkBounds.set(object, bounds);
+  }
+  if (
+    Math.max(from.x, to.x) + radius < bounds.left ||
+    Math.min(from.x, to.x) - radius > bounds.right ||
+    Math.max(from.y, to.y) + radius < bounds.top ||
+    Math.min(from.y, to.y) - radius > bounds.bottom
+  ) return false;
   const distance = (p: typeof from, a: typeof from, b: typeof from) => {
     const dx = b.x - a.x,
       dy = b.y - a.y;

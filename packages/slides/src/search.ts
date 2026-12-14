@@ -1,5 +1,5 @@
 import type { PresentationCommand } from './commands.ts';
-import { findTextMatches, type TextSearchOptions } from '@tumblerjs/core';
+import { createTextMatcher, type TextSearchOptions } from '@tumblerjs/core';
 import {
   presentationTextTarget,
   slideTextValue,
@@ -37,6 +37,7 @@ export function findPresentationMatches(
   query: string,
   options: TextSearchOptions & { includeNotes?: boolean } = {},
 ): PresentationContentMatch[] {
+  const matchText = createTextMatcher(query, options);
   const inherited = new Set<string>();
   return document.slides.flatMap((slide) => {
     const matches: PresentationContentMatch[] = slide.objects.flatMap((object) => {
@@ -52,7 +53,7 @@ export function findPresentationMatches(
           }))
         : [{ target: object, cell: undefined }];
       return targets.flatMap(({ target, cell }) =>
-        findTextMatches(slideTextValue(target), query, options).map((range) => ({
+        matchText(slideTextValue(target)).map((range) => ({
           slideId: slide.id,
           objectKey: object.key,
           ...(cell ? { cell } : {}),
@@ -62,7 +63,7 @@ export function findPresentationMatches(
       );
     });
     if (options.includeNotes && slide.notes)
-      for (const range of findTextMatches(slide.notes, query, options))
+      for (const range of matchText(slide.notes))
         matches.push({ slideId: slide.id, notes: true, editable: true, ...range });
     return matches;
   });

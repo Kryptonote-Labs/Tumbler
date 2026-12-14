@@ -1,3 +1,4 @@
+import { decodeSlideBytes } from './base64.ts';
 import { beginLosslessXmlEdit, type LosslessXmlElement } from '@tumblerjs/ooxml';
 import { beginPackageTransaction } from '@tumblerjs/opc';
 import { openPresentationArtifact, type PresentationArtifact } from './artifact.ts';
@@ -62,7 +63,7 @@ export function authorMetadata(artifact: PresentationArtifact, command: Metadata
     let n = 1; const pkg = artifact.document.package;
     while (pkg.getPart(`/ppt/media/replacement${n}.bin`)) n++;
     const part = `/ppt/media/replacement${n}.bin`;
-    tx.addPart(part, command.contentType, Uint8Array.from(atob(command.data), c => c.charCodeAt(0)));
+    tx.addPart(part, command.contentType, decodeSlideBytes(command.data));
     edit.setAttribute(attr, relation('image', part));
   } else {
     const markup = command.href ? `<a:hlinkClick xmlns:a="${a}" xmlns:r="${r}" r:id="${relation('hyperlink', command.href, true)}"/>` : '';
