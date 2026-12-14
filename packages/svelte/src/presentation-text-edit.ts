@@ -178,6 +178,11 @@ export function presentationTextEdit(
       options.onundo?.(event.inputType === "historyRedo");
       return;
     }
+    if (event.inputType === "insertFromDrop") {
+      const value = event.dataTransfer?.getData("text/plain") || event.data;
+      if (value) void replace(value.replace(/\r\n?/g, "\n"));
+      return;
+    }
     if (
       event.inputType === "insertText" ||
       event.inputType === "insertReplacementText"

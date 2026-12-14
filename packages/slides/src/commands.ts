@@ -100,6 +100,10 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
       name: z.literal("edit-table"),
       ...target,
       action: z.enum([
+        "resize-row",
+        "resize-column",
+        "distribute-rows",
+        "distribute-columns",
         "insert-row",
         "delete-row",
         "insert-column",
@@ -109,6 +113,7 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
       ]),
       row: z.number().int().nonnegative(),
       column: z.number().int().nonnegative(),
+      size: number.positive().optional(),
       endRow: z.number().int().nonnegative().optional(),
       endColumn: z.number().int().nonnegative().optional(),
     })
