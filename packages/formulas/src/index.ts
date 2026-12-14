@@ -1,4 +1,5 @@
 /** Standards-derived, headless spreadsheet formula parsing and calculation. */
+export { nativeExcelFormula, displayExcelFormula } from "./excel-spelling.ts";
 export { FormulaLexError, tokenizeFormula } from "./lexer.ts";
 export type { FormulaSymbol, FormulaToken } from "./lexer.ts";
 export { FormulaParseError, parseFormula } from "./parser.ts";

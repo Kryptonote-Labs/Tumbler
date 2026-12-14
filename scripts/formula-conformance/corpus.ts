@@ -1,10 +1,9 @@
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { FormulaScalarValue } from "../../packages/formulas/src/index.ts";
+import { nativeExcelFormula, type FormulaScalarValue } from "../../packages/formulas/src/index.ts";
 import { calculateSpreadsheetWorksheet, openSpreadsheetArtifact, type SpreadsheetArtifact, type SpreadsheetCalculationOptions } from "../../packages/sheets/src/index.ts";
 import { buildWorkbookFixture } from "../../packages/sheets/test/workbook-fixture.ts";
-import { nativeExcelFormula } from "./excel-spelling.ts";
 
 export interface FormulaFixtureCase {
   readonly name: string;

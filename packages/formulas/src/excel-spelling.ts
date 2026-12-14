@@ -1,4 +1,6 @@
-import { parseFormula, tokenizeFormula, type FormulaExpression } from "../../packages/formulas/src/index.ts";
+import type { FormulaExpression } from "./ast.ts";
+import { FormulaLexError, tokenizeFormula } from "./lexer.ts";
+import { parseFormulaWithTokens } from "./parser.ts";
 
 // MS-XLSX 2.2.3, plus subsequently documented Microsoft 365 functions.
 // https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5d1b6d44-6fc1-4ecd-8fef-0b27406cc2bf
@@ -174,12 +176,16 @@ const spellings = new Map(futureNames.map(name => [name.replace(/^_xlfn\.(?:_xlw
 
 /** OOXML future-function spellings; never rewrite quoted formula text. */
 export function nativeExcelFormula(formula: string): string {
-  const tokens = tokenizeFormula(formula);
+  const { formula: { expression }, tokens } = parseFormulaWithTokens(formula);
+  if (!formula.includes("(")) return formula;
   const replacements = new Map<number, { start: number; end: number; value: string }>();
+  let hasBindings = false;
   for (const [index, token] of tokens.entries()) {
     const next = tokens[index + 1];
     if (token.kind !== "identifier" || next?.kind !== "symbol" || next.value !== "(") continue;
-    const value = spellings.get(token.value.toUpperCase());
+    const name = token.value.toUpperCase();
+    if (/^(?:_XLFN\.)?(?:LET|LAMBDA)$/.test(name)) hasBindings = true;
+    const value = spellings.get(name);
     if (value) replacements.set(token.start, { start: token.start, end: token.end, value });
   }
   const key = (name: string) => name.toUpperCase().replace(/^_XLPM\./, "");
@@ -217,7 +223,30 @@ export function nativeExcelFormula(formula: string): string {
       default: return;
     }
   };
-  walk(parseFormula(formula).expression, new Set());
+  if (hasBindings) walk(expression, new Set());
   for (const replacement of [...replacements.values()].sort((a, b) => b.start - a.start)) formula = formula.slice(0, replacement.start) + replacement.value + formula.slice(replacement.end);
   return formula;
+}
+
+/** Present recognized storage prefixes as Excel formula-bar text. Keep unsupported syntax intact. */
+export function displayExcelFormula(formula: string): string {
+  if (!/_xl(?:fn|pm)\./i.test(formula)) return formula;
+  try {
+    const tokens = tokenizeFormula(formula);
+    let start = 0, result = "";
+    for (const [index, token] of tokens.entries()) {
+      if (token.kind !== "identifier") continue;
+      const next = tokens[index + 1];
+      const name = token.value.replace(/^_xlfn\.(?:_xlws\.)?/i, "");
+      const native = next?.kind === "symbol" && next.value === "(" && spellings.get(name.toUpperCase())?.toUpperCase() === token.value.toUpperCase();
+      const display = native ? name : token.value.replace(/^_xlpm\./i, "");
+      if (display === token.value) continue;
+      result += formula.slice(start, token.start) + display;
+      start = token.end;
+    }
+    return result + formula.slice(start);
+  } catch (cause) {
+    if (cause instanceof FormulaLexError) return formula;
+    throw cause;
+  }
 }

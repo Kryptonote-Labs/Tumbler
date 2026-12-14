@@ -63,3 +63,15 @@ describe("Svelte spreadsheet formula bar", () => {
     expect(source).toContain("targetWorksheet.sheet.name");
   });
 });
+
+test("modern functions use native XLSX names while the formula bar and FORMULATEXT show editable expressions", async () => {
+  const { createSpreadsheet, openSpreadsheetArtifact } = await import("@tumblerjs/sheets");
+  const formula = 'LET(x,2,CONCAT("_xlfn.CONCAT",x))';
+  const book = createSpreadsheet().editFormula("A1", formula).editFormula("B1", "FORMULATEXT(A1)");
+  const reopened = openSpreadsheetArtifact(book.bytes());
+  const cell = reopened.worksheet.cell("A1");
+  expect(cell?.formula).toBe('_xlfn.LET(_xlpm.x,2,_xlfn.CONCAT("_xlfn.CONCAT",_xlpm.x))');
+  expect(spreadsheetFormulaBarText(cell)).toBe("=" + formula);
+  expect(reopened.calculation.displayText("B1")).toBe("=" + formula);
+  expect(reopened.calculation.displayText("A1")).toBe("_xlfn.CONCAT2");
+});

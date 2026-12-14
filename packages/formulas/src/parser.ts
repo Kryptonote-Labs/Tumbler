@@ -18,6 +18,11 @@ export class FormulaParseError extends SyntaxError {
 }
 
 export function parseFormula(source: string): ParsedFormula {
+  return parseFormulaWithTokens(source).formula;
+}
+
+/** Retain the original tokens for lossless formula edits. */
+export function parseFormulaWithTokens(source: string) {
   if (source.startsWith("=")) throw new FormulaParseError("Stored formulas must not include a leading equals sign", 0);
   let tokens: readonly FormulaToken[];
   try {
@@ -30,7 +35,7 @@ export function parseFormula(source: string): ParsedFormula {
   const expression = parser.expression(0);
   const remaining = parser.current();
   if (remaining.kind !== "eof") throw new FormulaParseError("Unexpected formula token", remaining.start);
-  return Object.freeze({ source, expression });
+  return { formula: Object.freeze({ source, expression }), tokens };
 }
 
 class Parser {

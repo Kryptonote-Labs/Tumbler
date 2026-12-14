@@ -1,3 +1,4 @@
+import { displayExcelFormula } from "../excel-spelling.ts";
 import type { FormulaExpression } from "../ast.ts";
 import { indirectReference } from "../indirect-reference.ts";
 import type { FormulaScalarValue } from "../evaluator.ts";
@@ -265,8 +266,10 @@ define("FORMULATEXT", 1, 1, (a, c) => {
     row: r.firstRow,
     column: r.firstColumn,
   })?.formula;
-  if (!formula || formula.length > 8192) fail("#N/A");
-  return text(formula.startsWith("=") ? formula : "=" + formula);
+  if (!formula) fail("#N/A");
+  const display = displayExcelFormula(formula);
+  if (display.length > 8192) fail("#N/A");
+  return text(display.startsWith("=") ? display : "=" + display);
 });
 define("OFFSET", 3, 5, (a, c) => {
   const r = ref(a[0]!, c),
