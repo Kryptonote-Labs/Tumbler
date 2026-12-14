@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { openOpcPackage } from '../../opc/src/index.ts';
-import { openSpreadsheet, openWorksheet } from '@tumblerjs/sheets';
+import { createSpreadsheet, openSpreadsheet, openWorksheet } from '@tumblerjs/sheets';
 import { buildWorkbookFixture } from '../../sheets/test/workbook-fixture.ts';
 import { spreadsheetEmptyRegionStart } from '../src/spreadsheet-empty-region.ts';
 
@@ -25,4 +25,14 @@ test('a coloured default cell style retains normal cell rendering', () => {
     sheets: [{ name: 'Sheet1', sheetId: 1, relationshipId: 'sheet1', xml: `<worksheet xmlns="${namespace}"><sheetData/></worksheet>` }],
   })));
   expect(spreadsheetEmptyRegionStart(openWorksheet(workbook, workbook.sheets[0]!))).toBeUndefined();
+});
+
+test('the blank grid starts after visible array results and contracts after recalculation', () => {
+  const sheet = createSpreadsheet().editCell('A1', 2000).editFormula('B2', 'SEQUENCE(A1,2)');
+  const lastRow = (a: typeof sheet) => spreadsheetEmptyRegionStart(a.worksheet, a.calculation)?.row;
+  expect(lastRow(sheet)).toBe(2001);
+  expect(lastRow(sheet.editCell('A1', 2))).toBe(3);
+  const blocked = sheet.editCell('C2', 'occupied');
+  expect(blocked.calculation.displayText('B2')).toBe('#SPILL!');
+  expect(lastRow(blocked)).toBe(2);
 });

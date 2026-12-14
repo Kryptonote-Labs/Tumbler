@@ -12,6 +12,20 @@ export function formatOoxmlNumber(value: number, code: string, dateSystem: "1900
   return formatDecimal(value, normalized, locale, index > 0 && sections.length > 1);
 }
 
+// A viewport often repeats a handful of decimal formats across hundreds of cells.
+// Bound the cache because both locale and precision can vary with each document.
+const decimalFormatters = new Map<string, Intl.NumberFormat>();
+
+function decimalFormatter(locale: string, useGrouping: boolean, minimumFractionDigits: number, maximumFractionDigits: number) {
+  const key = `${locale}:${useGrouping}:${minimumFractionDigits}:${maximumFractionDigits}`;
+  const cached = decimalFormatters.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(locale, { useGrouping, minimumFractionDigits, maximumFractionDigits });
+  if (decimalFormatters.size >= 64) decimalFormatters.delete(decimalFormatters.keys().next().value!);
+  decimalFormatters.set(key, formatter);
+  return formatter;
+}
+
 function formatDecimal(value: number, section: string, locale: string, explicitNegativeSection: boolean): string {
   const percentCount = [...section].filter((character) => character === "%").length;
   const placeholderIndexes = [...section].flatMap((character, index) => /[0#?]/.test(character) ? [index] : []);
@@ -27,11 +41,7 @@ function formatDecimal(value: number, section: string, locale: string, explicitN
   const rawSuffix = section.slice(last + 1);
   const trailingCommas = /^,+/.exec(rawSuffix)?.[0].length ?? 0;
   const magnitude = Math.abs(value) * 100 ** percentCount / 1000 ** trailingCommas;
-  const formatted = new Intl.NumberFormat(locale, {
-    useGrouping: grouping,
-    minimumFractionDigits,
-    maximumFractionDigits,
-  }).format(magnitude);
+  const formatted = decimalFormatter(locale, grouping, minimumFractionDigits, maximumFractionDigits).format(magnitude);
   // Without a 0 placeholder, a zero integer part is omitted (#) or padded (?), as in Excel.
   const integerPattern = pattern.slice(0, decimal < 0 ? pattern.length : decimal);
   const number = integerPattern.includes("0") ? formatted : formatted.replace(/^0(?=\D|$)/, integerPattern.includes("?") ? " " : "");
@@ -88,12 +98,17 @@ function approximateFraction(value: number, maximumDenominator: number): { numer
 
 function formatSerialDate(serial: number, section: string, dateSystem: "1900" | "1904", locale: string): string {
   if (serial < 0) return "#".repeat(8);
-  const wholeDays = Math.floor(serial);
-  const fraction = serial - wholeDays;
+  const fields = section.replace(/"[^"]*"|\\./g, "");
+  const elapsed = /\[(?:h+|m+|s+)\]/i.test(fields);
+  const precision = /(?:s|s\])\.(0+)/i.exec(fields)?.[1]?.length ?? 0;
+  // Round once before splitting totals and clock components so carries agree.
+  const quantum = elapsed && /s/i.test(fields) ? 10 ** Math.max(0, 3 - precision) : 1;
+  const totalMs = Math.round(serial * 86_400_000 / quantum) * quantum;
+  const wholeDays = Math.floor(totalMs / 86_400_000);
   const fakeLeapDay = dateSystem === "1900" && wholeDays === 60;
   const base = dateSystem === "1904" ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31);
   const adjustedDays = dateSystem === "1900" && wholeDays > 60 ? wholeDays - 1 : wholeDays;
-  const date = new Date(base + adjustedDays * 86_400_000 + Math.round(fraction * 86_400_000));
+  const date = new Date(base + adjustedDays * 86_400_000 + totalMs % 86_400_000);
   const parts = {
     year: fakeLeapDay ? 1900 : date.getUTCFullYear(),
     month: fakeLeapDay ? 2 : date.getUTCMonth() + 1,
@@ -115,6 +130,14 @@ function formatSerialDate(serial: number, section: string, dateSystem: "1900" | 
       continue;
     }
     const remaining = section.slice(index);
+    const duration = /^\[(h+|m+|s+)\]/i.exec(remaining);
+    if (duration) {
+      const unit = duration[1]!.toLowerCase();
+      const divisor = unit.startsWith("h") ? 3_600_000 : unit.startsWith("m") ? 60_000 : 1000;
+      output += pad(Math.floor(totalMs / divisor), unit.length);
+      index += duration[0].length;
+      continue;
+    }
     const ampm = /^AM\/PM/i.exec(remaining);
     if (ampm !== null) {
       output += parts.hour < 12 ? "AM" : "PM";

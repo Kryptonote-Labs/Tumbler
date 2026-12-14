@@ -1,7 +1,10 @@
-import type { SpreadsheetWorksheet } from '@tumblerjs/sheets';
+import type { SpreadsheetCalculationSnapshot, SpreadsheetWorksheet } from '@tumblerjs/sheets';
 
 /** Find the untouched area below authored rows and beyond any styled columns. */
-export function spreadsheetEmptyRegionStart(worksheet: SpreadsheetWorksheet) {
+export function spreadsheetEmptyRegionStart(
+  worksheet: SpreadsheetWorksheet,
+  calculation?: SpreadsheetCalculationSnapshot,
+) {
   const style = worksheet.styles.resolve(0);
   if (style.fill.patternType === 'solid' || Object.values(style.border).some(edge => edge?.style !== undefined)) return undefined;
   let row = worksheet.dimension?.end.row ?? 0;
@@ -19,5 +22,7 @@ export function spreadsheetEmptyRegionStart(worksheet: SpreadsheetWorksheet) {
   for (const range of ranges) {
     row = Math.max(row, range.end.row);
   }
+  // Spill followers need paint even when the worksheet XML ends at the anchor.
+  if (calculation) for (const range of calculation.spillRanges()) row = Math.max(row, range.end.row);
   return { row, column };
 }

@@ -252,6 +252,7 @@ export function spreadsheetCellLayer(host: HTMLDivElement, initial: SpreadsheetC
                 input.worksheet,
                 style,
                 input.calculation?.displayText(reference) ?? input.worksheet.displayText(reference),
+                value,
               ),
             };
             cell.overflowWidth = overflow(cell, input);

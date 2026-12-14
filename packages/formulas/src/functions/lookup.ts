@@ -540,8 +540,35 @@ define("SORTBY", 2, 254, (a, c) => {
   );
 });
 define("LOOKUP", 2, 3, (a, c) => {
-  const lookup = zeroBlank(scalar(c.evaluate(a[0]!))),
-    m = matrix(c.evaluate(a[1]!), c);
+  const lookup = zeroBlank(scalar(c.evaluate(a[0]!)));
+  if (a[1]!.kind === "reference" && (!a[2] || a[2].kind === "reference") && c.occupiedOffsets) {
+    const table = ref(a[1]!, c);
+    const horizontal = table.width > table.height;
+    const keys = { ...table, height: horizontal ? 1 : table.height, width: horizontal ? table.width : 1 };
+    const offsets = c.occupiedOffsets(keys);
+    if (offsets) {
+      const result = a[2] ? ref(a[2], c) : {
+        ...keys, firstColumn: table.firstColumn + table.width - keys.width,
+        firstRow: table.firstRow + table.height - keys.height,
+      };
+      if (a[2] && (Math.min(table.width, table.height) > 1 || Math.min(result.width, result.height) > 1)) fail();
+      if (result.width * result.height !== keys.width * keys.height) fail("#N/A");
+      const at = (range: FunctionReference, index: number) => functionScalar(c.readReference({
+        ...range, height: 1, width: 1,
+        firstRow: range.firstRow + Math.floor(index / range.width),
+        firstColumn: range.firstColumn + index % range.width,
+      }));
+      // LOOKUP expects ascending keys and returns the last eligible position.
+      for (let i = offsets.length - 1; i >= 0; i--) {
+        c.operation();
+        const index = offsets[i]!;
+        const key = at(keys, index);
+        if (key.type === lookup.type && key.type !== "error" && compare(key, lookup) <= 0) return zeroBlank(at(result, index));
+      }
+      return err("#N/A");
+    }
+  }
+  const m = matrix(c.evaluate(a[1]!), c);
   let keys: readonly Scalar[], values: readonly Scalar[];
   if (a[2]) {
     if (m.length > 1 && m[0]!.length > 1) fail();
