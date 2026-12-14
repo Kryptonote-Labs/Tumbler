@@ -527,10 +527,10 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
 
   // Large aggregates visit the union of actual input and spill coordinates.
   // Missing coordinates are implicit blanks, including in projected SUMIF ranges.
-  function sparseOffsets(ref: FunctionReference, projected?: FunctionReference) {
+  function sparseOffsets(ref: FormulaRangeGeometry, ...projected: FormulaRangeGeometry[]) {
     if (!source.occupiedCells || ref.height * ref.width <= limits.maxRangeCells) return undefined;
     const offsets = new Set<number>();
-    for (const range of projected ? [ref, projected] : [ref]) {
+    for (const range of new Set([ref, ...projected])) {
       const add = (row: number, column: number) => {
         operation();
         const r = row - range.firstRow, c = column - range.firstColumn;
@@ -687,11 +687,12 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
         (args.length - firstCriteriaIndex) % 2 !== 0
       ) return error("#VALUE!");
 
-      const resultRange = resolveRange(args[0]!, sheet, source, limits.maxRangeCells);
+      const maxRange = source.occupiedCells ? Number.MAX_SAFE_INTEGER : limits.maxRangeCells;
+      const resultRange = resolveRange(args[0]!, sheet, source, maxRange);
       if (isFormulaError(resultRange)) return resultRange;
       const criteria: Array<{ readonly range: FormulaRangeGeometry; readonly criterion: FormulaCriterion }> = [];
       for (let index = firstCriteriaIndex; index < args.length; index += 2) {
-        const range = resolveRange(args[index]!, sheet, source, limits.maxRangeCells);
+        const range = index === 0 ? resultRange : resolveRange(args[index]!, sheet, source, maxRange);
         if (isFormulaError(range)) return range;
         if (range.height !== resultRange.height || range.width !== resultRange.width) return error("#VALUE!");
         const criterionValue = scalar(evaluate(args[index + 1]!, sheet, depth + 1));
@@ -699,30 +700,30 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
         criteria.push(Object.freeze({ range, criterion: compileCriterion(criterionValue, message => { throw new EvaluationUnavailable("evaluation-limit", message); }) }));
       }
 
-      let count = 0;
+      const offsets = sparseOffsets(resultRange, ...criteria.map(item => item.range));
+      const size = resultRange.height * resultRange.width;
+      // Outside the union every criterion sees a blank and there is no numeric result.
+      let count = countsOnly && offsets && criteria.every(item => matchesCriterion(BLANK, item.criterion))
+        ? size - offsets.length : 0;
       let total = 0;
-      for (let rowOffset = 0; rowOffset < resultRange.height; rowOffset += 1) {
-        for (let columnOffset = 0; columnOffset < resultRange.width; columnOffset += 1) {
-          operation();
-          let matches = true;
-          for (const item of criteria) {
-            const value = cellValue(correspondingAddress(item.range, rowOffset, columnOffset), depth + 1, true);
-            if (!matchesCriterion(value, item.criterion)) {
-              matches = false;
-              break;
-            }
-          }
-          if (!matches) continue;
-          if (countsOnly) {
-            count += 1;
-            continue;
-          }
-          const resultValue = cellValue(correspondingAddress(resultRange, rowOffset, columnOffset), depth + 1, true);
-          if (resultValue.type === "error") return resultValue;
-          if (resultValue.type !== "number") continue;
+      for (let i = 0; i < (offsets?.length ?? size); i++) {
+        const offset = offsets?.[i] ?? i;
+        const rowOffset = Math.floor(offset / resultRange.width), columnOffset = offset % resultRange.width;
+        operation();
+        const matches = criteria.every(item => {
+          const value = cellValue(correspondingAddress(item.range, rowOffset, columnOffset), depth + 1, true);
+          return matchesCriterion(value, item.criterion);
+        });
+        if (!matches) continue;
+        if (countsOnly) {
           count += 1;
-          total += resultValue.value;
+          continue;
         }
+        const resultValue = cellValue(correspondingAddress(resultRange, rowOffset, columnOffset), depth + 1, true);
+        if (resultValue.type === "error") return resultValue;
+        if (resultValue.type !== "number") continue;
+        count += 1;
+        total += resultValue.value;
       }
       if (name === "COUNTIFS") return number(count);
       if (name === "AVERAGEIFS") return count === 0 ? error("#DIV/0!") : finite(total / count);
@@ -807,17 +808,33 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
 
   const callSumProduct: FormulaFunction = (args, sheet, depth) => {
     if (args.length === 0) return error("#VALUE!");
-    const matrices = args.map(argument => matrix(evaluate(argument, sheet, depth + 1)));
-    const height = matrices[0]!.length, width = matrices[0]![0]!.length;
-    if (matrices.some(rows => rows.length !== height || rows[0]!.length !== width)) return error("#VALUE!");
-    const arrays = matrices.map(rows => rows.flat());
-    const length = height * width;
+    const references: FunctionReference[] = [];
+    const inputs = args.map(argument => {
+      const value = evaluate(argument, sheet, depth + 1);
+      if (isRange(value) && value.reference && value.reference.height * value.reference.width > limits.maxRangeCells && source.occupiedCells) {
+        const ref = value.reference;
+        references.push(ref);
+        return {
+          height: ref.height, width: ref.width,
+          at: (r: number, c: number) => cellValue(correspondingAddress(ref, r, c), depth + 1, true),
+        };
+      }
+      const rows = matrix(value);
+      return { height: rows.length, width: rows[0]!.length, at: (r: number, c: number) => rows[r]![c]! };
+    });
+    const { height, width } = inputs[0]!;
+    if (inputs.some(input => input.height !== height || input.width !== width)) return error("#VALUE!");
+    // A missing reference value contributes zero. Still visit offsets from every
+    // argument so an error in a different column cannot be masked by that zero.
+    const offsets = references.length === inputs.length ? sparseOffsets(references[0]!, ...references.slice(1)) : undefined;
     let total = 0;
-    for (let index = 0; index < length; index += 1) {
+    for (let i = 0; i < (offsets?.length ?? height * width); i++) {
       operation();
+      const offset = offsets?.[i] ?? i;
+      const row = Math.floor(offset / width), column = offset % width;
       let product = 1;
-      for (const values of arrays) {
-        const value = values[index]!;
+      for (const input of inputs) {
+        const value = input.at(row, column);
         if (value.type === "error") return value;
         product *= value.type === "number" ? value.value : 0;
       }
@@ -1174,48 +1191,42 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     return cellValue(correspondingAddress(table, horizontal ? selectedIndex - 1 : index, horizontal ? index : selectedIndex - 1), depth + 1, true);
   };
 
-  type AggregateCell = {
-    readonly address: FormulaCellAddress;
-    readonly input: FormulaCellInput | undefined;
-    readonly value: FormulaScalarValue;
-  };
-
   const aggregateCells = (
     args: readonly FormulaExpression[],
     sheet: string,
     depth: number,
     policy: { readonly ignoreHidden: boolean; readonly ignoreNested: boolean; readonly ignoreErrors: boolean },
   ): FormulaScalarValue[] | Extract<FormulaScalarValue, { type: "error" }> => {
-    const cells: AggregateCell[] = [];
+    const values: FormulaScalarValue[] = [];
     for (const argument of args) {
-      const range = resolveRange(argument, sheet, source, limits.maxRangeCells);
+      const range = resolveRange(argument, sheet, source, source.occupiedCells ? Number.MAX_SAFE_INTEGER : limits.maxRangeCells);
       if (isFormulaError(range)) return range;
-      for (let rowOffset = 0; rowOffset < range.height; rowOffset += 1) {
-        for (let columnOffset = 0; columnOffset < range.width; columnOffset += 1) {
-          operation();
-          const address = correspondingAddress(range, rowOffset, columnOffset);
-          const visibility = source.rowVisibility?.(address.sheet, address.row);
-          if (visibility?.determinate === false) {
-            throw new EvaluationUnavailable("unavailable-dependency", "Filtered row visibility cannot be determined safely.");
-          }
-          if (visibility?.filteredOut === true || policy.ignoreHidden && visibility?.manuallyHidden === true) continue;
-          const input = readCell(source, address);
-          if (policy.ignoreNested && input?.formula !== undefined) {
-            const key = addressKey(address);
-            let nested = aggregateFormulaCells.get(key);
-            if (nested === undefined) {
-              nested = formulaContainsAggregate(input.formula);
-              aggregateFormulaCells.set(key, nested);
-            }
-            if (nested) continue;
-          }
-          const value = cellValue(address, depth + 1, true);
-          if (policy.ignoreErrors && value.type === "error") continue;
-          cells.push(Object.freeze({ address, input, value }));
+      const offsets = sparseOffsets(range);
+      for (let i = 0; i < (offsets?.length ?? range.height * range.width); i++) {
+        operation();
+        const offset = offsets?.[i] ?? i;
+        const address = correspondingAddress(range, Math.floor(offset / range.width), offset % range.width);
+        const visibility = source.rowVisibility?.(address.sheet, address.row);
+        if (visibility?.determinate === false) {
+          throw new EvaluationUnavailable("unavailable-dependency", "Filtered row visibility cannot be determined safely.");
         }
+        if (visibility?.filteredOut === true || policy.ignoreHidden && visibility?.manuallyHidden === true) continue;
+        const input = readCell(source, address);
+        if (policy.ignoreNested && input?.formula !== undefined) {
+          const key = addressKey(address);
+          let nested = aggregateFormulaCells.get(key);
+          if (nested === undefined) {
+            nested = formulaContainsAggregate(input.formula);
+            aggregateFormulaCells.set(key, nested);
+          }
+          if (nested) continue;
+        }
+        const value = cellValue(address, depth + 1, true);
+        if (policy.ignoreErrors && value.type === "error") continue;
+        values.push(value);
       }
     }
-    return cells.map((cell) => cell.value);
+    return values;
   };
 
   const reduceAggregate = (functionNumber: number, values: readonly FormulaScalarValue[], k?: number): FormulaScalarValue => {

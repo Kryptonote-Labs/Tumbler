@@ -22,11 +22,11 @@ function array(c: FunctionContext, rows: number, cols: number, f: (r: number, co
   c.operation(rows * cols);
   return { kind: "array", rows: Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, col) => f(r, col))) };
 }
-function register(name: string, min: number, max: number, f: (v: FunctionValue[], c: FunctionContext, a: readonly FormulaExpression[]) => FunctionValue) {
+function register(name: string, min: number, max: number, f: (v: FunctionValue[], c: FunctionContext, a: readonly FormulaExpression[]) => FunctionValue, aggregate = false) {
   registry.set(name, (a, c) => {
     c.operation();
     if (a.length < min || a.length > max) return err();
-    return f(a.map(x => c.evaluate(x)), c, a);
+    return f(a.map(x => aggregate ? c.evaluateAggregate(x) : c.evaluate(x)), c, a);
   });
 }
 // Scalar math functions lift over rectangular arrays with singleton broadcasting.
@@ -186,6 +186,7 @@ function collect(values: FunctionValue[], expressions: readonly FormulaExpressio
     const v = values[i]!;
     const indirect = expressions[i]?.kind === "reference" || "kind" in v;
     const m = functionMatrix(v);
+    if (m.length === 1 && m[0]?.length === 0) continue;
     if (!bounded(c, m.length, m[0]?.length ?? 0)) return NUM();
     for (const row of m) for (const s of row) {
       c.operation();
@@ -213,12 +214,12 @@ for (const name of ["GCD", "LCM", "MULTINOMIAL", "SUMSQ"]) register(name, 1, 255
   let result = name === "GCD" ? 0 : 1;
   for (const n of ints) { result = name === "GCD" ? gcd(result, n) : result === 0 || n === 0 ? 0 : result / gcd(result, n) * n; if (result >= 2 ** 53) return NUM(); }
   return num(result);
-});
+}, true);
 register("PERCENTOF", 2, 2, (v, c, a) => {
   const sums: number[] = [];
   for (let i = 0; i < 2; i++) { const ns = collect([v[i]!], [a[i]!], c); if (!Array.isArray(ns)) return ns; sums.push(ns.reduce((s, n) => s + n, 0)); }
   return sums[1] === 0 ? DIV() : num(sums[0]! / sums[1]!);
-});
+}, true);
 for (const name of ["SUMX2MY2", "SUMX2PY2", "SUMXMY2"]) register(name, 2, 2, (v, c) => {
   const flatten = (x: FunctionValue) => { const m = functionMatrix(x); if (!bounded(c, m.length, m[0]?.length ?? 0)) return undefined; c.operation(m.length * m[0]!.length); return m.flat(); };
   const x = flatten(v[0]!), y = flatten(v[1]!);
