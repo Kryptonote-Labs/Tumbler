@@ -223,6 +223,7 @@ export function paintSlideText<Path, Image>(
   width: number,
   height: number,
   options: SlideCanvasOptions<Path, Image>,
+  shapeLink?: SlideTextRun['hyperlink'],
 ) {
   ctx.save();
   ctx.textBaseline = 'alphabetic';
@@ -255,7 +256,22 @@ export function paintSlideText<Path, Image>(
     let x = line.x +
       (line.align === 'center' ? remaining / 2 : line.align === 'right' ? remaining : 0);
     y += line.before + line.ascent;
+    let active: SlideTextRun['hyperlink'];
+    let start = x;
+    const flushLink = () => {
+      if (!active || (shapeLink && active.href === shapeLink.href && active.slidePart === shapeLink.slidePart)) return;
+      const leftEdge = clipX ? Math.max(start, -left) : start;
+      const rightEdge = clipX ? Math.min(x, width - left) : x;
+      const top = clipY ? Math.max(y - line.ascent, -offset) : y - line.ascent;
+      const bottom = clipY ? Math.min(y + line.descent, height - offset) : y + line.descent;
+      if (rightEdge > leftEdge && bottom > top) options.link?.(active, leftEdge, top, rightEdge, bottom);
+    };
     for (const fragment of line.fragments) {
+      if (options.link && fragment.run.hyperlink !== active) {
+        flushLink();
+        active = fragment.run.hyperlink;
+        start = x;
+      }
       const { run } = fragment;
       ctx.font = fragment.font;
       ctx.fillStyle = run.color;
@@ -273,6 +289,7 @@ export function paintSlideText<Path, Image>(
       }
       x += fragment.width + (fragment.justifyGap ? justify : 0);
     }
+    flushLink();
     y += line.descent + line.after;
   }
   ctx.restore();

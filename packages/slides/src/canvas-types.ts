@@ -37,6 +37,9 @@ export interface SlideCanvasContext<Path, Image> extends ChartCanvasContext<Path
   ): void;
 }
 export interface SlideCanvasOptions<Path, Image> {
+  /** Local canvas coordinates, before the active slide and object transforms. */
+  readonly link?: (target: NonNullable<import('./model.ts').SlideTextRun['hyperlink']>,
+    left: number, top: number, right: number, bottom: number) => void;
   readonly scale?: number;
   readonly path: (d: string) => Path;
   /** Hosts decode embedded bytes once before painting; missing images remain unpainted. */

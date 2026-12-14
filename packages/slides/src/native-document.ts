@@ -76,6 +76,7 @@ export type NativePresentationState = {
   height: number;
   conformance: PresentationDocument['conformance'];
   signed: boolean;
+  properties?: { title?: string | undefined; creator?: string | undefined; subject?: string | undefined } | undefined;
   embeddedFonts: PresentationDocument['embeddedFonts'];
   slides: readonly NativeSlide[];
   counter: number;
