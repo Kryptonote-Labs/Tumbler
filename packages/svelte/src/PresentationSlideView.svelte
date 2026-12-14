@@ -56,6 +56,7 @@
   import PresentationTable from "./PresentationTable.svelte";
   import OoxmlChart from "./OoxmlChart.svelte";
   import { cssFontFamily } from "./font-family.ts";
+  import { selectionZoom } from "./presentation-zoom.ts";
   import { zoomGesture } from "./zoom-gesture.ts";
   import { snappedZoom, type SnappedZoom } from "./zoom-snap.ts";
 
@@ -161,9 +162,10 @@
   // The editing gutter would letterbox every slide of a fullscreen show.
   const stage = $derived(!thumbnail && fullStage);
   const gutter = $derived(thumbnail || stage ? 0 : 32);
+  const minimumFit = 0.001;
   let fit = $derived(
     Math.max(
-      0.001,
+      minimumFit,
       Math.min(
         (width - gutter) / presentation.width,
         (height - gutter) / presentation.height,
@@ -901,6 +903,36 @@
       },
     };
   }
+  /** The viewport center in slide coordinates, independent of editor gutters. */
+  export function currentViewport() {
+    if (!host || !svg) return;
+    const area = host.getBoundingClientRect(), bounds = svg.getBoundingClientRect();
+    return {
+      x: (area.left + host.clientWidth / 2 - bounds.left) / factor,
+      y: (area.top + host.clientHeight / 2 - bounds.top) / factor,
+      scale: factor,
+    };
+  }
+  export function centerViewport({ x, y }: { x: number; y: number }) {
+    const current = currentViewport();
+    if (!current || !host) return;
+    host.scrollLeft += (x - current.x) * factor;
+    host.scrollTop += (y - current.y) * factor;
+  }
+  export function zoomTarget(mode: "width" | "selection") {
+    if (!svg || width <= gutter || height <= gutter) return;
+    const available = { width: width - gutter, height: height - gutter };
+    if (mode === "width")
+      return { x: presentation.width / 2, y: currentViewport()?.y ?? presentation.height / 2,
+        scale: Math.max(0.001, available.width / presentation.width) };
+    const origin = svg.getBoundingClientRect();
+    const boxes = selectedObjects.flatMap(object => {
+      const rect = svg?.querySelector(`[data-slide-object="${CSS.escape(object.key)}"]`)?.getBoundingClientRect();
+      return rect ? [{ x: (rect.left - origin.left) / factor, y: (rect.top - origin.top) / factor,
+        width: rect.width / factor, height: rect.height / factor }] : [];
+    });
+    return selectionZoom(boxes, available);
+  }
   function gestures(node: HTMLElement) {
     return thumbnail ? {} : zoomGesture(node, (gesture) => {
       editingZoom = undefined;
@@ -920,7 +952,7 @@
     if (!bounds) return;
     const x = (gesture.x - bounds.left) / factor,
       y = (gesture.y - bounds.top) / factor;
-    zoomLevel = snappedZoom(zoomLevel, scale, gesture.factor);
+    zoomLevel = snappedZoom(zoomLevel, scale, gesture.factor, absoluteScale ? minimumFit : undefined);
     scale = zoomLevel.scale;
     await tick();
     const next = svg?.getBoundingClientRect();

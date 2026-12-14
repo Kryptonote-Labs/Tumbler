@@ -190,7 +190,7 @@
       }
       return;
     }
-    if (oninsert && current === last && event.key === 'ArrowDown') {
+    if (oninsert && current === last && (event.key === 'ArrowDown' || event.key === 'ArrowRight')) {
       event.preventDefault();
       rail
         ?.querySelector<HTMLButtonElement>(`button[data-insertion="${presentation.slides.length}"]`)
@@ -231,7 +231,10 @@
       oninsertionfocus?.();
     }}
     onblur={() => (insertionSelected = false)}
-    onclick={(event) => event.currentTarget.focus()}
+    onclick={(event) => {
+      event.currentTarget.focus();
+      if (event.target !== event.currentTarget) oninsert?.(target);
+    }}
     onkeydown={async (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       if (event.key === 'Enter') {
@@ -266,7 +269,7 @@
         }
       }
     }}
-  ></button>
+  ><span class="insert" aria-hidden="true">+</span></button>
 {/snippet}
 
 <svelte:window
@@ -529,6 +532,24 @@
   }
   .insertion-point.trailing {
     flex: 1 0 40px;
+  }
+  .insert {
+    display: none;
+    position: absolute;
+    top: -7px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    color: #181b19;
+    background: var(--accent, #82b68e);
+    font: 18px/26px sans-serif;
+    text-align: center;
+  }
+  .insertion-point:focus .insert {
+    display: block;
   }
   .insertion-point:focus {
     outline: none;
