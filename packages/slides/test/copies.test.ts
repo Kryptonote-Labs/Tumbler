@@ -15,7 +15,7 @@ const bounds = { x: 20, y: 40, width: 360, height: 180 };
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
-test.each(['slide'])(
+test.each(['slide', 'object'])(
   'editing a copied %s leaves the original chart independent',
   (mode) => {
     let deck = createPresentation();
@@ -110,4 +110,102 @@ test('duplicated notes are independent and slide fields follow order in the nati
       ['Original', '2'],
     ]);
   }
+});
+
+test.each(['duplicate', 'paste'])(
+  'a grouped member can %s independently without copying siblings',
+  (mode) => {
+    let deck = textDeck();
+    const pkg = deck.document.package,
+      tx = beginPackageTransaction(pkg);
+    const part = pkg.getPart(deck.document.slides[0]!.part)!;
+    const source = decoder.decode(pkg.readPart(part));
+    const shape = source.match(/<p:sp\b[^>]*>.*?<\/p:sp>/)![0];
+    const group =
+      '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="1800000"><a:off x="30000" y="50000"/><a:ext cx="6000000" cy="4000000"/><a:chOff x="0" y="0"/><a:chExt cx="3000000" cy="4000000"/></a:xfrm></p:grpSpPr>';
+    tx.replacePart(
+      part.name,
+      encoder.encode(
+        source.replace(
+          shape,
+          group +
+            shape +
+            shape.replace('id="2"', 'id="9"').replace('Label', 'Sibling') +
+            '</p:grpSp>',
+        ),
+      ),
+    );
+    deck = importNativePresentation(openPresentationArtifact(tx.commit()));
+    const { id: slideId, objects } = deck.document.slides[0]!;
+    const objectKey = objects[0]!.key;
+    deck = run(
+      deck,
+      mode === 'duplicate'
+        ? { name: 'duplicate-object', slideId, objectKey }
+        : {
+            name: 'paste-object',
+            slideId,
+            objectKey,
+            sourceSlideId: slideId,
+            source: Buffer.from(deck.bytes()).toString('base64'),
+          },
+    );
+    const live = deck.document.slides[0]!.objects.at(-1)!;
+    expect(live.transform.x).toBe(bounds.x + 16);
+    const saved = openPresentationArtifact(deck.bytes()).document.slides[0]!.objects;
+    expect(saved.map(slideTextValue)).toEqual(['Label', 'Sibling', 'Label']);
+    expect(saved[2]!.matrix).toEqual(live.matrix);
+  },
+);
+
+test('cross-deck paste keeps the label without importing the linked slide or notes', () => {
+  let source = textDeck();
+  const slide = source.document.slides[0]!;
+  source = run(source, { name: 'insert-slide', index: 1 });
+  const other = source.document.slides[1]!;
+  source = run(source, { name: 'set-notes', slideId: other.id, notes: 'Private notes' });
+  const pkg = source.document.package,
+    tx = beginPackageTransaction(pkg);
+  const part = pkg.getPart(slide.part)!;
+  tx.addRelationship(part.name, {
+    id: 'jump',
+    type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide',
+    target: other.part,
+  });
+  tx.replacePart(
+    part.name,
+    encoder.encode(
+      decoder
+        .decode(pkg.readPart(part))
+        .replace(
+          '</a:rPr>',
+          '<a:hlinkClick r:id="jump" action="ppaction://hlinksldjump"/></a:rPr>',
+        ),
+    ),
+  );
+  const native = importNativePresentation(openPresentationArtifact(tx.commit()));
+  const link = native.document.slides[0]!.objects[0]!;
+  expect(link.text!.paragraphs[0]!.runs[0]!.hyperlink?.slidePart).toBe(other.part);
+  const clip = native.clipboardSelection(slide.id, [link.key]);
+  const isolated = openPresentationArtifact(clip.bytes);
+  expect(isolated.document.package.parts.some((p) => p.name.value.includes('notesSlide'))).toBe(
+    false,
+  );
+  expect(isolated.document.slides).toHaveLength(1);
+  const blank = importNativePresentation(createPresentation());
+  const pasted = run(blank, {
+    name: 'paste-object',
+    slideId: blank.document.slides[0]!.id,
+    source: Buffer.from(native.bytes()).toString('base64'),
+    sourceSlideId: slide.id,
+    objectKey: link.key,
+  });
+  for (const result of [pasted, openPresentationArtifact(pasted.bytes())]) {
+    const object = result.document.slides[0]!.objects[0]!;
+    expect(slideTextValue(object)).toBe('Label');
+    expect(object.text!.paragraphs[0]!.runs[0]!.hyperlink).toBeUndefined();
+  }
+  const saved = openPresentationArtifact(pasted.bytes()).document.package;
+  expect(saved.parts.filter((p) => p.contentType.endsWith('.slide+xml'))).toHaveLength(1);
+  expect(saved.parts.some((p) => p.contentType.endsWith('.notesSlide+xml'))).toBe(false);
 });
