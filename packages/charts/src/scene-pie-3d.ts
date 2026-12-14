@@ -27,14 +27,24 @@ export function pie3DScene(context: SceneContext, plot: ChartRect): ChartMark[] 
   const footprint = geometry.flatMap(({ dx, dy }) => [-.5, .5].flatMap(x => [-.5, .5].map(y => ({ x: dx + x, y: dy + y }))));
   const projection = pieProjection(model.threeD, plot, footprint);
   const fillFrames = new Map<string, ChartRect>();
-  const sides: ChartMark[] = [], faces: ChartMark[] = [], leaders: ChartMark[] = [], labels: ChartMark[] = [];
+  const sides: Array<{ kind: 'path'; d: string; fill: string }> = [];
+  const exploded = geometry.some(slice => slice.dx || slice.dy);
+  const faces: ChartMark[] = [], leaders: ChartMark[] = [], labels: ChartMark[] = [];
   for (const { slice, angle, dx, dy, steps, angles } of geometry) {
     const at = (angle: number, z = .05) => projection.project(dx + Math.cos(angle) * .5, dy + Math.sin(angle) * .5, z);
     const color = chartPointColor(context, series, 0, slice.index);
-    for (let i = 0; i < steps; i++) {
-      const a = angles[i]!, b = angles[i + 1]!;
-      if (Math.sin((a + b) / 2) < 0) continue;
-      sides.push({ kind: 'path', d: chartPolygon([at(a), at(b), at(b, -.05), at(a, -.05)]), fill: chartShade(color, .75) });
+    // One closed wall per visible arc prevents antialiasing gaps between adjacent facets.
+    let start = 0;
+    for (let i = 0; i <= steps; i++) {
+      if (i < steps && Math.sin((angles[i]! + angles[i + 1]!) / 2) >= 0) continue;
+      if (i > start) {
+        const arc = angles.slice(start, i + 1);
+        const wall = [...arc.map(value => at(value)), ...arc.reverse().map(value => at(value, -.05))];
+        const fill = chartShade(color, .75), previous = sides.at(-1);
+        if (previous?.fill === fill && !exploded) previous.d += ' ' + chartPolygon(wall);
+        else sides.push({ kind: 'path', d: chartPolygon(wall), fill });
+      }
+      start = i + 1;
     }
     const center = projection.project(dx, dy), points = [...angles.map(value => at(value)), center];
     const x = Math.min(...points.map(point => point.x)), y = Math.min(...points.map(point => point.y));

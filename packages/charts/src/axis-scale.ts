@@ -7,12 +7,14 @@ export interface ChartAxisSpace {
 }
 
 /** Word reduces automatic grid density when labels have less room. Explicit units bypass this. */
-function automaticIntervals(space?: ChartAxisSpace): number {
+function automaticIntervals(minimum: number, maximum: number, space?: ChartAxisSpace): number {
   if (!space) return 5;
   if (!Number.isFinite(space.length) || space.length <= 0 || !Number.isFinite(space.labelSize) || space.labelSize <= 0)
     throw new RangeError('Axis length and label size must be positive and finite.');
   // Office retains three intervals in compact plots; larger plots accommodate denser grids.
-  return Math.max(3, Math.min(8, Math.round(space.length / (space.labelSize * 2))));
+  // Signed plots share the available labels between two sides of the baseline.
+  const limit = minimum < 0 && maximum > 0 ? 10 : 8;
+  return Math.max(3, Math.min(limit, Math.round(space.length / (space.labelSize * 2))));
 }
 
 /** Automatic headroom and density follow Word reference cases; ECMA does not mandate an auto algorithm. */
@@ -24,7 +26,7 @@ export function cartesianAxisScale(minimum: number, maximum: number, axis?: Char
     if (axis?.maximum === undefined) maximum += Math.max(1, Math.abs(maximum) * 0.1);
     else minimum -= Math.max(1, Math.abs(minimum) * 0.1);
   }
-  const step = axis?.majorUnit ?? niceStep((maximum - minimum) / automaticIntervals(space));
+  const step = axis?.majorUnit ?? niceStep((maximum - minimum) / automaticIntervals(minimum, maximum, space));
   if (!Number.isFinite(step) || step <= 0) throw new RangeError("Axis major unit must be positive and finite.");
   if (!percentStacked) {
     const padding = (maximum - minimum) * 0.05;
@@ -36,7 +38,7 @@ export function cartesianAxisScale(minimum: number, maximum: number, axis?: Char
 
 /** Tick positions begin at the axis minimum. Dense authored grids are sampled on whole major units. */
 export function chartAxisTicks(minimum: number, maximum: number, majorUnit?: number, space?: ChartAxisSpace): readonly number[] {
-  const step = majorUnit ?? niceStep((maximum - minimum) / automaticIntervals(space));
+  const step = majorUnit ?? niceStep((maximum - minimum) / automaticIntervals(minimum, maximum, space));
   if (!Number.isFinite(step) || step <= 0) throw new RangeError("Axis major unit must be positive and finite.");
   const intervals = (maximum - minimum) / step;
   if (!Number.isFinite(intervals)) return Object.freeze([minimum]);
@@ -56,7 +58,7 @@ export function roundChartTick(value: number, step: number): number {
   return Object.is(tick, -0) ? 0 : tick;
 }
 
-function niceStep(raw: number): number {
+export function niceStep(raw: number): number {
   const magnitude = 10 ** Math.floor(Math.log10(raw));
   const normalized = raw / magnitude;
   return (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;

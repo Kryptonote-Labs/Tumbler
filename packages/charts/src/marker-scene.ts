@@ -7,11 +7,16 @@ import { chartPointColor } from './point-style.ts';
 import type { ChartSeries } from './model.ts';
 import type { ChartMark, SceneContext } from './scene-marks.ts';
 
+const lineSymbols = ['circle', 'square', 'triangle', 'diamond', 'star'] as const;
+
 /** One marker implementation is shared by categorical, XY and radar plots. */
 export function chartMarkerMarks(context: SceneContext, series: ChartSeries, seriesIndex: number, index: number, x: number, y: number): ChartMark[] {
   const marker = mergeChartFillLayers([series.marker, context.pointFormat(series, index)?.marker]);
   if (marker?.symbol === 'none') return [];
-  const nominalRadius = (marker?.size ?? 5) * 2 / 3;
+  const automatic = context.model.kind === 'line' && context.model.series.length > 1;
+  const symbol = automatic && (!marker?.symbol || marker.symbol === 'auto')
+    ? lineSymbols[series.order % lineSymbols.length] : marker?.symbol;
+  const nominalRadius = (marker?.size ?? (automatic ? 7 : 5)) * 2 / 3;
   const radius = marker?.symbol === 'dot' ? Math.max(1, nominalRadius / 3) : nominalRadius;
   const resolve = (color: NonNullable<typeof marker>['fill']) => color && (context.options.resolveColor?.(color) ?? resolveChartColor(color, context.model));
   const fill = marker?.noFill ? 'none' : resolve(marker?.fill) ?? chartPointColor(context, series, seriesIndex, index);
@@ -24,7 +29,7 @@ export function chartMarkerMarks(context: SceneContext, series: ChartSeries, ser
   const outline = chartStrokeMark({ ...line, stroke });
   const style = { ...outline, fill, ...gradient };
   const polygon = (points: readonly [number, number][]) => [{ kind: 'path' as const, d: points.map(([dx, dy], i) => `${i ? 'L' : 'M'} ${x + dx} ${y + dy}`).join(' ') + ' Z', ...style }];
-  switch (marker?.symbol ?? 'auto') {
+  switch (symbol ?? 'auto') {
     case 'picture':
     case 'square': return [{ kind: 'rect', x: x - radius, y: y - radius, width: radius * 2, height: radius * 2, ...style }];
     case 'diamond': return polygon([[0, -radius], [radius, 0], [0, radius], [-radius, 0]]);

@@ -15,7 +15,7 @@ import { assertChartSceneBudget } from './scene-budget.ts';
 import { chartStacks, indexChartSequence, type StackPoint } from './indexed-data.ts';
 import { chartTitleHeight } from './title-scene.ts';
 import { chartFont, type ChartFont } from './scene-style.ts';
-import { cartesianAxisScale, chartAxisTicks, roundChartTick } from "./axis-scale.ts";
+import { cartesianAxisScale, chartAxisTicks, niceStep, roundChartTick } from "./axis-scale.ts";
 import { BUBBLE_CHART_POINT_LIMIT, type ChartDataSequence, type SupportedChartModel } from "./model.ts";
 
 export interface ChartRect {
@@ -180,10 +180,10 @@ export function layoutScatterChart(model: SupportedChartModel, width: number, he
   const xAxis = axisById(0) ?? valueAxes.find((axis) => axis.position === "bottom" || axis.position === "top");
   const yAxis = axisById(1) ?? valueAxes.find((axis) => axis.position === "left" || axis.position === "right");
   const analytic = model.series.map((series, index) => chartAnalyticalBounds(series, rawSeries[index] ?? []));
-  const xDomain = xAxis?.logBase ? chartLogarithmicScale([...xValues, ...analytic.flatMap(bounds => [bounds.xPositiveMinimum, bounds.xMaximum])], xAxis) : numericDomain([...xValues, ...analytic.flatMap(bounds => [bounds.xMinimum, bounds.xMaximum]).filter(Number.isFinite)], xAxis?.minimum, xAxis?.maximum);
-  const yDomain = yAxis?.logBase ? chartLogarithmicScale([...yValues, ...analytic.flatMap(bounds => [bounds.yPositiveMinimum, bounds.yMaximum])], yAxis) : numericDomain([...yValues, ...analytic.flatMap(bounds => [bounds.yMinimum, bounds.yMaximum]).filter(Number.isFinite)], yAxis?.minimum, yAxis?.maximum);
-  const xTicks = xAxis?.logBase ? chartLogarithmicScale([...xValues, ...analytic.flatMap(bounds => [bounds.xPositiveMinimum, bounds.xMaximum])], xAxis).ticks : xAxis?.majorUnit === undefined ? linearTicks(xDomain.minimum, xDomain.maximum, 5) : chartAxisTicks(xDomain.minimum, xDomain.maximum, xAxis.majorUnit);
-  const yTicks = yAxis?.logBase ? chartLogarithmicScale([...yValues, ...analytic.flatMap(bounds => [bounds.yPositiveMinimum, bounds.yMaximum])], yAxis).ticks : yAxis?.majorUnit === undefined ? linearTicks(yDomain.minimum, yDomain.maximum, 5) : chartAxisTicks(yDomain.minimum, yDomain.maximum, yAxis.majorUnit);
+  const xDomain = xAxis?.logBase ? chartLogarithmicScale([...xValues, ...analytic.flatMap(bounds => [bounds.xPositiveMinimum, bounds.xMaximum])], xAxis) : numericDomain([...xValues, ...analytic.flatMap(bounds => [bounds.xMinimum, bounds.xMaximum]).filter(Number.isFinite)], xAxis?.minimum, xAxis?.maximum, model.kind === "scatter" && !xAxis?.majorUnit);
+  const yDomain = yAxis?.logBase ? chartLogarithmicScale([...yValues, ...analytic.flatMap(bounds => [bounds.yPositiveMinimum, bounds.yMaximum])], yAxis) : numericDomain([...yValues, ...analytic.flatMap(bounds => [bounds.yMinimum, bounds.yMaximum]).filter(Number.isFinite)], yAxis?.minimum, yAxis?.maximum, model.kind === "scatter" && !yAxis?.majorUnit);
+  const xTicks = xDomain.ticks ?? (xAxis?.majorUnit === undefined ? linearTicks(xDomain.minimum, xDomain.maximum, 5) : chartAxisTicks(xDomain.minimum, xDomain.maximum, xAxis.majorUnit));
+  const yTicks = yDomain.ticks ?? (yAxis?.majorUnit === undefined ? linearTicks(yDomain.minimum, yDomain.maximum, 5) : chartAxisTicks(yDomain.minimum, yDomain.maximum, yAxis.majorUnit));
   if (model.plotLayout && model.plotLayout.target !== 'inner') {
     const automatic = { plot: automaticPlot, xMinimum: xDomain.minimum, xMaximum: xDomain.maximum, yMinimum: yDomain.minimum, yMaximum: yDomain.maximum, xTicks, yTicks, series: [] };
     plot = chartManualPlot(model.plotLayout, automaticPlot, chartOuterXYPlot(model, automatic, measure), width, height);
@@ -341,9 +341,7 @@ function categoryLabels(model: SupportedChartModel, count: number): readonly str
 function linearTicks(minimum: number, maximum: number, count: number): readonly number[] {
   const range = maximum - minimum;
   const rawStep = range / Math.max(1, count - 1);
-  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
-  const normalized = rawStep / magnitude;
-  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
+  const step = niceStep(rawStep);
   const first = Math.ceil(minimum / step) * step;
   const ticks: number[] = [];
   for (let index = 0; index < 100; index++) {
@@ -356,7 +354,7 @@ function linearTicks(minimum: number, maximum: number, count: number): readonly 
   return Object.freeze(ticks);
 }
 
-function numericDomain(values: readonly number[], explicitMinimum: number | undefined, explicitMaximum: number | undefined): { readonly minimum: number; readonly maximum: number } {
+function numericDomain(values: readonly number[], explicitMinimum: number | undefined, explicitMaximum: number | undefined, alignTicks: boolean): { readonly minimum: number; readonly maximum: number; readonly ticks?: readonly number[] } {
   let minimum = explicitMinimum ?? Math.min(...values);
   let maximum = explicitMaximum ?? Math.max(...values);
   if (!Number.isFinite(minimum)) minimum = 0;
@@ -370,6 +368,16 @@ function numericDomain(values: readonly number[], explicitMinimum: number | unde
     const padding = (maximum - minimum) * 0.05;
     if (explicitMinimum === undefined) minimum -= padding;
     if (explicitMaximum === undefined) maximum += padding;
+    // Give endpoint markers room and align automatic scatter bounds with the grid.
+    // Bubbles fit their own bounds later using the actual projected radii.
+    if (alignTicks && explicitMinimum === undefined && explicitMaximum === undefined) {
+      const step = niceStep((maximum - minimum) / 6);
+      if (Number.isFinite(step) && step > 0) {
+        minimum = roundChartTick(Math.floor(minimum / step) * step, step);
+        maximum = roundChartTick(Math.ceil(maximum / step) * step, step);
+        return { minimum, maximum, ticks: chartAxisTicks(minimum, maximum, step) };
+      }
+    }
   }
   if (minimum === maximum) maximum = minimum + 1;
   return Object.freeze({ minimum, maximum });
