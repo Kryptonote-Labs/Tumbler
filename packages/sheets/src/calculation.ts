@@ -117,7 +117,7 @@ export class SpreadsheetCalculationSnapshot {
 
 
   displayText(reference: string | CellAddress, locale = "en-US"): string {
-    return this.worksheet.formatValue(reference, this.effectiveValue(reference), locale);
+    return this.worksheet.formatValue(reference, this.effectiveValue(reference), locale, this);
   }
 }
 

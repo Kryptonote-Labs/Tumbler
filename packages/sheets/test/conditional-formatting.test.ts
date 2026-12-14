@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   openSpreadsheetArtifact,
+  layoutSpreadsheetViewport,
   projectSpreadsheetConditionalStyles,
   SpreadsheetError,
 } from "../src/index.ts";
@@ -183,3 +184,29 @@ function styles(namespace: string, differentialFormats: number): string {
     ).join("")}</dxfs>
   </styleSheet>`;
 }
+
+
+test("conditional number formats follow priority and recalculate without rewriting cell styles", () => {
+  const namespace = spreadsheetNamespace("transitional");
+  const stylesXml = styles(namespace, 0).replace('<dxfs count="0"></dxfs>', () => `<dxfs count="2">
+    <dxf><numFmt numFmtId="164" formatCode="0.0%"/></dxf>
+    <dxf><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/></dxf>
+  </dxfs>`);
+  const book = openSpreadsheetArtifact(buildWorkbookFixture({
+    stylesXml,
+    sheets: [{ name: "Data", sheetId: 1, relationshipId: "data", xml: worksheet(namespace, `
+      <sheetData><row r="1"><c r="A1"><v>0.285</v></c><c r="B1"><f>A1</f></c></row></sheetData>
+      <conditionalFormatting sqref="B1">
+        <cfRule type="cellIs" dxfId="0" priority="1" operator="lessThan"><formula>1</formula></cfRule>
+        <cfRule type="cellIs" dxfId="1" priority="2" operator="greaterThan"><formula>0</formula></cfRule>
+      </conditionalFormatting>`) }],
+  }));
+  expect(book.calculation.displayText("B1")).toBe("28.5%");
+  expect(book.calculation.displayText("A1")).toBe("0.285");
+  const changed = book.editCell("A1", 2034.5);
+  const layout = layoutSpreadsheetViewport(changed.worksheet, { calculation: changed.calculation, width: 300, height: 80 });
+  expect(layout.cells[1]?.paint.text).toBe("$2,034.50");
+  expect(changed.calculation.displayText("B1", "de-DE")).toBe("$2.034,50");
+  expect(changed.worksheet.cellStyle("B1").numberFormatId).toBe(0);
+  expect(changed.editCell("A1", -2).calculation.displayText("B1")).toBe("-200.0%");
+});

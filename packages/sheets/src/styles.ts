@@ -97,6 +97,7 @@ export interface SpreadsheetProtection {
 
 /** Incremental formatting from a Styles-part dxf record (ECMA-376-1 §18.8.14). */
 export interface SpreadsheetDifferentialFormat {
+  readonly numberFormat?: { readonly numberFormatId: number; readonly numberFormatCode: string };
   readonly font: Readonly<Partial<SpreadsheetFont>> | undefined;
   readonly fill: Readonly<Partial<SpreadsheetFill>> | undefined;
   readonly border: SpreadsheetDifferentialBorder | undefined;
@@ -276,10 +277,15 @@ export function readSpreadsheetStyles(workbook: SpreadsheetWorkbook): Spreadshee
 }
 
 function parseDifferentialFormat(element: LosslessXmlElement, namespace: string): SpreadsheetDifferentialFormat {
+  const number = child(element, namespace, "numFmt");
   const font = child(element, namespace, "font");
   const fill = child(element, namespace, "fill");
   const border = child(element, namespace, "border");
   return Object.freeze({
+    ...(number === undefined ? {} : { numberFormat: Object.freeze({
+      numberFormatId: requiredUnsigned(number, "numFmtId"),
+      numberFormatCode: requiredAttribute(number, "formatCode"),
+    }) }),
     font: font === undefined ? undefined : parseDifferentialFont(font, namespace),
     fill: fill === undefined ? undefined : parseDifferentialFill(fill, namespace),
     border: border === undefined ? undefined : Object.freeze({
@@ -336,10 +342,12 @@ export function applySpreadsheetDifferentialFormats(
   formats: readonly SpreadsheetDifferentialFormat[],
 ): SpreadsheetCellFormat {
   if (formats.length === 0) return base;
+  let numberFormat: SpreadsheetDifferentialFormat["numberFormat"];
   let font = base.font;
   let fill = base.fill;
   let border = base.border;
   for (const format of formats) {
+    if (format.numberFormat) numberFormat = format.numberFormat;
     if (format.font !== undefined) font = Object.freeze({ ...font, ...format.font });
     if (format.fill !== undefined) fill = Object.freeze({ ...fill, ...format.fill });
     if (format.border !== undefined) {
@@ -351,7 +359,7 @@ export function applySpreadsheetDifferentialFormats(
       });
     }
   }
-  return Object.freeze({ ...base, font, fill, border });
+  return Object.freeze({ ...base, ...numberFormat, font, fill, border });
 }
 
 function defaultStyles(theme?: ReturnType<typeof readTheme>): SpreadsheetStyles {
