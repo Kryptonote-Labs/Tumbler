@@ -48,3 +48,22 @@ test('long OOXML advance times are split at the signed browser timer boundary wi
   expect(advances).toBe(1);
   action.destroy();
 });
+test('pausing preserves the remaining advance delay without replaying a completed timer', () => {
+  const c = clock(); let advances = 0;
+  const options = { slide: slide(1000), step: 0, playing: true, editable: false, transitionRemaining: () => 0, onadvance: () => advances++ };
+  const action = presentationAdvance(c.node, options);
+  c.advance(600);
+  action.update({ ...options, paused: true });
+  c.advance(4000);
+  expect(advances).toBe(0);
+  action.update(options);
+  c.advance(399);
+  expect(advances).toBe(0);
+  c.advance(1);
+  expect(advances).toBe(1);
+  action.update({ ...options, paused: true });
+  action.update(options);
+  c.advance(1000);
+  expect(advances).toBe(1);
+  action.destroy();
+});
