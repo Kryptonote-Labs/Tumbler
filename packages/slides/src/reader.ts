@@ -1938,6 +1938,7 @@ class Reader {
         value: string,
         collectDefaults = true,
         equation?: MathEquation,
+        slideNumberStart?: number,
       ): SlideTextRun[] => {
         const defaults = [
           rpr,
@@ -1996,6 +1997,7 @@ class Reader {
           capitals: runAttr("cap") ?? "none",
           ...(hyperlink ? { hyperlink } : {}),
           ...(equation ? { equation } : {}),
+          ...(slideNumberStart === undefined ? {} : { slideNumberStart }),
         }));
         const fontContext:NativeTextFonts={theme:context.fonts,authored:{latin:defaults.map(item=>attr(this.child(item,'latin'),'typeface')).find(v=>!!v),eastAsian:defaults.map(item=>attr(this.child(item,'ea'),'typeface')).find(v=>!!v),complexScript:defaults.map(item=>attr(this.child(item,'cs'),'typeface')).find(v=>!!v)},role:['title','ctrTitle'].includes(role)?'major':'minor',language:runAttr('lang'),scale:fontScale};
         for(const run of result)nativeRunFonts.set(run,fontContext);
@@ -2038,17 +2040,16 @@ class Reader {
           continue;
         }
         if (!["r", "fld"].includes(run.localName)) continue;
-        const value =
-          run.localName === "fld" && attr(run, "type") === "slidenum"
-            ? String(context.slideNumber)
-            : text(this.child(run, "t"));
+        const slideNumber = run.localName === "fld" && attr(run, "type") === "slidenum";
+        const value = slideNumber ? String(context.slideNumber) : text(this.child(run, "t"));
         this.characters += value.length;
         if (this.characters > this.limits.maxTextCharacters)
           throw new PresentationError(
             "limit_exceeded",
             "Too much presentation text.",
           );
-        runs.push(...runStyle(this.child(run, "rPr"), value));
+        const start = slideNumber ? number(this.main.xml.root, "firstSlideNum", 1) : undefined;
+        runs.push(...runStyle(this.child(run, "rPr"), value, true, undefined, start));
       }
       // The end mark carries the formatting that new text in an empty paragraph receives.
       const endRun = runs.length

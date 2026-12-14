@@ -28,6 +28,8 @@ export interface NativeTextFonts {
   readonly scale: number;
 }
 export interface SlideTextRun {
+  /** Starting number of a dynamic DrawingML slidenum field. */
+  readonly slideNumberStart?: number;
   /** Direct overrides that survive replacing a placeholder's inherited list style. */
   readonly nativeAuthored?: readonly NativeRunField[] | undefined;
   readonly nativeOwnFonts?: NativeTextFonts['authored'] | undefined;
@@ -51,7 +53,7 @@ export interface SlideTextRun {
   readonly equation?: MathEquation | undefined;
 }
 export type NativeRunField = Exclude<keyof SlideTextRun,
-  'text' | 'equation' | 'nativeAuthored' | 'nativeOwnFonts' | 'nativeOwnLanguage' | 'nativeFonts' | 'nativeDefaults'>;
+  'text' | 'equation' | 'slideNumberStart' | 'nativeAuthored' | 'nativeOwnFonts' | 'nativeOwnLanguage' | 'nativeFonts' | 'nativeDefaults'>;
 export interface SlideParagraph {
   readonly nativeBeforeScale?: number | undefined;
   readonly nativeAfterScale?: number | undefined;

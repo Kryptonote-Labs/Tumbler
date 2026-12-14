@@ -1,3 +1,4 @@
+import { renumberSlides } from './native-fields.ts';
 import { sequenceAnimations } from './animation.ts';
 import { changeSlideAnimations } from './animation-authoring.ts';
 import { normalizeSlideTransition } from './transitions.ts';
@@ -329,7 +330,6 @@ export function applyNativeModelCommand(
         animationVersion: 1 as const,
         id,
         part,
-        notes: command.sourceId ? '' : template.notes,
         objects,
       };
       const next = {
@@ -483,6 +483,8 @@ export function applyNativeModelCommand(
     }
   }
 
+  if (['insert-slide', 'move-slide', 'delete-slide', 'layout'].includes(command.name))
+    slides = renumberSlides(slides);
   return {
     state: { ...state, slides, counter },
     change: {
