@@ -16,11 +16,12 @@ for (const expectation of expectations) {
   if (worksheet.displayText("A1") !== "Source" || worksheet.displayText("A2") !== "Untouched") {
     throw new Error(`${expectation.name} did not preserve text cells.`);
   }
-  if (worksheet.cell("B1")?.value.value !== expectation.input) {
+  const input = worksheet.cell("B1")?.value;
+  if (input?.type !== "number" || input.value !== expectation.input) {
     throw new Error(`${expectation.name} did not preserve the edited input.`);
   }
   const formula = worksheet.cell("B2");
-  if (formula?.formula !== "B1*2" || formula.value.value !== expectation.calculated) {
+  if (formula?.formula !== "B1*2" || formula.value.type !== "number" || formula.value.value !== expectation.calculated) {
     throw new Error(`${expectation.name} did not preserve and recalculate its formula: ${JSON.stringify({
       formula: formula?.formula,
       value: formula?.value,
@@ -38,7 +39,8 @@ if (table?.displayName !== "SampleData" || table.columns.map((column) => column.
   throw new Error("spreadsheet-table.xlsx did not preserve its table definition.");
 }
 const projection = projectSpreadsheetTable(tableArtifact.worksheet, table);
-if (projection.rows.join(",") !== "4,2" || tableArtifact.worksheet.cell("B4")?.value.value !== 9) {
+const tableValue = tableArtifact.worksheet.cell("B4")?.value;
+if (projection.rows.join(",") !== "4,2" || tableValue?.type !== "number" || tableValue.value !== 9) {
   throw new Error(`spreadsheet-table.xlsx did not preserve its read-only table view: ${JSON.stringify(projection)}`);
 }
 console.log("PASS spreadsheet-table.xlsx");
@@ -79,3 +81,20 @@ if (
   })}`);
 }
 console.log("PASS spreadsheet-cross-sheet-formula.xlsx");
+
+const editedFormula = openSpreadsheetArtifact(await Bun.file(resolve(directory, "spreadsheet-formula-edited.xlsx")).bytes());
+const total = editedFormula.worksheet.cell("C10");
+const recalculated = editedFormula.calculation.value("C10");
+if (total?.formula !== "SUM(B5:B7)+1" || total.value.type !== "number" || total.value.value !== 19 ||
+    recalculated?.type !== "number" || recalculated.value !== 19) {
+  throw new Error("spreadsheet-formula-edited.xlsx lost its edited formula or recalculated total.");
+}
+console.log("PASS spreadsheet-formula-edited.xlsx");
+
+const charts = openSpreadsheetArtifact(await Bun.file(resolve(directory, "spreadsheet-charts.xlsx")).bytes());
+const chart = charts.worksheet.drawing?.charts[0]?.model;
+if (chart?.status !== "supported" || chart.title !== "Quarterly revenue" ||
+    chart.series[0]?.values?.points.map(point => point.value).join(",") !== "12,18,30") {
+  throw new Error("spreadsheet-charts.xlsx lost its chart title or values.");
+}
+console.log("PASS spreadsheet-charts.xlsx");

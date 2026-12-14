@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { commentMarker, formatComment, parseCommentData, type CommentData } from './summary.ts';
+import { commentMarker, parseCommentData, type CommentData } from './summary.ts';
+import { formatPullRequest, type Job } from './pr-summary.ts';
 
 interface PullRequest {
   number: number;
@@ -7,10 +8,10 @@ interface PullRequest {
   head: { sha: string; repo: { id: number } | null };
   base: { sha: string; repo: { full_name: string } };
 }
-interface Run { id: number; run_attempt: number; head_sha: string; head_repository: { id: number }; event: string }
+interface Run { conclusion: string; id: number; run_attempt: number; head_sha: string; head_repository: { id: number }; event: string }
 interface Comment { id: number; body: string; user: { login: string } }
 
-export function matchesHead(pr: PullRequest, run: Run, repository: string): boolean {
+export function matchesHead(pr: PullRequest, run: Pick<Run, 'head_sha' | 'head_repository'>, repository: string): boolean {
   return pr.state === 'open' && pr.head.sha === run.head_sha && pr.head.repo?.id === run.head_repository.id && pr.base.repo.full_name === repository;
 }
 export function newerComment(body: string, run: Pick<Run, 'id' | 'run_attempt'>): boolean {
@@ -44,16 +45,22 @@ async function main() {
     if (revision === 'base' && data !== null && typeof data === 'object' && 'schemaVersion' in data && data.schemaVersion !== 3) return undefined;
     return parseCommentData(data);
   }
-  const head = await artifact('head');
-  const base = await artifact('base');
-  if (head && head.commit !== run.head_sha) throw new Error('Report does not belong to this workflow head');
+  const { jobs } = await api<{ jobs: Job[] }>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
+  // A damaged report must replace stale green results, without hiding other formats.
+  const read = (revision: string) => artifact(revision).catch(() => {
+    console.warn(`Invalid ${revision} compatibility report`);
+    return undefined;
+  });
+  const candidateHead = await read('head');
+  const head = candidateHead?.commit === run.head_sha ? candidateHead : undefined;
+  const base = await read('base');
   const candidates = await api<PullRequest[]>(`commits/${run.head_sha}/pulls?per_page=100`);
   for (const candidate of candidates) {
     const pr = await api<PullRequest>(`pulls/${candidate.number}`);
     if (!matchesHead(pr, run, repository)) continue;
     const runUrl = `https://github.com/${repository}/actions/runs/${run.id}`;
-    const body = head ? formatComment(head, base?.commit === pr.base.sha ? base : undefined, runUrl)
-      : `${commentMarker}\n**Word compatibility: no report produced for this head.**\n\n[Inspect the failed or cancelled run](${runUrl}). Previous results do not apply.\n\nWritten on behalf of Alex by GPT-6 Astra`;
+    const body = formatPullRequest(jobs, runUrl, run.head_sha, run.conclusion, head,
+      base?.commit === pr.base.sha ? base : undefined);
     let existing: Comment | undefined;
     for (let page = 1; ; page++) {
       const comments = await api<Comment[]>(`issues/${pr.number}/comments?per_page=100&page=${page}`);

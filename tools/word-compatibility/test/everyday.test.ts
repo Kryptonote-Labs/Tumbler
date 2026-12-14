@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { categories, everydayTasks } from '../everyday/catalog.ts';
 import { evaluateEveryday } from '../everyday/evaluate.ts';
-import { everydaySummary, everydayTable, parseEverydaySummary } from '../everyday/summary.ts';
+import { everydaySummary, parseEverydaySummary } from '../everyday/summary.ts';
 import { requirements } from '../requirements.ts';
 import { evaluate } from '../evaluate.ts';
 import { topics } from '../inventory.ts';
@@ -26,14 +26,12 @@ test('shared evidence failure defeats passing checks; blocked and unmapped tasks
   expect(() => evaluateEveryday(empty, [{ ...task, requirements: ['missing'] }])).toThrow();
   expect(() => evaluateEveryday(empty, [task, task])).toThrow();
 });
-test('comment artifact rejects missing, duplicate or injected tasks and distinguishes scope changes', () => {
+test('comment artifact rejects missing, duplicate or injected tasks', () => {
   const summary = everydaySummary(evaluateEveryday(empty));
   expect(parseEverydaySummary(summary)).toEqual(summary);
   expect(() => parseEverydaySummary({ ...summary, tasks: summary.tasks.slice(1) })).toThrow();
   expect(() => parseEverydaySummary({ ...summary, tasks: summary.tasks.map((task, i) => i === 1 ? summary.tasks[0] : task) })).toThrow();
   expect(() => parseEverydaySummary({ ...summary, tasks: summary.tasks.map(task => ({ ...task, id: '<script>' })) })).toThrow();
-  expect(everydayTable(summary, { ...summary, inventoryHash: 'b'.repeat(64) }).join('\n')).toContain('scope changed');
-  expect(everydayTable(summary, summary).join('\n')).toContain('0.0000 pp');
 });
 
 test('task probes qualify only complete passes and retain failures over other passing evidence', () => {

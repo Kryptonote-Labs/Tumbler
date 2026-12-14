@@ -1,6 +1,5 @@
-import { count } from '../evaluate.ts';
 import type { Status } from '../model.ts';
-import { categories, everydayTasks, type Category } from './catalog.ts';
+import { everydayTasks, type Category } from './catalog.ts';
 import type { EverydayReport } from './evaluate.ts';
 export interface EverydaySummary {
   readonly version: 1;
@@ -25,20 +24,4 @@ export function parseEverydaySummary(value: unknown): EverydaySummary {
     return { id: task.id, category: definition.category, status: task.status as Status, definitionHash: task.definitionHash };
   });
   return { version: 1, inventoryHash: value.inventoryHash, contractHash: value.contractHash, tasks };
-}
-export function everydayTable(head: EverydaySummary, base?: EverydaySummary): string[] {
-  const rows = ['', '**Everyday document benchmark · v1**', '',
-    'Equal-weight tasks, not estimated market coverage. Untested tasks earn no credit. Includes headless and browser tasks; passing headless checks does not prove the UI works.', '',
-    '| Category | Verified | Total | Percent | Δ vs base | Failed | Blocked | Untested |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
-  for (const category of ['overall', ...categories] as const) {
-    const tasks = head.tasks.filter(task => category === 'overall' || task.category === category);
-    const previous = base?.tasks.filter(task => category === 'overall' || task.category === category);
-    const comparable = previous && head.inventoryHash === base?.inventoryHash && previous.length === tasks.length && tasks.every(task => previous.some(old => old.id === task.id && old.definitionHash === task.definitionHash));
-    const current = count(tasks.map(task => task.status));
-    const old = comparable ? count(previous.map(task => task.status)) : undefined;
-    const delta = !base ? 'not available' : !comparable ? 'scope changed' : `${((current.percent ?? 0) - (old?.percent ?? 0)).toFixed(4)} pp`;
-    rows.push(`| ${category} | ${current.verified} | ${current.total} | ${(current.percent ?? 0).toFixed(4)}% | ${delta} | ${current.failed} | ${current.blocked} | ${current.untested} |`);
-  }
-  return rows;
 }
