@@ -382,6 +382,11 @@ define("TEXT", 2, 2, (v, c) => {
   const x = n(v[0]),
     f = s(v[1]);
   if (!Number.isFinite(x)) return err();
+  const formatted = c.source.formatNumber?.(x, f);
+  if (formatted) {
+    if (formatted.type === "string") c.operation(formatted.value.length);
+    return formatted;
+  }
   if (/^(?:yyyy-mm-dd|mm\/dd\/yyyy|dd\/mm\/yyyy)$/i.test(f)) {
     if (x < 0 || x >= 2958466) return err();
     const serial = Math.floor(x),
