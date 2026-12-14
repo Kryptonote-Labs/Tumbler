@@ -544,7 +544,7 @@
   $effect(() => {
     const id = slideId;
     void id;
-    select([]);
+    // The selection filter already drops stale keys. A host can reveal a new target with the slide.
     editing = undefined;
     activeCell = undefined;
     cancel();
