@@ -1,3 +1,4 @@
+import { changeTableSizes } from './table-grid.ts';
 import { tableParagraphs } from "./table-paragraphs.ts";
 import { beginLosslessXmlEdit, type LosslessXmlElement } from "@tumblerjs/ooxml";
 import type { PresentationArtifact } from "./artifact.ts";
@@ -61,8 +62,8 @@ export function editPresentationTable(artifact: PresentationArtifact, input: Tab
         open = open.slice(0, -1) + ` ${name}="${xml(value)}">`;
     return open;
   };
-  const portable = (node: LosslessXmlElement) =>
-    opening(node) +
+  const portable = (node: LosslessXmlElement, changes?: Record<string, string>) =>
+    opening(node, changes) +
     (node.endTagSpan ? source.source.slice(node.startTagSpan.end, node.endTagSpan.start) : "") +
     `</${node.qualified}>`;
   let cells: Cell[] = object.table.cells.map((cell) => ({
@@ -83,13 +84,9 @@ export function editPresentationTable(artifact: PresentationArtifact, input: Tab
     input.column >= columnLimit
   )
     throw new RangeError("Table cell is outside the grid.");
-  if (isRow || isColumn) {
-    const sizes = isRow ? heights : widths,
-      index = isRow ? input.row : input.column;
-    if (!inserting && sizes.length === 1)
-      throw new Error("Keep at least one table row and column.");
-    if (inserting) sizes.splice(index, 0, sizes[Math.min(index, sizes.length - 1)]!);
-    else sizes.splice(index, 1);
+  changeTableSizes(widths, heights, input, object, artifact.document, 1);
+  if (inserting || input.action.startsWith('delete-')) {
+    const index = isRow ? input.row : input.column;
     cells = cells.flatMap((cell) => {
       const start = isRow ? cell.row : cell.column,
         span = isRow ? cell.rowSpan : cell.columnSpan;
@@ -142,7 +139,7 @@ export function editPresentationTable(artifact: PresentationArtifact, input: Tab
     )
       throw new Error("Select complete merged cells.");
     const anchor = selected.find((cell) => cell.row === input.row && cell.column === input.column)!;
-    const paragraphs = selected.flatMap((cell) => tableParagraphs(cell.element, portable)).join("");
+    const paragraphs = selected.flatMap((cell) => tableParagraphs(cell.element, (node) => portable(node))).join("");
     cells = cells.filter((cell) => !selected.includes(cell));
     cells.push({
       ...anchor,
@@ -150,7 +147,7 @@ export function editPresentationTable(artifact: PresentationArtifact, input: Tab
       columnSpan: right - input.column + 1,
       paragraphs,
     });
-  } else {
+  } else if (input.action === 'split') {
     const anchor = cells.find(
       (cell) =>
         input.row >= cell.row &&
@@ -166,7 +163,7 @@ export function editPresentationTable(artifact: PresentationArtifact, input: Tab
       for (let c = cell.column; c < cell.column + cell.columnSpan; c++)
         coverage.set(`${r}:${c}`, cell);
   const oldRow = (r: number) =>
-    isRow
+    isRow && !input.action.startsWith("resize-")
       ? inserting
         ? r === input.row
           ? undefined
@@ -178,7 +175,7 @@ export function editPresentationTable(artifact: PresentationArtifact, input: Tab
           : r
       : r;
   const oldColumn = (c: number) =>
-    isColumn
+    isColumn && !input.action.startsWith("resize-")
       ? inserting
         ? c === input.column
           ? undefined
@@ -270,7 +267,7 @@ export function editPresentationTable(artifact: PresentationArtifact, input: Tab
         const previous = oldColumn(column);
         return previous === undefined
           ? `<a:gridCol xmlns:a="${namespace}" w="${width}"/>`
-          : portable(gridColumns[previous]!);
+          : portable(gridColumns[previous]!, width === oldWidths[previous] ? undefined : { w: String(width) });
       })
       .join("") +
     `</${grid.qualified}>`;

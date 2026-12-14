@@ -1,11 +1,15 @@
+import { EMUS_PER_PIXEL } from './geometry.ts';
+import { changeTableSizes } from './table-grid.ts';
 import type { PresentationCommand } from './commands.ts';
-import type { SlideTable, SlideTableCell, SlideText } from './model.ts';
+import type { SlideTable, SlideTableCell, SlideText, SlideObject, PresentationDocument } from './model.ts';
 import { nativeObjectText } from './native-shape.ts';
 
 /** Anchor rectangles preserve merged cells and their text across native structural edits. */
 export function editNativeTable(
   table: SlideTable,
   input: Extract<PresentationCommand, { name: 'edit-table' }>,
+  object: SlideObject,
+  slide: Pick<PresentationDocument, 'width' | 'height'>,
 ): SlideTable {
   const rowCount = Math.max(...table.cells.map((c) => c.row + c.rowSpan)),
     columnCount = Math.max(...table.cells.map((c) => c.column + c.columnSpan));
@@ -27,15 +31,11 @@ export function editNativeTable(
   )
     throw new RangeError('Table cell is outside the grid.');
   let cells = [...table.cells];
-  const isRow = input.action.endsWith('row'),
-    isColumn = input.action.endsWith('column');
-  if (isRow || isColumn) {
+  changeTableSizes(widths, heights, input, object, slide, EMUS_PER_PIXEL);
+  const isRow = input.action.endsWith('row');
+  if (input.action.startsWith('insert-') || input.action.startsWith('delete-')) {
     const insert = input.action.startsWith('insert'),
-      sizes = isRow ? heights : widths,
       index = isRow ? input.row : input.column;
-    if (!insert && sizes.length === 1) throw new Error('Keep at least one table row and column.');
-    if (insert) sizes.splice(index, 0, sizes[Math.min(index, sizes.length - 1)]!);
-    else sizes.splice(index, 1);
     cells = cells.flatMap((cell) => {
       const start = isRow ? cell.row : cell.column,
         span = isRow ? cell.rowSpan : cell.columnSpan;
@@ -91,7 +91,7 @@ export function editNativeTable(
       columnSpan: right - input.column + 1,
       text,
     });
-  } else {
+  } else if (input.action === 'split') {
     const anchor = cells.find(
       (c) =>
         input.row >= c.row &&

@@ -108,7 +108,7 @@ export function applyNativeModelCommand(
       if (!selected!.table) throw new Error('Select a table.');
       const object = selected!,
         previous = object.table!,
-        table = editNativeTable(previous, command);
+        table = editNativeTable(previous, command, object, state);
       patchObject(
         moveNativeObject(
           { ...object, table },
