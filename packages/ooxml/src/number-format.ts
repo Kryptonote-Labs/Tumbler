@@ -12,6 +12,20 @@ export function formatOoxmlNumber(value: number, code: string, dateSystem: "1900
   return formatDecimal(value, normalized, locale, index > 0 && sections.length > 1);
 }
 
+// A viewport often repeats a handful of decimal formats across hundreds of cells.
+// Bound the cache because both locale and precision can vary with each document.
+const decimalFormatters = new Map<string, Intl.NumberFormat>();
+
+function decimalFormatter(locale: string, useGrouping: boolean, minimumFractionDigits: number, maximumFractionDigits: number) {
+  const key = `${locale}:${useGrouping}:${minimumFractionDigits}:${maximumFractionDigits}`;
+  const cached = decimalFormatters.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(locale, { useGrouping, minimumFractionDigits, maximumFractionDigits });
+  if (decimalFormatters.size >= 64) decimalFormatters.delete(decimalFormatters.keys().next().value!);
+  decimalFormatters.set(key, formatter);
+  return formatter;
+}
+
 function formatDecimal(value: number, section: string, locale: string, explicitNegativeSection: boolean): string {
   const percentCount = [...section].filter((character) => character === "%").length;
   const placeholderIndexes = [...section].flatMap((character, index) => /[0#?]/.test(character) ? [index] : []);
@@ -27,11 +41,7 @@ function formatDecimal(value: number, section: string, locale: string, explicitN
   const rawSuffix = section.slice(last + 1);
   const trailingCommas = /^,+/.exec(rawSuffix)?.[0].length ?? 0;
   const magnitude = Math.abs(value) * 100 ** percentCount / 1000 ** trailingCommas;
-  const formatted = new Intl.NumberFormat(locale, {
-    useGrouping: grouping,
-    minimumFractionDigits,
-    maximumFractionDigits,
-  }).format(magnitude);
+  const formatted = decimalFormatter(locale, grouping, minimumFractionDigits, maximumFractionDigits).format(magnitude);
   // Without a 0 placeholder, a zero integer part is omitted (#) or padded (?), as in Excel.
   const integerPattern = pattern.slice(0, decimal < 0 ? pattern.length : decimal);
   const number = integerPattern.includes("0") ? formatted : formatted.replace(/^0(?=\D|$)/, integerPattern.includes("?") ? " " : "");
