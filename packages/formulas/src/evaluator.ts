@@ -102,6 +102,10 @@ export class FormulaCalculation {
     this.diagnostics = Object.freeze([...diagnostics]);
   }
 
+  get calculatedCellCount() {
+    return this.#values.size;
+  }
+
   /** Returns only a value calculated by this engine; cached fallbacks remain source-owned. */
   value(address: FormulaCellAddress): FormulaScalarValue | undefined {
     return this.#values.get(addressKey(address));
