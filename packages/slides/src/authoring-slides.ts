@@ -1,5 +1,6 @@
 import { removeContent } from "./authoring-removal.ts";
 import { newSlideLayout } from "./new-slide-layout.ts";
+import { editNoteParagraphs } from "./authoring-notes.ts";
 import { applyPresentationLayout } from "./authoring-layout.ts";
 import { beginPackageTransaction } from "@tumblerjs/opc";
 import { beginLosslessXmlEdit, type LosslessXmlElement } from "@tumblerjs/ooxml";
@@ -183,7 +184,8 @@ export function setSlideNotes(artifact: PresentationArtifact, id: string, notes:
     const target = children(shapes).find(e => e.localName === 'sp' && children(e).some(n => n.localName === 'nvSpPr' && children(n).some(v => v.localName === 'nvPr' && children(v).some(ph => ph.localName === 'ph' && ph.attributes.some(a => a.localName === 'type' && a.value === 'body')))));
     const edit = beginLosslessXmlEdit(source);
     const text = target && children(target).find(e => e.localName === 'txBody');
-    if (text) edit.replaceElementMarkup(text, body);
+    if (text && !text.selfClosing) editNoteParagraphs(edit, text, notes, a);
+    else if (text) edit.replaceElementMarkup(text, body);
     else if (target) edit.appendMarkup(target, body);
     else {
       const ids = new Set(children(shapes).flatMap(s => children(s).flatMap(n => children(n))).filter(e => e.localName === 'cNvPr').flatMap(e => e.attributes.filter(a => a.localName === 'id').map(a => a.value)));
