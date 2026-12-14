@@ -3,6 +3,7 @@ import {
   createSpreadsheet,
   applySpreadsheetCommand,
   readSpreadsheetSheetProperties,
+  findSpreadsheetCells,
 } from '../src/index.ts';
 
 describe('spreadsheet interaction commands', () => {
@@ -89,4 +90,18 @@ describe('spreadsheet interaction commands', () => {
     ).toBeUndefined();
     expect(artifact.worksheet.cell('A1')?.value).toMatchObject({ type: 'string', value: 'hello' });
   });
+});
+
+test('find and replace use the same editable syntax and preserve storage names', () => {
+  const book = createSpreadsheet().editFormula('A1', 'SEQUENCE(2)').editFormula('B1', 'SUM(A1#)')
+    .editFormula('C1', 'CONCAT("_xlfn.",B1)').editCell('D1', 'Cafe\u0301');
+  const hits = (query: string) => [...findSpreadsheetCells(book.worksheet, query)].map(hit => hit.cell.reference);
+  expect(hits('_xlfn.')).toEqual(['C1']);
+  expect(hits('A1#')).toEqual(['B1']);
+  expect(hits('café')).toEqual(['D1']);
+  const replace = (query: string, replacement: string) =>
+    applySpreadsheetCommand(book, { name: 'replace-text', sheetId: '1', query, replacement });
+  expect(replace('_xlfn.', 'total ').calculation.displayText('C1')).toBe('total 3');
+  expect(replace('A1#', 'A1').calculation.displayText('B1')).toBe('1');
+  expect(replace('café', 'tea').calculation.displayText('D1')).toBe('tea');
 });
