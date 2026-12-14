@@ -325,6 +325,21 @@
     | undefined;
   let textClick: { pointer: number; object: SlideObject; x: number; y: number } | undefined;
   let editing = $state<string>();
+  let editingZoom: { previous: number; applied: number; left: number; top: number } | undefined;
+  function restoreEditingZoom() {
+    const saved = editingZoom;
+    editingZoom = undefined;
+    if (!saved || scale !== saved.applied) return;
+    scale = saved.previous;
+    void tick().then(() => {
+      if (!host || editing || scale !== saved.previous) return;
+      host.scrollLeft = saved.left;
+      host.scrollTop = saved.top;
+    });
+  }
+  $effect(() => {
+    if (!editing) untrack(restoreEditingZoom);
+  });
   let textHead = $state(0);
   let textRange = $state<PresentationTextRange>({ start: 0, end: 0 });
   let restoredRange = $state.raw<PresentationTextRange & {head?: number}>();
@@ -742,9 +757,16 @@
         const x = event?.clientX ?? bounds.left + object.transform.x * factor;
         const y = event?.clientY ?? bounds.top + object.transform.y * factor;
         const local = { x: (x - bounds.left) / factor, y: (y - bounds.top) / factor };
-        await zoom({ factor: minimumEditingTextSize / screenSize, x, y,
+        const previous = editingZoom ?? { previous: scale, left: host.scrollLeft, top: host.scrollTop };
+        const zooming = zoom({ factor: minimumEditingTextSize / screenSize, x, y,
           targetX: event?.clientX ?? area.left + area.width / 2,
           targetY: event?.clientY ?? area.top + area.height / 2 });
+        editingZoom = { ...previous, applied: scale };
+        await zooming;
+        if (!svg || !editable || selectedKey !== object.key) {
+          restoreEditingZoom();
+          return;
+        }
         const next = svg.getBoundingClientRect();
         if (point) point = { x: next.left + local.x * factor, y: next.top + local.y * factor };
       }
@@ -880,7 +902,10 @@
     };
   }
   function gestures(node: HTMLElement) {
-    return thumbnail ? {} : zoomGesture(node, zoom);
+    return thumbnail ? {} : zoomGesture(node, (gesture) => {
+      editingZoom = undefined;
+      return zoom(gesture);
+    });
   }
   let zoomLevel: SnappedZoom = { raw: scale, scale };
   async function zoom(gesture: {
