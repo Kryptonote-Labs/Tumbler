@@ -287,7 +287,7 @@
   const remoteRects = $derived(remoteSelections.map(peer => ({ ...peer, rects: spreadsheetSelectionRanges(peer.range,projectedRows).flatMap(range=>spreadsheetSelectionRects({rowHeaderWidth,columnHeaderHeight,range,rows:rowGeometry,columns:columnGeometry,scrollTop,scrollLeft,width:viewportWidth,height:viewportHeight,frozenRows,frozenColumns})) })));
   const highlightRects = $derived(highlightRanges.map(peer => ({ ...peer, rects: spreadsheetSelectionRanges(peer.range,projectedRows).flatMap(range=>spreadsheetSelectionRects({rowHeaderWidth,columnHeaderHeight,range,rows:rowGeometry,columns:columnGeometry,scrollTop,scrollLeft,width:viewportWidth,height:viewportHeight,frozenRows,frozenColumns})) })));
   let maximumVisibleColumn = $derived(renderedColumns.at(-1)?.index ?? 1);
-  let emptyRegionStart = $derived(spreadsheetEmptyRegionStart(worksheet));
+  let emptyRegionStart = $derived(spreadsheetEmptyRegionStart(worksheet, viewCalculation));
   let emptyCorner = $derived.by(() => {
     if (emptyRegionStart === undefined) return undefined;
     const rows = renderedRows.filter(row => row.index > Math.max(emptyRegionStart.row, frozenRows));

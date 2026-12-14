@@ -102,8 +102,9 @@ export function layoutSpreadsheetViewport(worksheet: SpreadsheetWorksheet, optio
   const resolve = (address: CellAddress) => {
     const value = calculation?.value(address) ?? worksheet.cell(address)?.value;
     const style = spreadsheetPaintStyle(worksheet, address, conditional.formats(address), value);
-    const text = worksheet.hyperlink(address)?.display ?? calculation?.displayText(address) ?? worksheet.displayText(address);
-    return resolveSpreadsheetCellPaint(worksheet, style, text);
+    const display = worksheet.hyperlink(address)?.display;
+    const text = display ?? calculation?.displayText(address) ?? worksheet.displayText(address);
+    return resolveSpreadsheetCellPaint(worksheet, style, text, display === undefined ? value : undefined);
   };
   const cells: SpreadsheetViewportCell[] = [];
   for (const row of rows.items) for (const column of columns.items) {
