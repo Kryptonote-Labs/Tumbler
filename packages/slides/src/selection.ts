@@ -54,3 +54,78 @@ export function resizeSlideSelection(
     };
   });
 }
+
+/** Axis-aligned envelope in slide coordinates, including rotated objects and nested groups. */
+export function slideSelectionBounds(objects: readonly SlideObject[]): SlideSelectionRect {
+  if (!objects.length) throw new RangeError("Select at least one object.");
+  let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const { matrix, transform: { width, height } } of objects) {
+    const [a, b, c, d, e, f] = matrix;
+    x = Math.min(x, e + Math.min(0, a * width) + Math.min(0, c * height));
+    y = Math.min(y, f + Math.min(0, b * width) + Math.min(0, d * height));
+    right = Math.max(right, e + Math.max(0, a * width) + Math.max(0, c * height));
+    bottom = Math.max(bottom, f + Math.max(0, b * width) + Math.max(0, d * height));
+  }
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+/** Rotate object centres about one shared pivot, preserving relative orientations. */
+export function rotateSlideSelection(objects: readonly SlideObject[], degrees: number) {
+  const bounds = slideSelectionBounds(objects);
+  const angle = degrees * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  return objects.map(object => {
+    const { width, height, rotation } = object.transform;
+    const center = transformPoint(object.matrix, width / 2, height / 2);
+    const dx = center.x - (bounds.x + bounds.width / 2);
+    const dy = center.y - (bounds.y + bounds.height / 2);
+    const [a, b, c, d] = object.parentMatrix ?? [1, 0, 0, 1];
+    const delta = a * d - b * c < 0 ? -degrees : degrees;
+    return {
+      objectKey: object.key,
+      ...translateSlideObject(object, dx * (cos - 1) - dy * sin, dx * sin + dy * (cos - 1)),
+      rotation: ((rotation + delta) % 360 + 360) % 360,
+    };
+  });
+}
+
+type SelectionPlacement =
+  | "left" | "center" | "right" | "top" | "middle" | "bottom"
+  | "horizontal" | "vertical"
+  | { axis: "x" | "y"; position: number };
+
+/** Place the selection as a unit, align its edges, or equalize gaps between the outermost objects. */
+export function placeSlideSelection(objects: readonly SlideObject[], placement: SelectionPlacement) {
+  if (!objects.length || objects.some(object => !object.movable)) return [];
+  const bounds = slideSelectionBounds(objects);
+  const axis = typeof placement === "object" ? placement.axis
+    : ["left", "center", "right", "horizontal"].includes(placement) ? "x" : "y";
+  const size = axis === "x" ? "width" : "height";
+  function move(object: SlideObject, distance: number) {
+    const { x, y, width, height } = translateSlideObject(
+      object, axis === "x" ? distance : 0, axis === "y" ? distance : 0,
+    );
+    return { objectKey: object.key, x, y, width, height };
+  }
+  if (typeof placement === "object")
+    return objects.map(object => move(object, placement.position - bounds[axis]));
+
+  const boxes = objects.map(object => ({ object, rect: slideSelectionBounds([object]) }));
+  if (placement === "horizontal" || placement === "vertical") {
+    if (boxes.length < 3) return [];
+    boxes.sort((a, b) => a.rect[axis] - b.rect[axis]);
+    const last = boxes.at(-1)!.rect;
+    const gap = (last[axis] + last[size] - bounds[axis] -
+      boxes.reduce((sum, { rect }) => sum + rect[size], 0)) / (boxes.length - 1);
+    let cursor = bounds[axis] + boxes[0]!.rect[size] + gap;
+    return boxes.slice(1, -1).map(({ object, rect }) => {
+      const distance = cursor - rect[axis];
+      cursor += rect[size] + gap;
+      return move(object, distance);
+    });
+  }
+  const anchor = placement === "center" || placement === "middle" ? 0.5
+    : placement === "right" || placement === "bottom" ? 1 : 0;
+  return boxes.map(({ object, rect }) =>
+    move(object, bounds[axis] - rect[axis] + anchor * (bounds[size] - rect[size])));
+}

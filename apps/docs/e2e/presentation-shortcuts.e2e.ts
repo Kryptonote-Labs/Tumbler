@@ -17,6 +17,9 @@ for (const modifier of ["ctrlKey", "metaKey"] as const) {
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     expect(await dispatch("u")).toBe(true);
     await object.click();
+    await expect(stage.getByRole("button", { name: /^Resize / }).first()).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Edit slide text" })).toHaveCount(0);
+    await object.click();
     await expect(page.getByRole("textbox", { name: "Edit slide text" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(slide).toBeFocused();
