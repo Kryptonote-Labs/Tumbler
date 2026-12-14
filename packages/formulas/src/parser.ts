@@ -35,10 +35,12 @@ export function parseFormulaWithTokens(source: string) {
   const expression = parser.expression(0);
   const remaining = parser.current();
   if (remaining.kind !== "eof") throw new FormulaParseError("Unexpected formula token", remaining.start);
-  return { formula: Object.freeze({ source, expression }), tokens };
+  return { formula: Object.freeze({ source, expression }), tokens, operators: parser.operators };
 }
 
 class Parser {
+  // Preserve operator spans before parenthesized expressions widen their source ranges.
+  readonly operators: { kind: "spill" | "intersection"; operand: FormulaExpression; start: number; end: number; native: boolean }[] = [];
   readonly #tokens: readonly FormulaToken[];
   #position = 0;
 
@@ -61,6 +63,7 @@ class Parser {
       }
       if (token.kind === "symbol" && token.value === "#") {
         this.#position++;
+        this.operators.push({kind: "spill", operand: left, start: left.start, end: token.end, native: false});
         left = {kind: "spill", operand: left, start: left.start, end: token.end};
         continue;
       }
@@ -84,6 +87,7 @@ class Parser {
     const token = this.current();
     if (this.takeSymbol("@")) {
       const operand = this.expression(60);
+      this.operators.push({kind: "intersection", operand, start: token.start, end: operand.end, native: false});
       return {kind: "intersection", operand, start: token.start, end: operand.end};
     }
     if (this.takeSymbol("{")) {
@@ -129,7 +133,13 @@ class Parser {
       }
       if (!(this.current().kind === "symbol" && (this.current() as {value:string}).value === "(")) return {kind: "name", name: token.value, start: token.start, end: token.end};
       const args = this.arguments();
-      return Object.freeze({ kind: "function", name: normalized, arguments: Object.freeze(args), start: token.start, end: this.#tokens[this.#position - 1]!.end });
+      const end = this.#tokens[this.#position - 1]!.end;
+      if (args.length === 1 && (normalized === "_XLFN.ANCHORARRAY" || normalized === "_XLFN.SINGLE")) {
+        const kind = normalized === "_XLFN.ANCHORARRAY" ? "spill" : "intersection";
+        this.operators.push({ kind, operand: args[0]!, start: token.start, end, native: true });
+        return { kind, operand: args[0]!, start: token.start, end };
+      }
+      return Object.freeze({ kind: "function", name: normalized, arguments: Object.freeze(args), start: token.start, end });
     }
     if (this.takeSymbol("(")) {
       const start = token.start;

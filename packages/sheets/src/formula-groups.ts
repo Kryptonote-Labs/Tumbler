@@ -4,7 +4,7 @@ import type { CellAddress, CellRange } from "./references.ts";
 import type { SpreadsheetCell, SpreadsheetRow } from "./worksheet.ts";
 
 export type FormulaGroup =
-  | { kind: "array"; range: CellRange }
+  | { kind: "array"; range: CellRange; dynamic?: true }
   | { kind: "shared"; index: string; range?: CellRange };
 
 export function containsAddress(range: CellRange, address: CellAddress) {

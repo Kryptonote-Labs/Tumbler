@@ -49,6 +49,7 @@ export interface WorkbookFixtureOptions {
   readonly workbookItemName?: string;
   readonly sheets?: readonly SheetFixture[];
   readonly workbookXml?: string;
+  readonly workbookRelationships?: readonly SheetRelationshipFixture[];
   readonly sharedStringsXml?: string;
   readonly stylesXml?: string;
   readonly themeXml?: string;
@@ -112,7 +113,9 @@ export function buildWorkbookFixture(options: WorkbookFixtureOptions = {}): Uint
       data: encoder.encode(`<Relationships xmlns="${RELATIONSHIPS}">${sheets.map((sheet, index) => {
         const target = sheet.target ?? `worksheets/sheet${index + 1}.xml`;
         return `<Relationship Id="${sheet.relationshipId}" Type="${sheet.relationshipType ?? worksheetRelationship}" Target="${target}"${sheet.targetMode === "External" ? ' TargetMode="External"' : ""}/>`;
-      }).join("")}${options.sharedStringsXml === undefined ? "" : `<Relationship Id="strings" Type="${officeRelationships}/sharedStrings" Target="strings/shared.xml"/>`}${options.stylesXml === undefined ? "" : `<Relationship Id="styles" Type="${officeRelationships}/styles" Target="styles/style.xml"/>`}${options.themeXml === undefined ? "" : `<Relationship Id="theme" Type="${officeRelationships}/theme" Target="theme/theme1.xml"/>`}${options.calculationChainXml === undefined ? "" : `<Relationship Id="calculation-chain" Type="${officeRelationships}/calcChain" Target="calcChain.xml"/>`}</Relationships>`),
+      }).join("")}${options.workbookRelationships?.map(rel =>
+        `<Relationship Id="${rel.id}" Type="${rel.type}" Target="${rel.target}"/>`
+      ).join("") ?? ""}${options.sharedStringsXml === undefined ? "" : `<Relationship Id="strings" Type="${officeRelationships}/sharedStrings" Target="strings/shared.xml"/>`}${options.stylesXml === undefined ? "" : `<Relationship Id="styles" Type="${officeRelationships}/styles" Target="styles/style.xml"/>`}${options.themeXml === undefined ? "" : `<Relationship Id="theme" Type="${officeRelationships}/theme" Target="theme/theme1.xml"/>`}${options.calculationChainXml === undefined ? "" : `<Relationship Id="calculation-chain" Type="${officeRelationships}/calcChain" Target="calcChain.xml"/>`}</Relationships>`),
     },
     ...sheets.flatMap((sheet, index) => {
       if (sheet.targetMode === "External") return [];

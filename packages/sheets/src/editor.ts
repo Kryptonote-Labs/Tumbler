@@ -1,3 +1,4 @@
+import { hasDynamicFunction, isDynamicAnchor, stageDynamicMetadata } from "./dynamic-arrays.ts";
 import {
   beginLosslessXmlEdit,
   type LosslessXmlAttribute,
@@ -28,6 +29,7 @@ interface StagedCellFormulaEdit {
   readonly sheet: SpreadsheetSheet;
   readonly address: CellAddress;
   readonly formula: string;
+  readonly metadata?: number;
 }
 
 type StagedCellEdit = StagedCellValueEdit | StagedCellFormulaEdit;
@@ -119,22 +121,30 @@ export function commitWorksheetEdits(workbook: SpreadsheetWorkbook, changes: Ite
     editsByPart.set(edit.sheet.partName.equivalenceKey, edits);
   }
   const checks: FormulaCondition[] = [];
+  const transaction = beginPackageTransaction(workbook.package);
+  let metadata: number | null | undefined;
   const replacements = new Map<PartName, Uint8Array>();
   for (const edits of editsByPart.values()) {
     edits.sort((left, right) => left.address.row - right.address.row || left.address.column - right.address.column);
     const sheet = edits[0]!.sheet;
     const original = openWorksheet(workbook, sheet);
-    for (const edit of edits) if (original.arrayRange(edit.address)) {
-      throw new SpreadsheetError("unsupported_formula", "Cannot edit part of an array formula.");
+    for (const [i, edit] of edits.entries()) {
+      const group = original.arrayGroup(edit.address);
+      if (group && !isDynamicAnchor(group)) {
+        throw new SpreadsheetError("unsupported_formula", "Cannot edit part of an array formula.");
+      }
+      if (edit.kind === "formula" && hasDynamicFunction(edit.formula)) {
+        if (metadata === undefined) metadata = stageDynamicMetadata(workbook, transaction) ?? null;
+        if (metadata !== null) edits[i] = { ...edit, metadata };
+      }
     }
     collectConstraints(original, edits.map(edit => edit.address), checks);
-    const bytes = applyCellEdits(original.document, edits);
+    const bytes = applyCellEdits(original, edits);
     if (!equalBytes(bytes, original.document.originalBytes())) replacements.set(sheet.partName, bytes);
   }
   if (replacements.size === 0) {
     return workbook.package;
   }
-  const transaction = beginPackageTransaction(workbook.package);
   for (const [partName, bytes] of replacements) transaction.replacePart(partName, bytes);
   invalidateCalculationState(transaction, workbook);
   const output = transaction.commitPackage();
@@ -202,7 +212,8 @@ export function beginSpreadsheetEdit(workbook: SpreadsheetWorkbook): Spreadsheet
 }
 
 /** Merge sorted edits with the original row/cell coordinates in a single XML transaction. */
-function applyCellEdits(document: LosslessXmlDocument, edits: readonly WorksheetEdit[]): Uint8Array {
+function applyCellEdits(worksheet: ReturnType<typeof openWorksheet>, edits: readonly WorksheetEdit[]): Uint8Array {
+  const { document } = worksheet;
   const namespace = document.root.namespaceUri;
   const data = children(document.root, namespace, "sheetData")[0];
   if (!data) throw new SpreadsheetError("invalid_worksheet", "Worksheet has no sheetData.");
@@ -239,12 +250,13 @@ function applyCellEdits(document: LosslessXmlDocument, edits: readonly Worksheet
       while (cells[cursor] && cells[cursor]!.column < address.column) cursor++;
       const at = cells[cursor];
       if (at?.column === address.column) {
-        assertOrdinaryFormulaCell(at.element, namespace, ref);
+        const dynamic = worksheet.arrayGroup(address)?.dynamic === true;
+        if (!dynamic) assertOrdinaryFormulaCell(at.element, namespace, ref);
         if (edit.kind === "transfer") {
           writer.replaceElementMarkup(at.element, edit.markup ?? `<${at.element.qualified} r="${ref}"/>`);
         } else {
           if (shouldSkipEdit(document, at.element, namespace, edit)) continue;
-          writer.replaceElementMarkup(at.element, serializeExistingCell(document, at.element, namespace, edit));
+          writer.replaceElementMarkup(at.element, serializeExistingCell(document, at.element, namespace, edit, dynamic));
         }
       } else {
         if (edit.kind === "value" && edit.value === null) continue;
@@ -282,20 +294,30 @@ function serializeExistingCell(
   cell: LosslessXmlElement,
   namespace: string,
   edit: StagedCellEdit,
+  dynamic: boolean,
 ): string {
   const type = edit.kind === "formula" ? undefined : cellType(edit.value);
   let startTag = document.source.slice(cell.startTagSpan.start, cell.startTagSpan.end);
-  const typeAttribute = attribute(cell, "t");
-  if (typeAttribute !== undefined) {
-    const relativeStart = typeAttribute.span.start - cell.startTagSpan.start;
-    const relativeEnd = typeAttribute.span.end - cell.startTagSpan.start;
-    startTag = startTag.slice(0, relativeStart) +
-      (type === undefined ? "" : `${typeAttribute.qualified}=${typeAttribute.quote}${escapeAttribute(type)}${typeAttribute.quote}`) +
-      startTag.slice(relativeEnd);
-  } else if (type !== undefined) {
-    const insertion = closingInsertion(startTag);
-    startTag = `${startTag.slice(0, insertion)} t="${type}"${startTag.slice(insertion)}`;
+  const cm = attribute(cell, "cm");
+  // Preserve unrelated cell metadata without reinterpreting it as an array marker.
+  if (cm && !dynamic && edit.kind === "formula" && edit.metadata) {
+    edit = { kind: "formula", sheet: edit.sheet, address: edit.address, formula: edit.formula };
   }
+  const next = edit.kind === "formula" ? edit.metadata : undefined;
+  const oldType = attribute(cell, "t");
+  const attributes = [oldType, dynamic ? cm : undefined]
+    .filter((attr): attr is LosslessXmlAttribute => attr !== undefined)
+    .sort((a, b) => b.span.start - a.span.start);
+  for (const attr of attributes) {
+    const value = attr === oldType ? type : next;
+    const replacement = value === undefined ? "" : `${attr.qualified}=${attr.quote}${value}${attr.quote}`;
+    startTag = startTag.slice(0, attr.span.start - cell.startTagSpan.start) + replacement +
+      startTag.slice(attr.span.end - cell.startTagSpan.start);
+  }
+  const insertion = closingInsertion(startTag);
+  const addedType = oldType || type === undefined ? "" : ` t="${type}"`;
+  const addedMetadata = next && !cm ? ` cm="${next}"` : "";
+  startTag = startTag.slice(0, insertion) + addedType + addedMetadata + startTag.slice(insertion);
   startTag = startTag.replace(/\/\s*>$/, ">");
   const preserved = cell.children
     .filter((node) => node.kind !== "element" || node.namespaceUri !== namespace || !["f", "v", "is"].includes(node.localName))
@@ -306,7 +328,8 @@ function serializeExistingCell(
 
 function serializeNewCell(prefix: string, reference: string, edit: StagedCellEdit): string {
   const type = edit.kind === "formula" ? undefined : cellType(newCellValue(edit.value));
-  return `<${qualified(prefix, "c")} r="${reference}"${type === undefined ? "" : ` t="${type}"`}>${serializeCellEdit(prefix, edit)}</${qualified(prefix, "c")}>`;
+  const metadata = edit.kind === "formula" && edit.metadata ? ` cm="${edit.metadata}"` : "";
+  return `<${qualified(prefix, "c")} r="${reference}"${metadata}${type === undefined ? "" : ` t="${type}"`}>${serializeCellEdit(prefix, edit)}</${qualified(prefix, "c")}>`;
 }
 
 function newCellValue(value: EditableCellValue): Exclude<EditableCellValue, null> {
@@ -324,8 +347,9 @@ function serializeValue(prefix: string, value: EditableCellValue): string {
 }
 
 function serializeCellEdit(prefix: string, edit: StagedCellEdit): string {
+  const array = edit.kind === "formula" && edit.metadata ? ` t="array" ref="${formatCellReference(edit.address)}"` : "";
   return edit.kind === "formula"
-    ? `<${qualified(prefix, "f")}>${escapeText(edit.formula)}</${qualified(prefix, "f")}>`
+    ? `<${qualified(prefix, "f")}${array}>${escapeText(edit.formula)}</${qualified(prefix, "f")}>`
     : serializeValue(prefix, edit.value);
 }
 
@@ -426,10 +450,6 @@ function closingInsertion(startTag: string): number {
 
 function escapeText(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("]]>", "]]&gt;");
-}
-
-function escapeAttribute(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 }
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
