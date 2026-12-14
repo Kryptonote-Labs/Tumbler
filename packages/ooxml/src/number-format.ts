@@ -88,12 +88,17 @@ function approximateFraction(value: number, maximumDenominator: number): { numer
 
 function formatSerialDate(serial: number, section: string, dateSystem: "1900" | "1904", locale: string): string {
   if (serial < 0) return "#".repeat(8);
-  const wholeDays = Math.floor(serial);
-  const fraction = serial - wholeDays;
+  const fields = section.replace(/"[^"]*"|\\./g, "");
+  const elapsed = /\[(?:h+|m+|s+)\]/i.test(fields);
+  const precision = /(?:s|s\])\.(0+)/i.exec(fields)?.[1]?.length ?? 0;
+  // Round once before splitting totals and clock components so carries agree.
+  const quantum = elapsed && /s/i.test(fields) ? 10 ** Math.max(0, 3 - precision) : 1;
+  const totalMs = Math.round(serial * 86_400_000 / quantum) * quantum;
+  const wholeDays = Math.floor(totalMs / 86_400_000);
   const fakeLeapDay = dateSystem === "1900" && wholeDays === 60;
   const base = dateSystem === "1904" ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31);
   const adjustedDays = dateSystem === "1900" && wholeDays > 60 ? wholeDays - 1 : wholeDays;
-  const date = new Date(base + adjustedDays * 86_400_000 + Math.round(fraction * 86_400_000));
+  const date = new Date(base + adjustedDays * 86_400_000 + totalMs % 86_400_000);
   const parts = {
     year: fakeLeapDay ? 1900 : date.getUTCFullYear(),
     month: fakeLeapDay ? 2 : date.getUTCMonth() + 1,
@@ -115,6 +120,14 @@ function formatSerialDate(serial: number, section: string, dateSystem: "1900" | 
       continue;
     }
     const remaining = section.slice(index);
+    const duration = /^\[(h+|m+|s+)\]/i.exec(remaining);
+    if (duration) {
+      const unit = duration[1]!.toLowerCase();
+      const divisor = unit.startsWith("h") ? 3_600_000 : unit.startsWith("m") ? 60_000 : 1000;
+      output += pad(Math.floor(totalMs / divisor), unit.length);
+      index += duration[0].length;
+      continue;
+    }
     const ampm = /^AM\/PM/i.exec(remaining);
     if (ampm !== null) {
       output += parts.hour < 12 ? "AM" : "PM";
