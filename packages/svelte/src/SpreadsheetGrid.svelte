@@ -595,6 +595,7 @@
       if (editable) {
         event.preventDefault();
         beginEdit(selection.anchor.row, selection.anchor.column);
+        editingText = true;
       }
     } else if (event.key === "Backspace" && !clearOnBackspace) {
       if (editable) {
@@ -622,10 +623,11 @@
     const owner = worksheet.mergedRange({ row, column })?.start ?? { row, column };
     const reference = formatCellReference(owner);
     selectDraft = initial === undefined;
-    editingText = initial === undefined;
     editing = reference;
     const cell = worksheet.cell(reference);
     draft = initial ?? (cell?.formula === undefined ? displayValue(cell?.value) : `=${displayExcelFormula(cell.formula)}`);
+    // Double-clicking an empty cell starts data entry. Existing text keeps its caret.
+    editingText = initial === undefined && draft.length > 0;
   }
 
   function cellKeydown(event: KeyboardEvent, row: number, column: number) {
