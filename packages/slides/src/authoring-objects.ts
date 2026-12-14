@@ -1,6 +1,6 @@
 import { pastePresentationObject } from "./clipboard.ts";
 import { removedReferences, removeContent } from "./authoring-removal.ts";
-import { authorSlideAnimation } from './animation-authoring.ts';
+import { authorSlideAnimation, duplicateEntrances } from './animation-authoring.ts';
 import { beginLosslessXmlEdit } from "@tumblerjs/ooxml";
 import { beginPackageTransaction } from "@tumblerjs/opc";
 import { openPresentationArtifact, type PresentationArtifact } from "./artifact.ts";
@@ -201,8 +201,19 @@ export function deleteObject(artifact: PresentationArtifact, slideId: string, ke
   const bytes = edit.commit().bytes;
   return ids.size ? removeContent(artifact, slide.part, bytes, ids) : commitXml(artifact, slide.part, bytes);
 }
-export function duplicateObject(artifact: PresentationArtifact, slideId: string, key: string) {
-  return pastePresentationObject(artifact, slideId, artifact, slideId, key, "duplicate");
+export function duplicateObject(artifact: PresentationArtifact, slideId: string, key: string, copyEffects = true) {
+  let next = pastePresentationObject(artifact, slideId, artifact, slideId, key, "duplicate");
+  if (!copyEffects) return next;
+  const slide = slideById(artifact, slideId);
+  if (!slide.animations?.length) return next;
+  const object = slide.objects.find(item => item.key === key)!;
+  const effects = duplicateEntrances(slide, object.shapeId);
+  if (!effects.length) return next;
+  const keys = new Set(slide.objects.map(item => item.key));
+  const copy = slideById(next, slideId).objects.find(item => !keys.has(item.key))!;
+  for (const animation of effects)
+    next = authorSlideAnimation(next, { name: 'add-animation', slideId, objectKey: copy.key, animation });
+  return next;
 }
 export function arrangeObject(
   artifact: PresentationArtifact,

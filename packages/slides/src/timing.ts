@@ -1,3 +1,4 @@
+import type { SlideAnimation } from './animation.ts';
 import type { LosslessXmlElement } from '@tumblerjs/ooxml';
 import { readAnimationCues } from './animation-reader.ts';
 import { animationChild, animationChildren, animationAttribute } from './animation-xml.ts';
@@ -34,13 +35,24 @@ export function readSlideTiming(root: LosslessXmlElement) {
         animationAttribute(node, 'repeatDur') !== undefined ||
         ['1', 'true'].includes(animationAttribute(node, 'autoRev') ?? '')),
   );
+  // Effects without a unique timing identity cannot be safely addressed by the XML writer.
+  const ids = new Set<string>();
+  const duplicate = new Set<string>();
+  for (const cue of result.animations) {
+    if (!cue.id) continue;
+    if (ids.has(cue.id)) duplicate.add(cue.id);
+    ids.add(cue.id);
+  }
+  const missingIdentity = ids.size !== result.animations.length;
   const editingRestriction = containerRepeats
     ? 'This slide contains repeated animation containers that are preserved but cannot be edited yet.'
     : unsafe
       ? 'This slide contains interactive timing that is preserved but cannot be edited yet.'
-      : timing && result.animations.length && !main
-        ? 'This imported timing layout is preserved but cannot be edited yet.'
-        : undefined;
+      : missingIdentity
+        ? 'Imported effects without unique timing IDs are preserved but cannot be edited.'
+        : timing && result.animations.length && !main
+          ? 'This imported timing layout is preserved but cannot be edited yet.'
+          : undefined;
   const transition = readSlideTransition(root);
   const warnings = [...result.warnings];
   if (containerRepeats)
@@ -49,9 +61,13 @@ export function readSlideTiming(root: LosslessXmlElement) {
     warnings.push(`Slide transition ${transition.kind} is preserved but cannot be played.`);
   return {
     ...result,
-    animations: containerRepeats
-      ? result.animations.map((cue) => ({ ...cue, editable: false }))
-      : result.animations,
+    animations: result.animations.map<SlideAnimation>((cue) => {
+      if (cue.id && duplicate.has(cue.id)) {
+        const { id: _, ...effect } = cue;
+        return { ...effect, editable: false };
+      }
+      return containerRepeats ? { ...cue, editable: false } : cue;
+    }),
     transition,
     warnings,
     editingRestriction,

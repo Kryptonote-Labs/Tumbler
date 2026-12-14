@@ -483,7 +483,11 @@
   let animationPreview = $state<{ id?: string; version: number }>();
   let previewVersion = 0;
   /** Preview uses the same engine without changing the editing scene or entering the slideshow. */
+  export function previewTransition() {
+    if (!thumbnail && !playing) transitions.preview();
+  }
   export function previewAnimations(id?: string) {
+    if (!playing) transitions.finish();
     animationPreview = { ...(id ? { id } : {}), version: ++previewVersion };
   }
   $effect(() => { slide; playing; animationPreview = undefined; });
@@ -492,6 +496,15 @@
     playing;
     playbackStep = 0;
   });
+  export function canRetreatAnimation() {
+    return playing && !editable && !thumbnail && playbackStep > 0;
+  }
+  export function retreatAnimation() {
+    if (!canRetreatAnimation()) return false;
+    playbackStep = Math.max(0, ...(slide.animations ?? [])
+      .filter(cue => cue.step < playbackStep).map(cue => cue.step));
+    return true;
+  }
   /** Consume the next click group; false lets the host advance to another slide. */
   export function advanceAnimation(source: 'click' | 'navigation' = 'click') {
     if (!playing || editable || thumbnail) return false;

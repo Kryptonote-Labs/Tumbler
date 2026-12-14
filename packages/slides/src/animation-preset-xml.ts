@@ -15,10 +15,17 @@ export function entranceAnimationXml(
   const value = normalizeEntranceAnimation(input);
   let id = firstId;
   const effectId = id++;
-  const behavior = (attribute: string, duration = value.duration, extra = '') =>
+  const timing = [
+    value.repeat && value.repeat > 1 ? `repeatCount="${value.repeat * 1000}"` : '',
+    value.acceleration ? `accel="${Math.round(value.acceleration * 100000)}"` : '',
+    value.deceleration ? `decel="${Math.round(value.deceleration * 100000)}"` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const behavior = (attribute: string, duration = value.duration, extra = timing) =>
     `<p:cBhvr><p:cTn id="${id++}" dur="${duration}" fill="hold" ${extra}/><p:tgtEl><p:spTgt spid="${xml(target)}"/></p:tgtEl><p:attrNameLst><p:attrName>${attribute}</p:attrName></p:attrNameLst></p:cBhvr>`;
-  const visible = `<p:set>${behavior('style.visibility', 1)}<p:to><p:strVal val="visible"/></p:to></p:set>`;
-  const number = (attribute: string, from: string, to: string, extra = '') =>
+  const visible = `<p:set>${behavior('style.visibility', 1, '')}<p:to><p:strVal val="visible"/></p:to></p:set>`;
+  const number = (attribute: string, from: string, to: string, extra = timing) =>
     `<p:anim calcmode="lin" valueType="num">${behavior(attribute, value.duration, extra)}<p:tavLst><p:tav tm="0"><p:val><p:strVal val="${xml(from)}"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="${xml(to)}"/></p:val></p:tav></p:tavLst></p:anim>`;
   let contents = visible,
     subtype = 0;

@@ -80,6 +80,7 @@ export function createPresentationTransitionPlayer() {
   let resources: { release: () => void }[] = [];
   const release = () => { resources.forEach(r => r.release()); resources = []; };
   let enabled = false;
+  let preview: (() => void) | undefined;
   let deadline = 0;
   let now = () => 0;
   return {
@@ -94,6 +95,7 @@ export function createPresentationTransitionPlayer() {
       }
     },
     finish() { active?.(); },
+    preview() { preview?.(); },
     remaining() { return Math.max(0, deadline - now()); },
     action(node: SVGSVGElement, initial: TransitionPlaybackOptions) {
       const view = node.ownerDocument.defaultView!;
@@ -101,7 +103,18 @@ export function createPresentationTransitionPlayer() {
       const reducedMotion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
       const reduce = () => { if (reducedMotion?.matches) active?.(); };
       reducedMotion?.addEventListener('change', reduce);
+      let current = initial;
+      // Preview against black without loading a neighbouring slide or starting show timers.
+      preview = () => {
+        if (current.playing) return;
+        active?.();
+        const blank = node.ownerDocument.createElementNS(SVG, 'svg');
+        blank.style.background = '#000';
+        play(current, blank);
+      };
       function update(options: TransitionPlaybackOptions) {
+        if (!enabled) active?.();
+        current = options;
         const changed = lastPart !== options.slide.part;
         enabled = options.playing && !options.editable;
         lastPart = options.slide.part;
@@ -109,6 +122,9 @@ export function createPresentationTransitionPlayer() {
         if (!changed) return;
         const outgoing = saved;
         saved = undefined;
+        play(options, outgoing);
+      }
+      function play(options: TransitionPlaybackOptions, outgoing?: SVGSVGElement) {
         const transition = options.slide.transition;
         if (!outgoing || !transition || transition.duration <= 0 || reducedMotion?.matches || !isSlideTransitionKind(transition.kind) || (transition.kind === 'cut' && !transition.throughBlack)) { release(); return; }
         const frame = node.parentElement!;
@@ -173,7 +189,7 @@ export function createPresentationTransitionPlayer() {
         render(started);
       }
       update(initial);
-      return { update, destroy() { active?.(); saved = undefined; release(); enabled = false; reducedMotion?.removeEventListener('change', reduce); } };
+      return { update, destroy() { preview = undefined; active?.(); saved = undefined; release(); enabled = false; reducedMotion?.removeEventListener('change', reduce); } };
     },
   };
 }

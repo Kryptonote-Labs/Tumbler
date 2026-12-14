@@ -55,10 +55,10 @@ export function readAnimationTracks(
       warn('Some animation text or graphic targets cannot be played.');
     const attribute = text(animationChildren(animationChild(commonBehavior, 'attrNameLst'))[0]);
     const tracks: AnimationBehavior[] = [];
-    const unsupported = () => {
+    const unsupported = (detail = attribute) => {
       tracks.push({
         kind: 'unsupported',
-        description: `${node.localName}${attribute ? `: ${attribute}` : ''}`,
+        description: `${node.localName}${detail ? `: ${detail}` : ''}`,
       });
       warn('Some animation behaviors cannot be played; their timing is retained.');
     };
@@ -79,7 +79,7 @@ export function readAnimationTracks(
           filter,
           entrance: animationAttribute(node, 'transition') !== 'out',
         });
-      else unsupported();
+      else unsupported(filter || attribute);
     } else if (node.localName === 'anim') {
       const property = properties.get(attribute);
       if (

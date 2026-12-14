@@ -11,11 +11,13 @@ import {
 import { readSlideTiming } from './timing.ts';
 import { entranceAnimationXml } from './animation-preset-xml.ts';
 import {
+  animationInput,
   normalizeEntranceAnimation,
   sequenceAnimations,
   type EntranceAnimationInput,
   type SlideAnimation,
 } from './animation.ts';
+import type { PresentationSlide } from './model.ts';
 import type { PresentationCommand } from './commands.ts';
 export type AnimationCommand = Extract<
   PresentationCommand,
@@ -212,4 +214,13 @@ export function authorSlideAnimation(artifact: PresentationArtifact, command: An
     }
   }
   return commitXml(artifact, slide.part, edit.commit().bytes);
+}
+
+/** Only duplicate effects we can author for a new target without rewriting imported triggers. */
+export function duplicateEntrances(slide: PresentationSlide, shapeId: string) {
+  if (slide.animationEditingRestriction) return [];
+  return (slide.animations ?? []).flatMap((cue) => {
+    const input = cue.target === shapeId && animationInput(cue);
+    return input ? [input] : [];
+  });
 }
