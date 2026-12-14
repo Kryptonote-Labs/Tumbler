@@ -244,6 +244,8 @@ export interface OpenPresentationOptions {
   readonly maxTextCharacters?: number;
 }
 export interface PresentationObjectChange {
+  readonly flipH?: boolean | undefined;
+  readonly flipV?: boolean | undefined;
   /** Clockwise degrees; omitted values preserve the current rotation. */
   readonly rotation?: number | undefined;
   readonly slideId: string;

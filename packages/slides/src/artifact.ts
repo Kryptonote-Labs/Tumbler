@@ -138,6 +138,8 @@ export class PresentationArtifact {
         "unsupported_edit",
         object.restriction ?? "This object cannot be moved.",
       );
+    const flipH = change.flipH ?? object.transform.flipH;
+    const flipV = change.flipV ?? object.transform.flipV;
     const rotation = change.rotation ?? object.transform.rotation;
     if (!Number.isFinite(rotation))
       throw new RangeError("Rotation must be finite.");
@@ -165,7 +167,7 @@ export class PresentationArtifact {
         "Object bounds must be finite with valid dimensions.",
       );
     if (
-      !materializeTransform && angle === previousAngle &&
+      !materializeTransform && angle === previousAngle && flipH === object.transform.flipH && flipV === object.transform.flipV &&
       values.every(
         (value, index) =>
           Math.round(value * EMUS_PER_PIXEL) ===
@@ -200,7 +202,7 @@ export class PresentationArtifact {
           ? "http://purl.oclc.org/ooxml/drawingml/main"
           : "http://schemas.openxmlformats.org/drawingml/2006/main";
       const emu = (value: number) => Math.round(value * EMUS_PER_PIXEL);
-      const xml = `<a:xfrm xmlns:a="${drawing}" rot="${angle}" flipH="${object.transform.flipH ? 1 : 0}" flipV="${object.transform.flipV ? 1 : 0}"><a:off x="${emu(change.x)}" y="${emu(change.y)}"/><a:ext cx="${emu(change.width)}" cy="${emu(change.height)}"/></a:xfrm>`;
+      const xml = `<a:xfrm xmlns:a="${drawing}" rot="${angle}" flipH="${flipH ? 1 : 0}" flipV="${flipV ? 1 : 0}"><a:off x="${emu(change.x)}" y="${emu(change.y)}"/><a:ext cx="${emu(change.width)}" cy="${emu(change.height)}"/></a:xfrm>`;
       const first = props.children.find((item) => item.kind === "element");
       if (props.selfClosing) {
         const open = source.source
@@ -219,6 +221,16 @@ export class PresentationArtifact {
         object.shapeId,
       );
     }
+    function writeFlips(element: LosslessXmlElement) {
+      for (const axis of ["flipH", "flipV"] as const) {
+        if (change[axis] === undefined || change[axis] === object.transform[axis]) continue;
+        const attr = element.attributes.find(item => !item.namespaceUri && item.localName === axis);
+        const value = change[axis] ? "1" : "0";
+        if (attr) editor.setAttribute(attr, value);
+        else editor.insertAttribute(element, axis, value);
+      }
+    }
+    writeFlips(transform);
     if (angle !== previousAngle) {
       const attribute = transform.attributes.find(
         (item) => item.namespaceUri === "" && item.localName === "rot",
@@ -273,7 +285,7 @@ export class PresentationArtifact {
       const localX = matrix[0] * dx + matrix[1] * dy;
       const localY = matrix[2] * dx + matrix[3] * dy;
       const center = transformPoint(
-        shapeMatrix({ ...old, ...change, rotation }),
+        shapeMatrix({ ...old, ...change, rotation, flipH, flipV }),
         localX * sx,
         localY * sy,
       );
@@ -289,6 +301,7 @@ export class PresentationArtifact {
           node.attributes.find((a) => a.localName === name)!,
           String(Math.round(value)),
         );
+      writeFlips(ink);
       const rot = ink.attributes.find((a) => a.localName === "rot");
       const value = String(
         (((read(ink, "rot") + angle - previousAngle) % 21600000) + 21600000) %

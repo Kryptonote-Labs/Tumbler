@@ -1,6 +1,7 @@
 import { renumberSlides, resolveSlideFields } from './native-fields.ts';
 import { copyOffset } from './copy-placement.ts';
 import { decodeSlideBytes } from './base64.ts';
+import { pictureData } from './picture-data.ts';
 import { sequenceAnimations } from './animation.ts';
 import { authoredAnimation, changeSlideAnimations, duplicateEntrances } from './animation-authoring.ts';
 import { normalizeSlideTransition } from './transitions.ts';
@@ -286,12 +287,15 @@ export function applyNativeModelCommand(
       addObjects(command.slideId, [object]);
       break;
     }
+    case 'rename-object':
+      patchObject({ ...selected!, name: command.value });
+      break;
     case 'set-alt-text':
       patchObject({ ...selected!, alt: command.alt });
       break;
     case 'replace-picture':
       if (selected!.kind !== 'picture' || !selected!.image) throw new Error('Select a picture.');
-      patchObject({ ...selected!, image: { ...selected!.image!, bytes: decodeSlideBytes(command.data), contentType: command.contentType } });
+      patchObject({ ...selected!, image: { ...selected!.image!, bytes: pictureData(command), contentType: command.contentType } });
       break;
     case 'set-link': {
       if ((command.start === undefined) !== (command.end === undefined)) throw new Error('Provide both link range boundaries.');

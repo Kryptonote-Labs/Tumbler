@@ -127,7 +127,7 @@ export function rebasePresentationCommands(
       if (command.index < 0) conflict();
     }
     if (command.name === 'update-object' && oldObject && object) {
-      for (const key of ['x', 'y', 'width', 'height', 'rotation'] as const)
+      for (const key of ['x', 'y', 'width', 'height', 'rotation', 'flipH', 'flipV'] as const)
         if (command[key] === oldObject.transform[key])
           command = { ...command, [key]: object.transform[key] };
     }
