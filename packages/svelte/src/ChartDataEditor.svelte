@@ -32,6 +32,38 @@
   let expanded = $state(false);
   $effect(() => { void artifact; void source; error = undefined; });
   let region = $state<HTMLElement>();
+  let position = $state<{ left: number; top: number }>();
+  let drag: { id: number; dx: number; dy: number } | undefined;
+
+  function move(left: number, top: number) {
+    if (!region || expanded) return;
+    position = {
+      left: Math.max(8, Math.min(left, window.innerWidth - region.offsetWidth - 8)),
+      top: Math.max(8, Math.min(top, window.innerHeight - region.offsetHeight - 8)),
+    };
+  }
+
+  function constrain() {
+    if (position) move(position.left, position.top);
+  }
+
+  function beginMove(event: PointerEvent & { currentTarget: HTMLButtonElement }) {
+    if (!region || event.button !== 0 || drag) return;
+    const rect = region.getBoundingClientRect();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+  }
+
+  function nudge(event: KeyboardEvent) {
+    if (!region) return;
+    const step = event.shiftKey ? 50 : 10;
+    const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+    const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+    if (!dx && !dy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    move(region.offsetLeft + dx, region.offsetTop + dy);
+  }
   function floating(node: HTMLElement) {
     document.body.append(node);
     return { destroy() { node.remove(); } };
@@ -83,8 +115,23 @@
   }
 </script>
 
-<section data-object-tools use:floating bind:this={region} class="chart-data" class:expanded aria-label="Chart data" onpaste={paste}>
+<svelte:window onresize={constrain} />
+<section style:left={!expanded && position ? position.left + 'px' : undefined}
+  style:top={!expanded && position ? position.top + 'px' : undefined}
+  bind:offsetWidth={null, constrain} bind:offsetHeight={null, constrain}
+  data-object-tools use:floating bind:this={region} class="chart-data" class:expanded aria-label="Chart data" onpaste={paste}>
   <div class="bar">
+    {#if !expanded}
+      <button type="button" class="close grip" aria-label="Move chart data" title="Drag or use arrow keys to move"
+        onpointerdown={beginMove}
+        onpointermove={(event) => { if (drag?.id === event.pointerId) move(event.clientX - drag.dx, event.clientY - drag.dy); }}
+        onlostpointercapture={() => { drag = undefined; }}
+        onkeydown={nudge}>
+        <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true">
+          <path d="M3 3h6M3 8h6M3 13h6" stroke="currentColor" stroke-width="3" stroke-dasharray="2 2" />
+        </svg>
+      </button>
+    {/if}
     <div class="formula"><SpreadsheetFormulaBar worksheet={current.worksheet} {reference} readonly={disabled} onedit={editFormula} /></div>
     <button type="button" class="close" aria-label={expanded ? 'Restore chart data size' : 'Expand chart data'} title={expanded ? 'Restore size' : 'Expand'} onclick={() => { expanded = !expanded; }}>⤢</button>
     {#if onclose}<button type="button" class="close" aria-label="Close chart data" title="Close" onclick={onclose}>×</button>{/if}
@@ -110,8 +157,8 @@
     display: flex; flex-direction: column; box-sizing: border-box; height: 240px; width: 100%; min-width: 0; overflow: hidden; contain: inline-size; flex-shrink: 0;
     border-top: 1px solid var(--tumbler-control-border, var(--border, #303030)); background: var(--tumbler-control-bg, var(--surface, #181818));
   }
-  .chart-data { position:fixed; z-index:45; bottom:24px; left:max(24px, calc((100vw - 1000px) / 2)); width:min(760px, calc(100vw - 48px)); height:200px; resize:both; min-width:360px; min-height:200px; max-width:calc(100vw - 48px); max-height:70vh; border:1px solid var(--border,#303030); border-radius:8px; box-shadow:0 12px 48px #0006; }
-  .chart-data.expanded { left:24px; width:calc(100vw - 48px); height:55vh; }
+  .chart-data { position:fixed; z-index:45; bottom:24px; left:max(24px, calc((100vw - 1000px) / 2)); width:min(760px, calc(100vw - 48px)); height:200px; resize:both; min-width:min(360px, calc(100vw - 48px)); min-height:min(200px, 70vh); max-width:calc(100vw - 48px); max-height:70vh; border:1px solid var(--border,#303030); border-radius:8px; box-shadow:0 12px 48px #0006; }
+  .chart-data.expanded { left:24px; width:calc(100vw - 48px) !important; height:55vh !important; resize:none; }
   .bar { display: flex; align-items: center; min-width: 0; }
   .sheets { display: flex; overflow-x: auto; flex: 0 0 auto; border-top: 1px solid var(--tumbler-control-border, var(--border, #303030)); }
   .sheets button { border: 0; border-bottom: 2px solid transparent; padding: 4px 10px; white-space: nowrap; color: inherit; background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
@@ -122,6 +169,8 @@
     flex: 0 0 auto; width: 28px; height: 28px; margin: 0 4px; padding: 0; font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
     color: var(--tumbler-control-muted, var(--text-soft, #9baa9d)); background: none; border: 0; border-radius: 4px;
   }
+  .close.grip { display:grid; place-items:center; cursor:grab; touch-action:none; }
+  .close.grip:active { cursor:grabbing; }
   .close:hover { color: var(--tumbler-control-text, var(--text, #e2fee7)); background: var(--tumbler-control-hover, var(--surface-hover, #252825)); }
   .close:focus-visible { outline: 2px solid var(--tumbler-control-accent, var(--accent, #4fe519)); outline-offset: -2px; }
   /* Overlays the grid so a rejected entry never moves the sheet. */
