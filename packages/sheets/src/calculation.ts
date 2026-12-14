@@ -11,6 +11,7 @@ import {
   type FormulaWorkbookSource,
 } from "@tumblerjs/formulas";
 import { formatCellReference, parseCellReference, type CellAddress, type CellRange } from "./references.ts";
+import { formatSpreadsheetDateTime } from "./number-format.ts";
 import { openWorksheet, type SpreadsheetCellValue, type SpreadsheetWorksheet } from "./worksheet.ts";
 import type { SpreadsheetSheet, SpreadsheetWorkbook } from "./workbook.ts";
 import {
@@ -188,6 +189,10 @@ export class SpreadsheetFormulaSource implements FormulaWorkbookSource {
     const worksheet = this.#worksheet(sheet);
     return worksheet.mergedRange(address) !== undefined || worksheet.tables.some(table =>
       address.row >= table.range.start.row && address.row <= table.range.end.row && address.column >= table.range.start.column && address.column <= table.range.end.column);
+  }
+
+  formatNumber(value: number, code: string): FormulaScalarValue | undefined {
+    return formatSpreadsheetDateTime(value, code, this.#workbook.dateSystem);
   }
 
   sheetNames(): readonly string[] { return this.#workbook.sheets.map(sheet => sheet.name); }
