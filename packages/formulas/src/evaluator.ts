@@ -513,10 +513,10 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
 
   // Large aggregates visit the union of actual input and spill coordinates.
   // Missing coordinates are implicit blanks, including in projected SUMIF ranges.
-  function sparseOffsets(ref: FunctionReference, projected?: FunctionReference) {
+  function sparseOffsets(ref: FormulaRangeGeometry, ...projected: FormulaRangeGeometry[]) {
     if (!source.occupiedCells || ref.height * ref.width <= limits.maxRangeCells) return undefined;
     const offsets = new Set<number>();
-    for (const range of projected ? [ref, projected] : [ref]) {
+    for (const range of new Set([ref, ...projected])) {
       const add = (row: number, column: number) => {
         operation();
         const r = row - range.firstRow, c = column - range.firstColumn;
@@ -673,11 +673,12 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
         (args.length - firstCriteriaIndex) % 2 !== 0
       ) return error("#VALUE!");
 
-      const resultRange = resolveRange(args[0]!, sheet, source, limits.maxRangeCells);
+      const maxRange = source.occupiedCells ? Number.MAX_SAFE_INTEGER : limits.maxRangeCells;
+      const resultRange = resolveRange(args[0]!, sheet, source, maxRange);
       if (isFormulaError(resultRange)) return resultRange;
       const criteria: Array<{ readonly range: FormulaRangeGeometry; readonly criterion: FormulaCriterion }> = [];
       for (let index = firstCriteriaIndex; index < args.length; index += 2) {
-        const range = resolveRange(args[index]!, sheet, source, limits.maxRangeCells);
+        const range = index === 0 ? resultRange : resolveRange(args[index]!, sheet, source, maxRange);
         if (isFormulaError(range)) return range;
         if (range.height !== resultRange.height || range.width !== resultRange.width) return error("#VALUE!");
         const criterionValue = scalar(evaluate(args[index + 1]!, sheet, depth + 1));
@@ -685,30 +686,30 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
         criteria.push(Object.freeze({ range, criterion: compileCriterion(criterionValue, message => { throw new EvaluationUnavailable("evaluation-limit", message); }) }));
       }
 
-      let count = 0;
+      const offsets = sparseOffsets(resultRange, ...criteria.map(item => item.range));
+      const size = resultRange.height * resultRange.width;
+      // Outside the union every criterion sees a blank and there is no numeric result.
+      let count = countsOnly && offsets && criteria.every(item => matchesCriterion(BLANK, item.criterion))
+        ? size - offsets.length : 0;
       let total = 0;
-      for (let rowOffset = 0; rowOffset < resultRange.height; rowOffset += 1) {
-        for (let columnOffset = 0; columnOffset < resultRange.width; columnOffset += 1) {
-          operation();
-          let matches = true;
-          for (const item of criteria) {
-            const value = cellValue(correspondingAddress(item.range, rowOffset, columnOffset), depth + 1, true);
-            if (!matchesCriterion(value, item.criterion)) {
-              matches = false;
-              break;
-            }
-          }
-          if (!matches) continue;
-          if (countsOnly) {
-            count += 1;
-            continue;
-          }
-          const resultValue = cellValue(correspondingAddress(resultRange, rowOffset, columnOffset), depth + 1, true);
-          if (resultValue.type === "error") return resultValue;
-          if (resultValue.type !== "number") continue;
+      for (let i = 0; i < (offsets?.length ?? size); i++) {
+        const offset = offsets?.[i] ?? i;
+        const rowOffset = Math.floor(offset / resultRange.width), columnOffset = offset % resultRange.width;
+        operation();
+        const matches = criteria.every(item => {
+          const value = cellValue(correspondingAddress(item.range, rowOffset, columnOffset), depth + 1, true);
+          return matchesCriterion(value, item.criterion);
+        });
+        if (!matches) continue;
+        if (countsOnly) {
           count += 1;
-          total += resultValue.value;
+          continue;
         }
+        const resultValue = cellValue(correspondingAddress(resultRange, rowOffset, columnOffset), depth + 1, true);
+        if (resultValue.type === "error") return resultValue;
+        if (resultValue.type !== "number") continue;
+        count += 1;
+        total += resultValue.value;
       }
       if (name === "COUNTIFS") return number(count);
       if (name === "AVERAGEIFS") return count === 0 ? error("#DIV/0!") : finite(total / count);

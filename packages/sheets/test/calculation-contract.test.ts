@@ -48,3 +48,17 @@ test("array outputs belong to the anchor even when the producer wrote cached cel
   const dynamic = createSpreadsheet().editFormula("A1","SEQUENCE(3)");
   expect(inspectSpreadsheet(dynamic, "1", "A2:A3").cells.map(c => c.value)).toEqual([2,3]);
 });
+
+test("multi-criteria aggregates align whole columns and include result-only rows", () => {
+  const a = imported(`<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><v>5</v></c></row>
+    <row r="4"><c r="B4"><v>2</v></c><c r="C4"><v>7</v></c></row>
+    <row r="8"><c r="C8"><v>4</v></c></row>
+    <row r="1048576"><c r="A1048576"><v>1</v></c><c r="B1048576"><v>2</v></c><c r="C1048576"><v>9</v></c></row>`);
+  for (const [formula, expected] of [
+    ["COUNTIFS(A:A,1,B:B,2)", "2"], ["SUMIFS(C:C,A:A,1,B:B,2)", "14"],
+    ["AVERAGEIFS(C:C,A:A,1,B:B,2)", "7"], ['COUNTIFS(A:A,"",B:B,"")', "1048573"],
+    ['SUMIFS(C:C,A:A,"",B:B,"")', "4"], ['SUMIFS(C:C,A:A,"",B:B,2)', "7"],
+    ["COUNTIFS(A2:A1048576,1,B2:B1048576,2)", "1"], ["AVERAGEIFS(C:C,A:A,77)", "#DIV/0!"],
+    ["COUNTIFS(A:A,1,B1:B2,2)", "#VALUE!"],
+  ] as const) expect(a.editFormula("D1", formula).calculation.displayText("D1")).toBe(expected);
+});
