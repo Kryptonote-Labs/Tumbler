@@ -1,4 +1,4 @@
-import { decodeSlideBytes } from './base64.ts';
+import { pictureData } from './picture-data.ts';
 import { multiply, shapeMatrix } from './geometry.ts';
 import { evaluateGeometry, nativePresetGeometry, resizeDrawingGeometry } from './drawing-geometry.ts';
 import { shapePath } from './authoring-objects.ts';
@@ -51,6 +51,8 @@ export function moveNativeObject(
     throw new RangeError('Rotation must be finite.');
   const transform = {
     ...object.transform,
+    flipH: command.flipH ?? object.transform.flipH,
+    flipV: command.flipV ?? object.transform.flipV,
     x: Math.round(command.x * 9525) / 9525,
     y: Math.round(command.y * 9525) / 9525,
     width: Math.round(command.width * 9525) / 9525,
@@ -189,15 +191,7 @@ export function insertNativeObject(
     ...bounds,
   });
   if (input.kind === 'image') {
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(input.data) || input.data.length % 4)
-      throw new TypeError('Image data must be base64.');
-    const bytes = decodeSlideBytes(input.data);
-    if (
-      input.contentType === 'image/png'
-        ? ![137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)
-        : !(bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)
-    )
-      throw new TypeError('Image bytes do not match the content type.');
+    const bytes = pictureData(input);
     result = { ...result, image: { bytes, contentType: input.contentType, crop: [0, 0, 0, 0] } };
   }
   if (input.kind === 'table') {

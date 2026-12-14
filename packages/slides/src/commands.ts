@@ -206,7 +206,7 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
           .object({
             kind: z.literal("image"),
             data: z.string(),
-            contentType: z.enum(["image/png", "image/jpeg"]),
+            contentType: z.enum(["image/png", "image/jpeg", "image/gif"]),
           })
           .strict(),
         z
@@ -226,8 +226,9 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
     highlighter: z.boolean().optional(),
   }).strict(),
   z.object({ name: z.literal('set-link'), ...target, href: z.string(), start: z.number().int().nonnegative().optional(), end: z.number().int().nonnegative().optional(), cell }).strict(),
+  z.object({ name: z.literal('rename-object'), ...target, value: z.string().trim().min(1) }).strict(),
   z.object({ name: z.literal('set-alt-text'), ...target, alt: z.string() }).strict(),
-  z.object({ name: z.literal('replace-picture'), ...target, data: z.string(), contentType: z.enum(['image/png', 'image/jpeg']) }).strict(),
+  z.object({ name: z.literal('replace-picture'), ...target, data: z.string(), contentType: z.enum(['image/png', 'image/jpeg', 'image/gif']) }).strict(),
   z.object({ name: z.literal("delete-object"), ...target }).strict(),
   z.object({ name: z.literal("duplicate-object"), ...target }).strict(),
   z
@@ -254,6 +255,8 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
       ...target,
       ...bounds.shape,
       rotation: number.optional(),
+      flipH: z.boolean().optional(),
+      flipV: z.boolean().optional(),
     })
     .strict(),
   z
@@ -372,6 +375,7 @@ export function applyPresentationCommand(
     case "insert-ink":
       return insertPresentationInk(artifact, command);
     case 'set-link':
+    case 'rename-object':
     case 'set-alt-text':
     case 'replace-picture':
       return authorMetadata(artifact, command);

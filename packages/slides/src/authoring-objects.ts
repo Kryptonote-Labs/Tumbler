@@ -1,5 +1,5 @@
 import { pastePresentationObject } from "./clipboard.ts";
-import { decodeSlideBytes } from './base64.ts';
+import { pictureData } from './picture-data.ts';
 import { removedReferences, removeContent } from "./authoring-removal.ts";
 import { authorSlideAnimation, duplicateEntrances } from './animation-authoring.ts';
 import { beginLosslessXmlEdit } from "@tumblerjs/ooxml";
@@ -112,17 +112,9 @@ export function insertObject(
       `<a:gd name="adj" fmla="val ${Math.round(Math.min(.5, input.cornerRadius / Math.min(bounds.width, bounds.height)) * 100000)}"/>`;
     markup = `<p:sp ${ns}><p:nvSpPr><p:cNvPr id="${id}" name="${input.geometry || path ? "Shape" : "Text Box"} ${id}"/><p:cNvSpPr${input.geometry || path ? "" : ' txBox="1"'}/><p:nvPr/></p:nvSpPr><p:spPr>${transform}${path ? customGeometryXml(path) : `<a:prstGeom prst="${input.geometry ?? "rect"}"><a:avLst>${adjustment}</a:avLst></a:prstGeom>`}${color(input.fill ?? ((input.geometry && input.geometry !== "line") || path ? "#4472C4" : "none"))}<a:ln>${color(input.stroke ?? (input.geometry === "line" ? "#4472C4" : "none"))}</a:ln></p:spPr><p:txBody>${textBody(input)}</p:txBody></p:sp>`;
   } else if (input.kind === "image") {
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(input.data) || input.data.length % 4)
-      throw new TypeError("Image data must be base64.");
-    const bytes = decodeSlideBytes(input.data);
-    if (
-      input.contentType === "image/png"
-        ? ![137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => bytes[i] === b)
-        : !(bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)
-    )
-      throw new TypeError("Image bytes do not match the content type.");
+    const bytes = pictureData(input);
     let n = 1;
-    const ext = input.contentType === "image/png" ? "png" : "jpg";
+    const ext = input.contentType === "image/png" ? "png" : input.contentType === "image/gif" ? "gif" : "jpg";
     while (artifact.document.package.getPart(`/ppt/media/image${n}.${ext}`)) n++;
     const part = `/ppt/media/image${n}.${ext}`,
       rid = `rIdImage${id}_${n}`;

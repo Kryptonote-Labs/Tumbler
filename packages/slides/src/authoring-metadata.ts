@@ -1,4 +1,4 @@
-import { decodeSlideBytes } from './base64.ts';
+import { pictureData } from './picture-data.ts';
 import { beginLosslessXmlEdit, type LosslessXmlElement } from '@tumblerjs/ooxml';
 import { beginPackageTransaction } from '@tumblerjs/opc';
 import { openPresentationArtifact, type PresentationArtifact } from './artifact.ts';
@@ -7,7 +7,7 @@ import { children, editable, raw } from './authoring-slides.ts';
 import { A, R, xml } from './authoring-xml.ts';
 import type { PresentationCommand } from './commands.ts';
 import type { SlideText } from './model.ts';
-type Metadata = Extract<PresentationCommand, { name: 'set-link' | 'set-alt-text' | 'replace-picture' }>;
+type Metadata = Extract<PresentationCommand, { name: 'set-link' | 'rename-object' | 'set-alt-text' | 'replace-picture' }>;
 const descendants = (e: LosslessXmlElement): LosslessXmlElement[] => children(e).flatMap(c => [c, ...descendants(c)]);
 
 /** Split linked runs at range boundaries, preserving every other run property. */
@@ -50,11 +50,13 @@ export function authorMetadata(artifact: PresentationArtifact, command: Metadata
     tx.addRelationship(slide.part, external ? { id, type: `${r}/${type}`, target, targetMode: 'External' } : { id, type: `${r}/${type}`, target });
     return id;
   }
-  if (command.name === 'set-alt-text') {
+  if (command.name === 'set-alt-text' || command.name === 'rename-object') {
     if (!nv) throw new Error('Object metadata is missing.');
-    const attr = nv.attributes.find(a => a.localName === 'descr');
-    if (attr) edit.setAttribute(attr, command.alt);
-    else edit.insertAttribute(nv, 'descr', command.alt);
+    const [name, value] = command.name === 'rename-object'
+      ? ['name', command.value] as const : ['descr', command.alt] as const;
+    const attr = nv.attributes.find(a => !a.namespaceUri && a.localName === name);
+    if (attr) edit.setAttribute(attr, value);
+    else edit.insertAttribute(nv, name, value);
   } else if (command.name === 'replace-picture') {
     if (object.kind !== 'picture') throw new Error('Select a picture.');
     const blip = all.find(e => e.localName === 'blip');
@@ -63,7 +65,7 @@ export function authorMetadata(artifact: PresentationArtifact, command: Metadata
     let n = 1; const pkg = artifact.document.package;
     while (pkg.getPart(`/ppt/media/replacement${n}.bin`)) n++;
     const part = `/ppt/media/replacement${n}.bin`;
-    tx.addPart(part, command.contentType, decodeSlideBytes(command.data));
+    tx.addPart(part, command.contentType, pictureData(command));
     edit.setAttribute(attr, relation('image', part));
   } else {
     const markup = command.href ? `<a:hlinkClick xmlns:a="${a}" xmlns:r="${r}" r:id="${relation('hyperlink', command.href, true)}"/>` : '';
