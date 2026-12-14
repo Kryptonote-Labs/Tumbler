@@ -10,6 +10,7 @@ interface AdvanceOptions {
   slide: PresentationSlide;
   step: number;
   playing: boolean;
+  paused?: boolean;
   editable: boolean;
   transitionRemaining: () => number;
   onadvance?: (() => void) | undefined;
@@ -18,24 +19,33 @@ interface AdvanceOptions {
 export function presentationAdvance(node: SVGSVGElement, initial: AdvanceOptions) {
   const view = node.ownerDocument.defaultView!;
   let timer = 0, identity = '', callback: (() => void) | undefined;
+  let paused = false, deadline = 0, remaining: number | undefined;
   function stop() { view.clearTimeout(timer); }
+  function tick() {
+    const delay = deadline - view.performance.now();
+    if (delay > 0) timer = view.setTimeout(tick, Math.min(delay, 2147483647));
+    else {
+      remaining = undefined;
+      callback?.();
+    }
+  }
   function update(options: AdvanceOptions) {
     callback = options.onadvance;
     const key = options.playing && !options.editable && callback
       ? `${options.slide.part}:${options.step}:${options.slide.transition?.advanceAfter}:${JSON.stringify(options.slide.animations)}` : '';
-    if (key === identity) return;
-    identity = key;
+    const pause = options.paused ?? false;
+    if (key === identity && paused === pause) return;
     stop();
-    if (!key) return;
-    const delay = presentationAdvanceDelay(options.slide, options.step, options.transitionRemaining());
-    if (delay === undefined) return;
-    const deadline = view.performance.now() + delay;
-    function tick() {
-      const remaining = deadline - view.performance.now();
-      if (remaining > 0) timer = view.setTimeout(tick, Math.min(remaining, 2147483647));
-      else callback?.();
+    if (key !== identity) {
+      remaining = key ? presentationAdvanceDelay(options.slide, options.step, options.transitionRemaining()) : undefined;
+      identity = key;
+    } else if (pause && remaining !== undefined) {
+      remaining = Math.max(0, deadline - view.performance.now());
     }
-    timer = view.setTimeout(tick, Math.min(delay, 2147483647));
+    paused = pause;
+    if (paused || remaining === undefined) return;
+    deadline = view.performance.now() + remaining;
+    timer = view.setTimeout(tick, Math.min(remaining, 2147483647));
   }
   update(initial);
   return { update, destroy: stop };

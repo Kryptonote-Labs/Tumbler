@@ -68,6 +68,7 @@
     slide,
     thumbnail = false,
     playing: controlledPlaying,
+    pauseAdvance = false,
     stage: fullStage = false,
     toolbar = true,
     onselectionchange,
@@ -103,6 +104,8 @@
     thumbnail?: boolean;
     /** Play existing slide effects without showing playback controls. */
     playing?: boolean;
+    /** Suspend timed slide navigation without resetting the current animation step. */
+    pauseAdvance?: boolean;
     /** Render as a slideshow stage: edge to edge on black, with unselectable text. */
     stage?: boolean;
     /** Host decorations in slide coordinates, excluded from thumbnail views. */
@@ -915,6 +918,7 @@
         }}
         use:presentationAdvance={{
           slide, step: playbackStep, playing: playing && !thumbnail, editable,
+          paused: pauseAdvance,
           transitionRemaining: transitions.remaining,
           onadvance: onadvance ?? (onslide ? () => {
             const index = findVisibleSlideIndex(presentation.slides, presentation.slides.indexOf(slide) + 1);
