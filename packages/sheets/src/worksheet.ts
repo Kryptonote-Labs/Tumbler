@@ -1,3 +1,4 @@
+import type { SpreadsheetCalculationSnapshot } from "./calculation.ts";
 import { containsAddress, expandSharedFormulas, type FormulaGroup } from "./formula-groups.ts";
 import type { LosslessXmlElement } from "@tumblerjs/ooxml";
 import { OOXML_NAMESPACES, projectLosslessXml, LosslessXmlDocument } from "@tumblerjs/ooxml";
@@ -14,13 +15,14 @@ import {
 } from "./references.ts";
 import { readSharedStrings, richText, type SharedStringTable } from "./shared-strings.ts";
 import { formatSpreadsheetCellValue } from "./number-format.ts";
-import { readSpreadsheetStyles, type SpreadsheetCellFormat, type SpreadsheetStyles } from "./styles.ts";
+import { applySpreadsheetDifferentialFormats, readSpreadsheetStyles, type SpreadsheetCellFormat, type SpreadsheetStyles } from "./styles.ts";
 import { SpreadsheetError, type SpreadsheetSheet, type SpreadsheetWorkbook } from "./workbook.ts";
 import { parseSpreadsheetAutoFilter, readSpreadsheetTables, type SpreadsheetAutoFilter, type SpreadsheetTable } from "./tables.ts";
 import { readSpreadsheetHyperlinks, spreadsheetHyperlinkAt, type SpreadsheetHyperlink } from "./hyperlinks.ts";
 import { readSpreadsheetDrawing, type SpreadsheetDrawing } from "./drawings.ts";
 import {
   parseSpreadsheetConditionalFormatting,
+  SpreadsheetConditionalStyleProjection,
   type SpreadsheetConditionalFormatting,
 } from "./conditional-formatting.ts";
 
@@ -94,6 +96,7 @@ export class SpreadsheetWorksheet {
   readonly styles: SpreadsheetStyles;
   readonly defaultRowHeight: number;
   readonly defaultColumnWidth: number;
+  readonly #displayStyles?: WeakMap<SpreadsheetWorksheet | SpreadsheetCalculationSnapshot, SpreadsheetConditionalStyleProjection>;
   readonly #arrayRanges: readonly CellRange[];
   readonly #cells: ReadonlyMap<string, SpreadsheetCell>;
   readonly #rows: ReadonlyMap<number, SpreadsheetRow>;
@@ -135,6 +138,9 @@ export class SpreadsheetWorksheet {
     this.hyperlinks = Object.freeze([...input.hyperlinks]);
     this.drawing = input.drawing;
     this.conditionalFormatting = Object.freeze([...input.conditionalFormatting]);
+    if (this.conditionalFormatting.length && input.styles.differentialFormats.some(format => format.numberFormat)) {
+      this.#displayStyles = new WeakMap();
+    }
     this.styles = input.styles;
     this.defaultRowHeight = input.defaultRowHeight;
     this.defaultColumnWidth = input.defaultColumnWidth;
@@ -200,8 +206,17 @@ export class SpreadsheetWorksheet {
     return this.formatValue(reference, this.cell(reference)?.value, locale);
   }
 
-  formatValue(reference: string | CellAddress, value: SpreadsheetCellValue | undefined, locale = "en-US"): string {
-    const style = this.styles.resolve(this.effectiveStyleIndex(reference));
+  formatValue(reference: string | CellAddress, value: SpreadsheetCellValue | undefined, locale = "en-US", calculation?: SpreadsheetCalculationSnapshot): string {
+    let style = this.cellStyle(reference);
+    if (this.#displayStyles && value?.type === "number") {
+      const key = calculation ?? this;
+      let projection = this.#displayStyles.get(key);
+      if (!projection) {
+        projection = new SpreadsheetConditionalStyleProjection(this, calculation);
+        this.#displayStyles.set(key, projection);
+      }
+      style = applySpreadsheetDifferentialFormats(style, projection.formats(reference));
+    }
     return formatSpreadsheetCellValue(value, {
       numberFormatId: style.numberFormatId,
       ...(style.numberFormatCode === undefined ? {} : { numberFormatCode: style.numberFormatCode }),
