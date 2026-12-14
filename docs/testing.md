@@ -76,6 +76,37 @@ diagnostics, malformed input, whole-grid ranges without materialization, no-op
 package preservation, and the Svelte CSS projection contract.
 
 
+## Document compatibility in pull requests
+
+The Compatibility workflow checks the PR head. Its comment links each check to
+the corresponding job. A passing row means the named checks ran successfully.
+Skipped steps and missing results appear as unverified. The fixture sets cover
+specific behaviours and do not predict fidelity for arbitrary files.
+
+- DOCX uses Word qualification, including the Open XML SDK and LibreOffice Writer.
+- XLSX uses the SDK and LibreOffice Calc. The seven workbooks cover edits,
+  recalculation, cross-sheet references, tables and chart data.
+- PPTX uses the SDK and LibreOffice Impress. Four original decks and four edited
+  copies must reopen with the expected slide order, titles, title geometry,
+  notes, table contents, embedded picture and chart data. These checks cover
+  document structure and content. They do not compare rendered slides.
+- PDF compares native rendering with PDFium and checks rejection of malformed files.
+- InkML uses the W3C schemas and checks native DOCX embedding with the SDK.
+
+To reproduce the Impress and PDF checks with LibreOffice and Python available,
+run these commands from the repository root.
+
+```sh
+work=$(mktemp -d)
+bun run compatibility:presentations -- "$work/input" --with-edits
+mkdir "$work/output"
+libreoffice "-env:UserInstallation=file://$work/profile" --headless --convert-to pptx --outdir "$work/output" "$work/input"/*.pptx
+bun scripts/check-presentation-roundtrip.ts "$work/input" "$work/output"
+python3 -m venv "$work/venv"
+"$work/venv/bin/pip" install pypdfium2==5.15.2
+PDF_PYTHON="$work/venv/bin/python" bun run compatibility:pdf -- packages/pdf/test/fixtures "$work/pdf"
+```
+
 ## Executable Word compatibility
 
 `bun run compatibility:word -- --require-openxml --require-libreoffice` produces
@@ -86,8 +117,7 @@ and evidence are reported separately and cannot qualify an entire topic alone.
 
 PR CI checks Strict and Transitional DOCX scenarios, untouched package payloads,
 Open XML SDK validity, and semantic assertions after LibreOffice Writer round
-trips. LibreOffice satisfies the current interoperability reference. Reference
-layout remains untested. A separate trusted workflow updates a compact PR table
+trips. LibreOffice satisfies the current interoperability reference. Selected layout checks use pinned reference PDFs. A separate trusted workflow updates a compact PR table
 with base deltas, and reports contract changes separately from behaviour changes.
 
 See the [Word compatibility contract](../tools/word-compatibility/README.md) for

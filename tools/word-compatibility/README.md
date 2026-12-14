@@ -92,22 +92,20 @@ The existing fixtures are synthetic and contain no customer files or Office asse
 
 ## CI and PR comments
 
-`word-compatibility.yml` runs when Word, shared document infrastructure, the UI,
-validation tools or their configuration changes. It runs head and base in separate
-Ubuntu jobs with the same Bun and .NET versions, requires SDK and LibreOffice,
-and retains reports even when evidence fails. A low score alone does not fail CI.
+`compatibility.yml` runs on pull requests and pushes to main. Word qualification
+runs head and base in separate jobs. Head requires SDK and Writer evidence and
+the supported editing probes. The broader task benchmark includes known gaps.
+The detailed standards breakdown stays in the downloadable reports.
 
-`word-compatibility-comment.yml` updates one compact table on the PR after the
-run finishes. It reads validated numeric/status data from artifacts and executes
-only default-branch code with the comment token. Fork code never executes with
-that token. Stale heads and older runs do not replace newer results. Failed runs
-without reports replace stale success with an unavailable-result notice.
+`compatibility-comment.yml` updates one [multi-format PR summary](../../docs/testing.md#document-compatibility-in-pull-requests).
+It reads job and step conclusions from GitHub and validates the Word summaries
+against the current commits. Only default-branch code runs with the comment
+token. Stale heads and older runs cannot replace newer results.
 
 The commenting workflow becomes active after it reaches the default branch.
-The first base without this report schema has no comparison. Later runs compare
-unchanged requirement definitions, show gained/lost verification, and list added,
-removed or changed requirements. A changed denominator or acceptance criterion
-shows `scope changed` instead of a misleading percentage delta.
+Word comparisons count gains and losses only for unchanged definitions.
+Changed definitions and additions or removals are reported as scope changes.
+A missing base report leaves the head checks visible without a comparison.
 
 Requirement definitions have individual SHA-256 hashes and the whole contract
 has a hash. The standards lock separately verifies inventory hashes and counts;

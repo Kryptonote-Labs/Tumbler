@@ -1,12 +1,12 @@
-name: Word compatibility comment
+name: Compatibility comment
 
 on:
   workflow_run:
-    workflows: [Word compatibility]
+    workflows: [Compatibility]
     types: [completed]
 
 concurrency:
-  group: word-comment-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  group: compatibility-comment-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 permissions:

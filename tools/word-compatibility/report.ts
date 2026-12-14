@@ -1,8 +1,23 @@
-import { formatComment, commentData } from './summary.ts';
 import type { CompatibilityReport, Counts } from './model.ts';
 export function percentage(value: Counts): string { return value.percent === null ? 'n/a' : `${value.percent.toFixed(4)}%`; }
+function breakdown(title: string, overall: Counts, groups: Record<string, Counts>) {
+  return [
+    `## ${title}`, '',
+    '| Area | Verified | Total | Coverage | Failed | Blocked | Untested |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...Object.entries({ overall, ...groups }).map(([area, value]) =>
+      `| ${area} | ${value.verified} | ${value.total} | ${percentage(value)} | ${value.failed} | ${value.blocked} | ${value.untested} |`),
+    '',
+  ];
+}
+
 export function markdown(report: CompatibilityReport): string {
-  return [formatComment(commentData(report)), '', `Narrow executable requirements: ${report.requirementCounts.verified}/${report.requirementCounts.total} verified. These do not replace the standards denominator.`, '', '## Requirements', '',
+  return [
+    '# Word compatibility', '',
+    ...(report.everyday ? breakdown('Everyday tasks', report.everyday.overall, report.everyday.categories) : []),
+    ...breakdown('Standards coverage', report.overall, report.dimensions),
+    `Requirements link to ${report.inventory.mapped} of ${report.inventory.total} topics. Coverage counts verified topic and dimension pairs. Unresolved topics remain in the total.`, '',
+    `${report.requirementCounts.verified} of ${report.requirementCounts.total} individual requirements verified.`, '', '## Requirements', '',
     '| ID | Dimension | Status | Acceptance criteria |', '| --- | --- | --- | --- |',
     ...report.requirements.map(item => `| ${item.id} | ${item.dimension} | ${item.status} | ${cell(item.criteria)} |`), '',
     '## Evidence', '', '| Scenario | Oracle | Result | Details |', '| --- | --- | --- | --- |',
