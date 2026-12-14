@@ -615,3 +615,9 @@ the actual word rectangle in viewport coordinates, including zoom and transforms
 Hosts own the corrections UI, checking, source validation, permissions and document
 commands. Close transient UI when its source changes or the viewport moves, and
 use `restoreSelection()` to return the caret after applying a correction.
+
+### Printing presentations
+
+`PresentationPrintView` includes hidden slides by default. Use
+`<PresentationPrintView {presentation} includeHidden={false} />` to print only
+visible slides. Check for an empty selection before opening the print dialog.

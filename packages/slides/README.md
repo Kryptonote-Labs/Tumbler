@@ -346,8 +346,12 @@ without replacing text or merged geometry. Padding and border widths use CSS pix
 canvas painter as the headless renderer. Hosts supply a vector PDF canvas backend,
 font registration, image decoding and SVG path construction. For example Skia's
 `PDFDocument` embeds fonts and retains selectable text, paths and images. Pages
-use slide dimensions converted from CSS pixels to points at 96 dpi. All slides,
-including hidden slides, are exported in document order.
+use slide dimensions converted from CSS pixels to points at 96 dpi. By default,
+all slides are exported in document order. Set `includeHidden: false` to omit
+hidden slides. An all-hidden deck then raises an error before opening a PDF page.
+Use `presentationOutputSlides(document, false)` to prepare only the visible
+slides’ images. Pass the original document to the renderer to retain slide numbers
+and theme bindings.
 
 This shares the canvas painter's limitations: font substitution can change line
 breaks, and it does not guarantee fidelity for unsupported Office effects,

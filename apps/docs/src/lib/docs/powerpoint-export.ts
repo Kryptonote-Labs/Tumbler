@@ -31,7 +31,7 @@ export const powerpointExportDoc: Doc = {
         'image decoding;',
         'a way to turn SVG path strings into paths.',
       ] },
-      { kind: 'text', text: 'Every slide is exported in order, including hidden ones. Page size is the slide size, converted from CSS pixels to points at 96 dpi. With a vector backend, text stays selectable.' },
+      { kind: 'text', text: 'By default, all slides are exported in order. Set `includeHidden: false` to export visible slides only. At least one slide must then be visible. Page size is the slide size, converted from CSS pixels to points at 96 dpi. With a vector backend, text stays selectable.' },
       { kind: 'note', text: 'Unsupported effects, substituted fonts, SmartArt and animations can look different from PowerPoint. This function exports presentations only, not Word documents or spreadsheets.' },
       { kind: 'link', href: '/docs/powerpoint-support', label: 'PowerPoint compatibility' },
     ] },

@@ -26,3 +26,31 @@ test('PDF export retains hidden slides, physical page size and vector geometry',
   expect(document.pages.map((page) => page.mediaBox)).toEqual([[0, 0, 720, 540], [0, 0, 720, 540]]);
   expect(new PdfInterpreter(document).page(0).elements.some((element) => element.kind === 'path')).toBe(true);
 });
+
+test('visible-only PDF omits hidden pages without changing the editable deck', () => {
+  let deck = createPresentation();
+  const slideId = deck.document.slides[0]!.id;
+  deck = applyPresentationCommand(deck, {
+    name: 'insert-object', slideId,
+    bounds: { x: 100, y: 100, width: 400, height: 300 },
+    object: { kind: 'shape', geometry: 'rect', text: 'Private' },
+  });
+  deck = applyPresentationCommand(deck, { name: 'insert-slide', index: 1 });
+  deck = applyPresentationCommand(deck, { name: 'set-slide-hidden', slideId, hidden: true });
+  function exportVisible() {
+    const pdf = new PDFDocument();
+    return exportPresentationPdf<Path2D, never>(deck.document, {
+      beginPage: (width, height) => pdf.beginPage(width, height) as SKRSContext2D,
+      endPage: () => pdf.endPage(),
+      close: () => pdf.close(),
+    }, { path: path => new Path2D(path), includeHidden: false });
+  }
+  const document = openPdfDocument(exportVisible());
+  expect(document.pages).toHaveLength(1);
+  expect(new PdfInterpreter(document).page(0).elements.some(element => element.kind === 'glyph')).toBe(false);
+  expect(deck.document.slides).toHaveLength(2);
+  deck = applyPresentationCommand(deck, {
+    name: 'set-slide-hidden', slideId: deck.document.slides[1]!.id, hidden: true,
+  });
+  expect(exportVisible).toThrow('No visible slides');
+});
