@@ -1153,6 +1153,10 @@
               )
             : object.matrix}
           {@const selectable = editable && object.layer === "slide"}
+          {@const focusShapeLink = !editable && object.hyperlink && !object.text?.paragraphs.some(
+            paragraph => paragraph.runs.some(run => run.hyperlink &&
+              run.hyperlink.href === object.hyperlink?.href && run.hyperlink.slidePart === object.hyperlink?.slidePart)
+          )}
           {@const pathHit = selectable && editing !== object.key && object.kind === "shape" &&
             object.geometry !== "rect" && !!object.drawingGeometry?.paths.length}
           {@const label = object.alt || (object.text && slideTextValue(object).trim().slice(0, 100)) || object.name}
@@ -1160,9 +1164,9 @@
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
           <g
             transform={`matrix(${matrix.join(" ")})`}
-            role={selectable ? "button" : !editable && object.hyperlink ? "link" : "group"}
+            role={selectable ? "button" : focusShapeLink ? "link" : "group"}
             pointer-events={editable && !selectable ? "none" : undefined}
-            tabindex={(selectable && editing !== object.key) || (!editable && object.hyperlink) ? 0 : undefined}
+            tabindex={(selectable && editing !== object.key) || focusShapeLink ? 0 : undefined}
             aria-label={selectable || !editable ? label : object.alt}
             data-slide-object={object.key}
             data-object-width={w}
