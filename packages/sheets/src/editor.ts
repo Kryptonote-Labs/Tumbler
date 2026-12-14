@@ -6,7 +6,7 @@ import {
   type LosslessXmlNode,
 } from "@tumblerjs/ooxml";
 import { collectConstraints, validateConditions } from "./constraints.ts";
-import { parseFormula, type FormulaCondition } from "@tumblerjs/formulas";
+import { nativeExcelFormula, type FormulaCondition } from "@tumblerjs/formulas";
 import { beginPackageTransaction, type PackageTransaction, type OpcPackage, type PartName } from "@tumblerjs/opc";
 import { formatCellRange, formatCellReference, parseCellReference, type CellAddress, type CellRange } from "./references.ts";
 import { openWorksheet, type SpreadsheetCellValue } from "./worksheet.ts";
@@ -67,10 +67,10 @@ export class SpreadsheetEditor {
     this.#assertActive();
     if (!this.workbook.sheets.includes(sheet)) throw new TypeError("The sheet does not belong to this workbook.");
     if (formula.length > MAX_FORMULA_LENGTH) throw new RangeError(`Spreadsheet formulas cannot exceed ${MAX_FORMULA_LENGTH} characters.`);
-    parseFormula(formula);
+    const stored = nativeExcelFormula(formula);
     const address = typeof reference === "string" ? parseCellReference(reference) : parseCellReference(formatCellReference(reference));
     const normalized = formatCellReference(address);
-    this.#edits.set(`${sheet.partName.equivalenceKey}\0${normalized}`, { kind: "formula", sheet, address, formula });
+    this.#edits.set(`${sheet.partName.equivalenceKey}\0${normalized}`, { kind: "formula", sheet, address, formula: stored });
     return this;
   }
 

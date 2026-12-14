@@ -22,6 +22,12 @@ import { parseFormula } from "@tumblerjs/formulas";
 const formula = parseFormula("SUM(B5:B7)");
 ```
 
+Use `nativeExcelFormula(source)` to validate an expression and encode modern
+function names and local bindings for XLSX. Sheet editors do this on write.
+`SpreadsheetCell.formula` retains stored spelling. Use `displayExcelFormula(source)`
+to present recognized names without storage prefixes in an editor. Both APIs
+take expressions without a leading equals sign.
+
 The bounded evaluator supports ordinary A1 references and ranges across sheets,
 operators, core aggregates, conditional and multi-criteria aggregates, practical
 math/statistics/text functions, deterministic dates, and scalar lookup families.
