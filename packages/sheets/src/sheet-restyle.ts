@@ -1,3 +1,4 @@
+import { assertSheetPermission } from "./constraints.ts";
 import { beginLosslessXmlEdit, parseLosslessXml, type LosslessXmlDocument, type LosslessXmlElement } from "@tumblerjs/ooxml";
 import { beginPackageTransaction, type OpcPackage } from "@tumblerjs/opc";
 import { EXCEL_MAX_COLUMNS, EXCEL_MAX_ROWS, formatCellReference, parseCellRange, type CellAddress, type CellRange } from "./references.ts";
@@ -22,6 +23,7 @@ export function restyleSpreadsheetRange(
   transform: SpreadsheetStyleTransform,
 ): OpcPackage {
   const worksheet = openWorksheet(workbook, sheet);
+  assertSheetPermission(worksheet, "formatCells");
   const planner = new SpreadsheetStylePlanner(workbook, worksheet.styles);
   const height=range.end.row-range.start.row+1, width=range.end.column-range.start.column+1;
   const cellsCost=height*width;
@@ -47,6 +49,7 @@ export function restyleSpreadsheetCells(
   items: readonly { readonly address: CellAddress; readonly baseIndex: number; readonly transform: SpreadsheetStyleTransform }[],
 ): OpcPackage {
   const worksheet = openWorksheet(workbook, sheet);
+  assertSheetPermission(worksheet, "formatCells");
   const planner = new SpreadsheetStylePlanner(workbook, worksheet.styles);
   return commitCellEdits(workbook, worksheet, planner, items.map((item) => ({
     address: item.address,

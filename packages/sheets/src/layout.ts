@@ -1,3 +1,4 @@
+import { assertSheetPermission } from "./constraints.ts";
 import { z } from 'zod';
 import { beginLosslessXmlEdit, type LosslessXmlElement } from '@tumblerjs/ooxml';
 import { beginPackageTransaction } from '@tumblerjs/opc';
@@ -28,6 +29,11 @@ export function applySpreadsheetLayoutCommand(artifact: SpreadsheetArtifact, inp
   const sheet = artifact.workbook.sheets.find(s => String(s.sheetId) === command.sheetId) ?? artifact.workbook.sheet(command.sheetId);
   if (!sheet) throw new Error('Worksheet does not exist.');
   const selected = artifact.selectSheet(sheet.sheetId), document = selected.worksheet.document;
+  if (command.name !== "freeze-panes") {
+    const permission = command.name === "set-column-width" ? "formatColumns"
+      : command.name === "set-row-height" ? "formatRows" : "formatCells";
+    assertSheetPermission(selected.worksheet, permission);
+  }
   const root = document.root, ns = root.namespaceUri, prefix = root.prefix ? `${root.prefix}:` : '';
   const editor = beginLosslessXmlEdit(document);
   const children = (element: LosslessXmlElement, name?: string) => element.children.filter((n): n is LosslessXmlElement => n.kind === 'element' && n.namespaceUri === ns && (!name || n.localName === name));

@@ -161,3 +161,12 @@ SUM, COUNTBLANK, COUNTIF, SUMIF and related aggregates can scan sparse reference
 without allocating their empty tails. Functions requiring actual arrays remain
 subject to calculation budgets. Shared formulas are expanded in the read model.
 Legacy array results retain their declared extent and reject partial writes.
+
+### Workbook constraints
+
+Cell edits enforce sheet locks and evaluate enabled standard data-validation
+rules against the complete proposed workbook before publishing it. A failed
+or unevaluable rule rejects the transaction. Headless callers have no interactive
+warning override. Date and time rules compare serial values. Worksheet protection
+is an editing constraint, separate from access control. Structural commands honor
+workbook structure protection and sheet insertion and deletion flags.

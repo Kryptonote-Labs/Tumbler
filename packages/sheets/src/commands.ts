@@ -1,3 +1,4 @@
+import { assertWorkbookStructure } from "./constraints.ts";
 import { spreadsheetFormatPainterSample } from './format-painter.ts';
 import { spreadsheetDrawingObjectId, spreadsheetDrawingBounds } from './drawings.ts';
 import { spreadsheetDrawingCommand, isSpreadsheetDrawingCommand, applySpreadsheetDrawingCommand } from './drawing-commands.ts';
@@ -77,6 +78,9 @@ export function applySpreadsheetCommand(artifact: SpreadsheetArtifact, input: Sp
     }
     flush();
     return current;
+  }
+  if (["add-sheet", "delete-sheet", "move-sheet", "rename-sheet", "set-sheet-state"].includes(command.name)) {
+    assertWorkbookStructure(artifact.workbook);
   }
   if (isSpreadsheetDrawingCommand(command)) return applySpreadsheetDrawingCommand(artifact, command);
   if (command.name === 'insert-rows' || command.name === 'delete-rows' || command.name === 'insert-columns' || command.name === 'delete-columns') return applySpreadsheetStructureCommand(artifact, command);
