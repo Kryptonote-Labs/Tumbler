@@ -168,6 +168,7 @@ export type {
   SpreadsheetRow,
 } from "./worksheet.ts";
 
+export { findSpreadsheetCells } from "./interaction.ts";
 export { createSpreadsheet, applySpreadsheetCommand, inspectSpreadsheet, spreadsheetCommand } from "./commands.ts";
 export type { SpreadsheetCommand } from "./commands.ts";
 export { createSpreadsheetNativeArchive, openSpreadsheetNativeArchive, encodeSpreadsheetNativeArchive, decodeSpreadsheetNativeArchive, isSpreadsheetNativeArchive } from "./native.ts";

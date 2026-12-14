@@ -13,39 +13,49 @@ export function findTextMatches(
   query: string,
   options: TextSearchOptions = {},
 ): TextMatch[] {
-  if (!query || !query.isWellFormed() || /[\n\r\uFFFC]/u.test(query)) return [];
-  const offsets = new Map<number, number>();
-  let normalized = '';
-  for (const segment of new Intl.Segmenter('und', { granularity: 'grapheme' }).segment(value)) {
-    offsets.set(normalized.length, segment.index);
-    normalized += segment.segment.normalize('NFC');
-  }
-  offsets.set(normalized.length, value.length);
+  return createTextMatcher(query, options)(value);
+}
+
+/** Compile one literal search for use across many document fragments. */
+export function createTextMatcher(query: string, options: TextSearchOptions = {}): (value: string) => TextMatch[] {
+  if (!query || !query.isWellFormed() || /[\n\r\uFFFC]/u.test(query)) return () => [];
   query = query.normalize('NFC');
-  const words = options.wholeWord ? new Set<number>([normalized.length]) : undefined;
-  if (words)
-    for (const segment of new Intl.Segmenter(options.locale ?? 'und', {
-      granularity: 'word',
-    }).segment(normalized)) {
-      words.add(segment.index);
-      words.add(segment.index + segment.segment.length);
-    }
   const expression = new RegExp(
     query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
     options.matchCase ? 'gu' : 'giu',
   );
-  const matches: TextMatch[] = [];
-  for (const match of normalized.matchAll(expression)) {
-    const start = match.index,
-      end = start + match[0].length;
-    const originalStart = offsets.get(start),
-      originalEnd = offsets.get(end);
-    if (
-      originalStart !== undefined &&
-      originalEnd !== undefined &&
-      (!words || (words.has(start) && words.has(end)))
-    )
-      matches.push({ start: originalStart, end: originalEnd });
-  }
-  return matches;
+  const wordSegmenter = options.wholeWord ? new Intl.Segmenter(options.locale ?? 'und', { granularity: 'word' }) : undefined;
+  let graphemes: Intl.Segmenter | undefined;
+  return value => {
+    // Printable ASCII already uses one code unit per normalized grapheme.
+    let normalized = value;
+    let offsets: Map<number, number> | undefined;
+    if (/[^ -~]/.test(value)) {
+      graphemes ??= new Intl.Segmenter('und', { granularity: 'grapheme' });
+      offsets = new Map();
+      normalized = '';
+      for (const segment of graphemes.segment(value)) {
+        offsets.set(normalized.length, segment.index);
+        normalized += segment.segment.normalize('NFC');
+      }
+      offsets.set(normalized.length, value.length);
+    }
+    const matches: TextMatch[] = [];
+    let words: Set<number> | undefined;
+    for (const match of normalized.matchAll(expression)) {
+      const start = match.index, end = start + match[0].length;
+      const originalStart = offsets ? offsets.get(start) : start;
+      const originalEnd = offsets ? offsets.get(end) : end;
+      if (originalStart === undefined || originalEnd === undefined) continue;
+      if (wordSegmenter && !words) {
+        words = new Set([normalized.length]);
+        for (const segment of wordSegmenter.segment(normalized)) {
+          words.add(segment.index);
+          words.add(segment.index + segment.segment.length);
+        }
+      }
+      if (!words || (words.has(start) && words.has(end))) matches.push({ start: originalStart, end: originalEnd });
+    }
+    return matches;
+  };
 }

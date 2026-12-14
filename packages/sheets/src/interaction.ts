@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { findTextMatches } from '@tumblerjs/core';
+import { createTextMatcher, type TextSearchOptions } from '@tumblerjs/core';
+import { displayExcelFormula } from '@tumblerjs/formulas';
+import type { SpreadsheetWorksheet } from './worksheet.ts';
 import { beginLosslessXmlEdit } from '@tumblerjs/ooxml';
 import { beginPackageTransaction } from '@tumblerjs/opc';
 import { SpreadsheetArtifact } from './artifact.ts';
@@ -13,6 +15,25 @@ export const spreadsheetInteractionCommand = z.discriminatedUnion('name', [
   z.object({ name: z.literal('set-tab-color'), sheetId, color: z.string().regex(/^[0-9a-fA-F]{6}$/).nullable() }).strict(),
 ]);
 
+/** Match editable formula-bar source. Cached results and storage prefixes stay out of search. */
+export function* findSpreadsheetCells(
+  worksheet: SpreadsheetWorksheet,
+  query: string,
+  options: TextSearchOptions & { readonly reference?: string } = {},
+) {
+  if (!query) return;
+  const match = createTextMatcher(query, options);
+  const rows = options.reference ? [{ cells: [worksheet.cell(options.reference)] }] : worksheet.rows;
+  for (const row of rows) for (const cell of row.cells) {
+    if (!cell) continue;
+    const source = cell.formula !== undefined ? displayExcelFormula(cell.formula)
+      : cell.value.type === 'string' || cell.value.type === 'number' ? String(cell.value.value) : undefined;
+    if (source === undefined) continue;
+    const matches = match(source);
+    if (matches.length) yield { cell, source, matches };
+  }
+}
+
 /** Replace literal text and edit worksheet metadata without flattening unrelated package content. */
 export function applySpreadsheetInteractionCommand(artifact: SpreadsheetArtifact, input: z.infer<typeof spreadsheetInteractionCommand>): SpreadsheetArtifact {
   const command = spreadsheetInteractionCommand.parse(input);
@@ -21,13 +42,10 @@ export function applySpreadsheetInteractionCommand(artifact: SpreadsheetArtifact
   let saved = artifact.workbook.package;
   if (command.name === 'replace-text') {
     const selected = artifact.selectSheet(sheet.sheetId), editor = beginSpreadsheetEdit(artifact.workbook);
-    for (const row of selected.worksheet.rows) for (const cell of row.cells) {
-      if (command.reference && cell.reference !== command.reference) continue;
-      // Search editable source, never formatted numbers or calculated formula results.
-      const source = cell.formula ?? (cell.value.type === 'string' || cell.value.type === 'number' ? String(cell.value.value) : undefined);
-      if (source === undefined) continue;
-      const matches = findTextMatches(source, command.query, { matchCase: command.matchCase ?? false, wholeWord: command.wholeWord ?? false });
-      if (!matches.length) continue;
+    for (const { cell, source, matches } of findSpreadsheetCells(selected.worksheet, command.query, {
+      matchCase: command.matchCase ?? false, wholeWord: command.wholeWord ?? false,
+      ...(command.reference ? {reference: command.reference} : {}),
+    })) {
       let text = source;
       for (const match of matches.toReversed()) text = text.slice(0, match.start) + command.replacement + text.slice(match.end);
       if (cell.formula !== undefined) editor.setCellFormula(sheet, cell.reference, text);

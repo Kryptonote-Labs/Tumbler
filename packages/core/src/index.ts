@@ -49,7 +49,7 @@ export type {
   VerticalAlignment,
 } from "./formatting.ts";
 
-export { findTextMatches } from './search.ts';
+export { createTextMatcher, findTextMatches } from './search.ts';
 export type { TextMatch, TextSearchOptions } from './search.ts';
 
 export { textReplacement } from './text-replacement.ts';
