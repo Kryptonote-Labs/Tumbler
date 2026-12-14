@@ -4,39 +4,10 @@ import type { PresentationArtifact } from "./artifact.ts";
 import { appendToTree, deleteObject, objectTarget, slideTree } from "./authoring-objects.ts";
 import { children, editable, slideById } from "./authoring-slides.ts";
 import { commitXml, emu } from "./authoring-xml.ts";
-import { slideTextValue } from "./editing.ts";
-import type { SlideObject } from "./model.ts";
+import { layoutPlaceholders } from "./layout-placeholders.ts";
+import { LAYOUTS, type PresentationLayout, type Role, type Slot } from "./layout-slots.ts";
+export type { PresentationLayout } from "./layout-slots.ts";
 
-export type PresentationLayout = "blank" | "title" | "title-content" | "two-content";
-type Role = "ctrTitle" | "subTitle" | "title" | "body";
-interface Slot {
-  role: Role;
-  index?: number;
-  /** Bounds as fractions of the slide size. */
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-// Placement and type sizes follow the layouts of PowerPoint's default Office Theme.
-const title = { role: "title", x: 0.0688, y: 0.0532, width: 0.8625, height: 0.1933 } as const;
-const LAYOUTS: Record<PresentationLayout, readonly Slot[]> = {
-  blank: [],
-  title: [
-    { role: "ctrTitle", x: 0.125, y: 0.1637, width: 0.75, height: 0.3481 },
-    { role: "subTitle", index: 1, x: 0.125, y: 0.5252, width: 0.75, height: 0.2414 },
-  ],
-  "title-content": [
-    title,
-    { role: "body", index: 1, x: 0.0688, y: 0.2662, width: 0.8625, height: 0.6345 },
-  ],
-  "two-content": [
-    title,
-    { role: "body", index: 1, x: 0.0688, y: 0.2662, width: 0.425, height: 0.6345 },
-    { role: "body", index: 2, x: 0.5063, y: 0.2662, width: 0.425, height: 0.6345 },
-  ],
-};
 const bodyLevels = [2800, 2400, 2000, 1800, 1800]
   .map(
     (size, i) =>
@@ -73,31 +44,30 @@ export function applyPresentationLayout(
   const existing = slideById(artifact, slideId).objects.filter(
     (o) => o.layer === "slide" && o.placeholder && o.textEditable,
   );
-  const used = new Set<SlideObject>();
+  const { matches, preserve, remove } = layoutPlaceholders(existing, LAYOUTS[layout].map(slot => slot.role));
   let result = artifact;
-  for (const slot of LAYOUTS[layout]) {
+  for (const [index, slot] of LAYOUTS[layout].entries()) {
     const bounds = {
       x: width * slot.x,
       y: height * slot.y,
       width: width * slot.width,
       height: height * slot.height,
     };
-    const match = existing.find(
-      (o) => !used.has(o) && isTitle(o.placeholder!) === isTitle(slot.role),
-    );
+    const match = matches[index];
     if (match) {
-      used.add(match);
-      result = result.updateObject({
-        slideId,
-        objectKey: match.key,
-        ...bounds,
-      });
+      if (!preserve.has(match))
+        result = result.updateObject({ slideId, objectKey: match.key, ...bounds });
       result = restyle(result, slideId, match.key, slot);
     } else result = insertPlaceholder(result, slideId, slot, bounds);
   }
   for (const object of existing)
-    if (!used.has(object) && !slideTextValue(object))
+    if (remove.has(object))
       result = deleteObject(result, slideId, object.key);
+    else if ((preserve.has(object) || !matches.includes(object)) &&
+      object.transformElementId === undefined && object.movable) {
+      // The old layout may be the only source of these bounds.
+      result = result.updateObject({ slideId, objectKey: object.key, ...object.transform }, true);
+    }
   return attachAuthoredLayout(
     result,
     slideId,

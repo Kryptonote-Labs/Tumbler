@@ -57,7 +57,8 @@ export type NativeLayoutContext = {
   hasSecond: boolean;
   existing: readonly PresentationLayout[];
   titleInsertion: NativeSlideTemplate;
-  authored: Readonly<Record<PresentationLayout, NativeSlideTemplate>>;
+  /** Additional arrangements reuse these compiled placeholder styles. */
+  authored: Readonly<Record<'blank' | 'title' | 'title-content' | 'two-content', NativeSlideTemplate>>;
 };
 export type NativeSlide = NativeSlideTemplate & {
   insertion?: NativeSlideTemplate | undefined;

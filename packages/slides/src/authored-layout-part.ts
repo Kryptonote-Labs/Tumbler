@@ -1,3 +1,4 @@
+import { layoutTypes } from "./layout-slots.ts";
 import { beginPackageTransaction } from "@tumblerjs/opc";
 import { beginLosslessXmlEdit } from "@tumblerjs/ooxml";
 import type { PresentationArtifact } from "./artifact.ts";
@@ -27,8 +28,7 @@ export function attachAuthoredLayout(
   const masterPart = masterRel.targetPartName.value;
   const strict = artifact.document.conformance === "strict";
   const relNamespace = strict ? "http://purl.oclc.org/ooxml/officeDocument/relationships" : R;
-  const kinds = { blank: "blank", title: "title", "title-content": "obj", "two-content": "twoObj" };
-  let markup = `<p:sldLayout ${namespaces} type="${kinds[layout]}" preserve="1"><p:cSld name="${layout}"><p:spTree>${group}${objects}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+  let markup = `<p:sldLayout ${namespaces} type="${layoutTypes[layout]}" preserve="1"><p:cSld name="${layout}"><p:spTree>${group}${objects}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
   if (strict)
     markup = markup
       .replaceAll(P, "http://purl.oclc.org/ooxml/presentationml/main")

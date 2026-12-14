@@ -1,3 +1,4 @@
+import { layoutNames, layoutTypes } from "./layout-slots.ts";
 import { isDrawingPatternPreset } from '@tumblerjs/ooxml';
 import { readPresentationInk } from "./ink.ts";
 import { PresentationPackageState } from "./package-state.ts";
@@ -664,24 +665,14 @@ class Reader {
     const playback = readSlideTiming(slide.xml.root);
     for (const message of playback.warnings)
       context.diagnostics.push({ part: slide.part.name.value, message });
-    const layers: [PartSource | undefined, SlideObject["layer"]][] = [];
-    if (
-      attr(slide.xml.root, "showMasterSp") !== "0" &&
-      attr(slide.xml.root, "showMasterSp") !== "false"
-    ) {
-      if (
-        attr(layout?.xml.root, "showMasterSp") !== "0" &&
-        attr(layout?.xml.root, "showMasterSp") !== "false"
-      )
-        layers.push([master, "master"]);
-      layers.push([layout, "layout"]);
-    }
-    layers.push([slide, "slide"]);
-    const objects = layers.flatMap(([source, layer]) =>
-      source === undefined
-        ? []
-        : this.shapes(this.tree(source), source, layer, context, IDENTITY, 0),
-    );
+    const hideMaster = ["0", "false"].includes(attr(slide.xml.root, "showMasterSp") ?? "");
+    const inheritedObjects = [
+      ...(master && !["0", "false"].includes(attr(layout?.xml.root, "showMasterSp") ?? "")
+        ? this.shapes(this.tree(master), master, "master", context, IDENTITY, 0) : []),
+      ...(layout ? this.shapes(this.tree(layout), layout, "layout", context, IDENTITY, 0) : []),
+    ];
+    const own = this.shapes(this.tree(slide), slide, "slide", context, IDENTITY, 0);
+    const objects = hideMaster ? own : [...inheritedObjects, ...own];
     const paint = this.slideBackground([slide, layout, master], context);
     const inherited = this.slideBackground([layout, master], context);
     const title =
@@ -691,7 +682,9 @@ class Reader {
           paragraph.runs.map((run) => run.text).join(""),
         )
         .join(" ") || `Slide ${index + 1}`;
+    const layoutType = attr(layout?.xml.root, "type");
     const result: PresentationSlide = {
+      layout: layoutNames.find(name => layoutTypes[name] === layoutType),
       id,
       animationVersion: 1,
       animationEditingRestriction: playback.editingRestriction,
@@ -700,6 +693,7 @@ class Reader {
       part: slide.part.name.value,
       title,
       hidden: ["0", "false"].includes(attr(slide.xml.root, "show") ?? ""),
+      ...(hideMaster ? { hiddenMasterObjects: inheritedObjects } : {}),
       notes: this.slideNotes(slide),
       ...paint,
       objects,
@@ -1517,7 +1511,6 @@ class Reader {
         alt: attr(metadata, "descr") ?? '',
         hyperlink: this.hyperlink(this.child(metadata, 'hlinkClick')),
         name:
-          attr(metadata, "descr") ||
           attr(metadata, "name") ||
           `Object ${shapeId}`,
         kind,

@@ -1,6 +1,7 @@
-import { insertNativeObject, nativeObjectText } from './native-shape.ts';
+import { LAYOUTS } from './layout-slots.ts';
+import { insertNativeObject, nativeObjectText, moveNativeObject } from './native-shape.ts';
 import type { PresentationSlide, SlideObject } from './model.ts';
-import type { NativeLayoutContext, NativeSlide } from './native-document.ts';
+import type { NativeLayoutContext, NativeSlide, NativeSlideTemplate } from './native-document.ts';
 import type { PresentationLayout } from './authoring-layout.ts';
 
 /** Adding the master's second layout changes the successor of every title slide on that master. */
@@ -8,12 +9,13 @@ export function nativeMasterLayout(
   slides: readonly NativeSlide[],
   context: NativeLayoutContext | undefined,
   layout: PresentationLayout | undefined,
+  compiled: NativeSlideTemplate | undefined,
 ) {
-  if (!context || !layout || context.hasSecond || context.existing.includes(layout)) return slides;
+  if (!context || !compiled || !layout || context.hasSecond || context.existing.includes(layout)) return slides;
   const next = {
     ...context,
     hasSecond: true,
-    titleInsertion: context.authored[layout === 'title' ? 'title-content' : layout],
+    titleInsertion: layout === 'title' ? context.authored['title-content'] : compiled,
   };
   return slides.map((slide) =>
     slide.layoutContext?.master === context.master
@@ -28,26 +30,11 @@ export function nativeMasterLayout(
 
 /** Office default layout slots are native geometry; applying a layout never creates a temporary PPTX. */
 export function nativeLayoutTemplate(
-  layout: 'blank' | 'title' | 'title-content' | 'two-content',
+  layout: PresentationLayout,
   width: number,
   height: number,
 ): PresentationSlide {
-  const title = { role: 'title', x: 0.0688, y: 0.0532, w: 0.8625, h: 0.1933 };
-  const slots =
-    layout === 'blank'
-      ? []
-      : layout === 'title'
-        ? [
-            { role: 'ctrTitle', x: 0.125, y: 0.1637, w: 0.75, h: 0.3481 },
-            { role: 'subTitle', x: 0.125, y: 0.5252, w: 0.75, h: 0.2414 },
-          ]
-        : layout === 'title-content'
-          ? [title, { role: 'body', x: 0.0688, y: 0.2662, w: 0.8625, h: 0.6345 }]
-          : [
-              title,
-              { role: 'body', x: 0.0688, y: 0.2662, w: 0.425, h: 0.6345 },
-              { role: 'body', x: 0.5063, y: 0.2662, w: 0.425, h: 0.6345 },
-            ];
+  const slots = LAYOUTS[layout];
   const objects = slots.map((slot, i): SlideObject => {
     const fontSize =
       slot.role === 'ctrTitle'
@@ -64,8 +51,8 @@ export function nativeLayoutTemplate(
         bounds: {
           x: width * slot.x,
           y: height * slot.y,
-          width: width * slot.w,
-          height: height * slot.h,
+          width: width * slot.width,
+          height: height * slot.height,
         },
         object: { kind: 'shape', fontSize },
       },
@@ -93,6 +80,7 @@ export function nativeLayoutTemplate(
   });
   return {
     id: 'template',
+    layout,
     part: '/native/template.xml',
     title: '',
     hidden: false,
@@ -102,4 +90,30 @@ export function nativeLayoutTemplate(
     objects,
     diagnostics: [],
   };
+}
+
+/** Reuse the master's compiled fonts, theme and decoration without recompiling
+ * every arrangement at import or requiring an archive migration. */
+export function authoredNativeLayout(
+  context: NativeLayoutContext | undefined,
+  layout: PresentationLayout,
+  width: number,
+  height: number,
+): NativeSlideTemplate | undefined {
+  if (!context) return;
+  if (layout === 'blank' || layout === 'title' || layout === 'title-content' || layout === 'two-content')
+    return context.authored[layout];
+  const base = context.authored['two-content'];
+  const { slide } = base;
+  const inherited = slide.objects.filter(o => o.layer !== 'slide');
+  const slots = slide.objects.filter(o => o.layer === 'slide');
+  const objects = LAYOUTS[layout].map((slot, index) => {
+    const source = slots[index] ?? slots[1]!;
+    return moveNativeObject(source, {
+      name: 'update-object', objectKey: source.key, slideId: slide.id,
+      x: width * slot.x, y: height * slot.y,
+      width: width * slot.width, height: height * slot.height,
+    });
+  });
+  return { ...base, slide: { ...slide, objects: [...inherited, ...objects] } };
 }

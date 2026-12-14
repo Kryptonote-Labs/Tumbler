@@ -1,14 +1,14 @@
 import { partCopier } from './copy-parts.ts';
+import { editNoteParagraphs } from "./authoring-notes.ts";
 import { removeContent } from "./authoring-removal.ts";
 import { newSlideLayout } from "./new-slide-layout.ts";
-import { editNoteParagraphs } from "./authoring-notes.ts";
 import { applyPresentationLayout } from "./authoring-layout.ts";
 import { beginPackageTransaction } from "@tumblerjs/opc";
 import { beginLosslessXmlEdit, type LosslessXmlElement } from "@tumblerjs/ooxml";
 import { openPresentationArtifact, type PresentationArtifact } from "./artifact.ts";
 import { encoder, partXml, P, A, R, slideXml, type, commitXml, xml } from "./authoring-xml.ts";
 
-export type SlideLayout = "blank" | "title" | "title-content" | "two-content";
+export type { PresentationLayout as SlideLayout } from "./layout-slots.ts";
 export function slideById(artifact: PresentationArtifact, id: string) {
   const slide = artifact.document.slides.find((s) => s.id === id);
   if (!slide) throw new Error("Slide not found.");
@@ -150,16 +150,21 @@ export function moveSlide(artifact: PresentationArtifact, id: string, index: num
   );
   return commitXml(artifact, main, edit.commit().bytes);
 }
-/** Keep a slide editable while excluding it from the slideshow. */
-export function setSlideHidden(artifact: PresentationArtifact, id: string, hidden: boolean) {
+/** Toggle slideshow inclusion or inherited decoration independently on this slide. */
+export function setSlideVisibility(
+  artifact: PresentationArtifact,
+  id: string,
+  attribute: "show" | "showMasterSp",
+  hidden: boolean,
+) {
   editable(artifact);
   const slide = slideById(artifact, id);
-  if (slide.hidden === hidden) return artifact;
+  if ((attribute === "show" ? slide.hidden : slide.hiddenMasterObjects !== undefined) === hidden) return artifact;
   const source = partXml(artifact, slide.part);
-  const show = source.root.attributes.find((a) => a.localName === "show" && !a.namespaceUri);
+  const show = source.root.attributes.find((a) => a.localName === attribute && !a.namespaceUri);
   const edit = beginLosslessXmlEdit(source);
   if (show) edit.setAttribute(show, hidden ? "0" : "1");
-  else edit.insertAttribute(source.root, "show", hidden ? "0" : "1");
+  else edit.insertAttribute(source.root, attribute, hidden ? "0" : "1");
   return commitXml(artifact, slide.part, edit.commit().bytes);
 }
 

@@ -9,7 +9,8 @@ import { linkedText } from './authoring-metadata.ts';
 import type { PresentationCommand } from './commands.ts';
 import type { NativePresentationState, NativeSlide, NativeChange } from './native-document.ts';
 import type { SlideObject, PresentationSlide } from './model.ts';
-import { presentationTextTarget, slideTextValue } from './editing.ts';
+import { layoutPlaceholders } from './layout-placeholders.ts';
+import { presentationTextTarget } from './editing.ts';
 import { editNativeText } from './native-text.ts';
 import { nativeObjectTheme } from './native-fonts.ts';
 import {
@@ -20,7 +21,7 @@ import {
 } from './native-shape.ts';
 import { formatNativeTable } from './table-format.ts';
 import { editNativeTable } from './native-table.ts';
-import { nativeLayoutTemplate as layoutTemplate, nativeMasterLayout } from './native-layout.ts';
+import { nativeLayoutTemplate as layoutTemplate, authoredNativeLayout, nativeMasterLayout } from './native-layout.ts';
 import { nativePresetGeometry } from './drawing-geometry.ts';
 import { insertNativeInk } from './native-ink.ts';
 import {
@@ -308,6 +309,18 @@ export function applyNativeModelCommand(
     case 'set-transition':
       patchSlide({ ...target!, slide: { ...target!.slide, transition: command.transition === null ? undefined : normalizeSlideTransition(command.transition), diagnostics: target!.slide.diagnostics.filter(d => !d.message.startsWith('Slide transition ')) } });
       break;
+    case 'set-master-objects-hidden': {
+      const { slide } = target!;
+      if (command.hidden === (slide.hiddenMasterObjects !== undefined)) break;
+      const own = slide.objects.filter(o => o.layer === 'slide');
+      const inherited = slide.hiddenMasterObjects ?? slide.objects.filter(o => o.layer !== 'slide');
+      patchSlide({ ...target!, slide: {
+        ...slide,
+        objects: command.hidden ? own : [...inherited, ...own],
+        hiddenMasterObjects: command.hidden ? inherited : undefined,
+      } });
+      break;
+    }
     case 'set-slide-hidden':
       patchSlide({ ...target!, slide: { ...target!.slide, hidden: command.hidden } });
       break;
@@ -370,44 +383,42 @@ export function applyNativeModelCommand(
       order.splice(command.index, 0, next);
       slides = order;
       if (!command.sourceId)
-        slides = nativeMasterLayout(slides, donor?.layoutContext, donor?.insertionLayout);
+        slides = nativeMasterLayout(slides, donor?.layoutContext, donor?.insertionLayout, source);
       createdSlides.push(id);
       addObjects(id, objects);
       break;
     }
     case 'layout': {
-      const compiled = target!.layoutContext?.authored[command.layout];
+      const compiled = authoredNativeLayout(target!.layoutContext, command.layout, state.width, state.height);
       const template = compiled?.slide ?? layoutTemplate(command.layout, state.width, state.height),
         placeholders = target!.slide.objects.filter(
           (o) => o.layer === 'slide' && o.placeholder && o.textEditable,
         ),
-        used = new Set<SlideObject>();
-      const title = (s: string) => s === 'title' || s === 'ctrTitle';
-      const objects = template.objects
-        .filter((o) => o.layer === 'slide')
-        .map((o) => {
-          const match = placeholders.find(
-            (p) => !used.has(p) && title(p.placeholder!) === title(o.placeholder!),
-          );
-          if (match) used.add(match);
-          const key = match?.key ?? nextId();
-          return {
-            ...o,
-            key,
-            shapeId: match?.shapeId ?? key,
-            sourcePart: target!.slide.part,
+        slots = template.objects.filter(o => o.layer === 'slide');
+      const { matches, preserve, remove } = layoutPlaceholders(placeholders, slots.map(o => o.placeholder!));
+      const objects = slots.map((o, index) => {
+        const match = matches[index];
+        const key = match?.key ?? nextId();
+        return {
+          ...o,
+          key,
+          shapeId: match?.shapeId ?? key,
+          sourcePart: target!.slide.part,
+          ...(match && preserve.has(match) ? {
+            transform: match.transform, matrix: match.matrix, drawingGeometry: match.drawingGeometry,
+          } : {}),
           text: match?.text && o.text ? inheritNativeText(match.text, o.text) : o.text,
-          };
-        });
+        };
+      });
       const kept = target!.slide.objects.filter(
         (o) =>
-          o.layer === 'slide' && (!placeholders.includes(o) || used.has(o) || !!slideTextValue(o)),
+          o.layer === 'slide' && !remove.has(o),
       );
       const inherited = template.objects.filter((o) => o.layer !== 'slide');
       const replacements = new Map(objects.map((object) => [object.key, object]));
       const originalKeys = new Set(target!.slide.objects.map((object) => object.key));
       const changedObjects = [
-        ...inherited,
+        ...(target!.slide.hiddenMasterObjects ? [] : inherited),
         ...kept.map((object) => replacements.get(object.key) ?? object),
         ...objects.filter((object) => !originalKeys.has(object.key)),
       ];
@@ -418,14 +429,16 @@ export function applyNativeModelCommand(
         slide: {
           ...target!.slide,
           ...(!target!.backgroundOverride && compiled ? compiled.inheritedBackground : {}),
+          layout: command.layout,
           objects: changedObjects,
+          hiddenMasterObjects: target!.slide.hiddenMasterObjects ? inherited : undefined,
         },
         inheritedBackground: compiled?.inheritedBackground ?? target!.inheritedBackground,
         insertion,
         insertionIsTitle: command.layout === 'title',
         insertionLayout: undefined,
       });
-      slides = nativeMasterLayout(slides, target!.layoutContext, command.layout);
+      slides = nativeMasterLayout(slides, target!.layoutContext, command.layout, compiled);
       addObjects(
         command.slideId,
         objects.filter((o) => !target!.slide.objects.some((p) => p.key === o.key)),
