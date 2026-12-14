@@ -1,6 +1,6 @@
 import type { FormulaExpression } from "./ast.ts";
 import { FormulaLexError, tokenizeFormula } from "./lexer.ts";
-import { parseFormulaWithTokens } from "./parser.ts";
+import { FormulaParseError, parseFormulaWithTokens } from "./parser.ts";
 
 // MS-XLSX 2.2.3, plus subsequently documented Microsoft 365 functions.
 // https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5d1b6d44-6fc1-4ecd-8fef-0b27406cc2bf
@@ -174,11 +174,20 @@ const futureNames = [
 ] as const;
 const spellings = new Map(futureNames.map(name => [name.replace(/^_xlfn\.(?:_xlws\.)?/, ""), name]));
 
+type Edit = { start: number; end: number; value: string };
+
+function applyEdits(formula: string, edits: Edit[]) {
+  for (const edit of edits.sort((a, b) => b.start - a.start || b.end - a.end)) {
+    formula = formula.slice(0, edit.start) + edit.value + formula.slice(edit.end);
+  }
+  return formula;
+}
+
 /** OOXML future-function spellings; never rewrite quoted formula text. */
 export function nativeExcelFormula(formula: string): string {
-  const { formula: { expression }, tokens } = parseFormulaWithTokens(formula);
-  if (!formula.includes("(")) return formula;
-  const replacements = new Map<number, { start: number; end: number; value: string }>();
+  const { formula: { expression }, tokens, operators } = parseFormulaWithTokens(formula);
+  if (!formula.includes("(") && !operators.length) return formula;
+  const replacements = new Map<number, Edit>();
   let hasBindings = false;
   for (const [index, token] of tokens.entries()) {
     const next = tokens[index + 1];
@@ -224,16 +233,28 @@ export function nativeExcelFormula(formula: string): string {
     }
   };
   if (hasBindings) walk(expression, new Set());
-  for (const replacement of [...replacements.values()].sort((a, b) => b.start - a.start)) formula = formula.slice(0, replacement.start) + replacement.value + formula.slice(replacement.end);
-  return formula;
+  const edits = [...replacements.values()];
+  for (const { kind, start, operand, end, native } of operators) {
+    if (native) continue;
+    edits.push({ start, end: operand.start, value: kind === "spill" ? "_xlfn.ANCHORARRAY(" : "_xlfn.SINGLE(" });
+    edits.push({ start: operand.end, end, value: ")" });
+  }
+  return applyEdits(formula, edits);
 }
 
 /** Present recognized storage prefixes as Excel formula-bar text. Keep unsupported syntax intact. */
 export function displayExcelFormula(formula: string): string {
   if (!/_xl(?:fn|pm)\./i.test(formula)) return formula;
   try {
-    const tokens = tokenizeFormula(formula);
-    let start = 0, result = "";
+    const parsed = /_xlfn\.(?:SINGLE|ANCHORARRAY)\s*\(/i.test(formula) ? parseFormulaWithTokens(formula) : undefined;
+    const tokens = parsed?.tokens ?? tokenizeFormula(formula);
+    const edits: Edit[] = [];
+    for (const { kind, start, operand, end, native } of parsed?.operators ?? []) {
+      if (!native) continue;
+      const group = operand.kind === "binary";
+      edits.push({ start, end: operand.start, value: (kind === "intersection" ? "@" : "") + (group ? "(" : "") });
+      edits.push({ start: operand.end, end, value: (group ? ")" : "") + (kind === "spill" ? "#" : "") });
+    }
     for (const [index, token] of tokens.entries()) {
       if (token.kind !== "identifier") continue;
       const next = tokens[index + 1];
@@ -241,12 +262,11 @@ export function displayExcelFormula(formula: string): string {
       const native = next?.kind === "symbol" && next.value === "(" && spellings.get(name.toUpperCase())?.toUpperCase() === token.value.toUpperCase();
       const display = native ? name : token.value.replace(/^_xlpm\./i, "");
       if (display === token.value) continue;
-      result += formula.slice(start, token.start) + display;
-      start = token.end;
+      edits.push({ start: token.start, end: token.end, value: display });
     }
-    return result + formula.slice(start);
+    return applyEdits(formula, edits);
   } catch (cause) {
-    if (cause instanceof FormulaLexError) return formula;
+    if (cause instanceof FormulaLexError || cause instanceof FormulaParseError) return formula;
     throw cause;
   }
 }

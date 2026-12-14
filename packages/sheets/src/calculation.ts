@@ -52,7 +52,12 @@ export class SpreadsheetCalculationSnapshot {
     const address = typeof reference === "string" ? parseCellReference(reference) : reference;
     const value = this.calculation.value({ sheet: sheetKey(this.worksheet.sheet), ...address });
     if (value !== undefined) return spreadsheetValue(value);
-    if (this.worksheet.cell(address)?.formula !== undefined || this.worksheet.arrayRange(address)) {
+    const group = this.worksheet.arrayGroup(address);
+    const formula = this.worksheet.cell(address)?.formula;
+    if (formula === undefined && group?.dynamic) {
+      return { type: "blank" };
+    }
+    if (formula !== undefined || group) {
       return {type: "error", value: "#N/A"};
     }
     return undefined;
@@ -189,6 +194,8 @@ export class SpreadsheetFormulaSource implements FormulaWorkbookSource {
     const worksheet = this.#worksheet(sheet);
     const cell = worksheet.cell({ row: address.row, column: address.column });
     if (cell === undefined) return undefined;
+    // Dynamic array followers contain the last saved spill, which may shrink or grow.
+    if (cell.formula === undefined && worksheet.arrayGroup(address)?.dynamic) return undefined;
     const style = worksheet.cellStyle(address);
     return Object.freeze({ formula: cell.formula, value: formulaValue(cell.value), numberFormatId: style.numberFormatId, ...(style.numberFormatCode === undefined ? {} : {numberFormatCode: style.numberFormatCode}) });
   }
@@ -200,8 +207,9 @@ export class SpreadsheetFormulaSource implements FormulaWorkbookSource {
 
   arrayRange(address: FormulaCellAddress) {
     const sheet = this.#sheetByKey(address.sheet);
-    const range = sheet && this.#worksheet(sheet).arrayRange(address);
-    if (!range) return undefined;
+    const group = sheet && this.#worksheet(sheet).arrayGroup(address);
+    if (!group || group.dynamic) return undefined;
+    const range = group.range;
     return {sheet: address.sheet, firstRow: range.start.row, firstColumn: range.start.column,
       height: range.end.row - range.start.row + 1, width: range.end.column - range.start.column + 1};
   }
