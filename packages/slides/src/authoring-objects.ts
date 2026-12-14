@@ -205,9 +205,13 @@ export function duplicateObject(artifact: PresentationArtifact, slideId: string,
   let next = pastePresentationObject(artifact, slideId, artifact, slideId, key, "duplicate");
   if (!copyEffects) return next;
   const slide = slideById(artifact, slideId);
+  if (!slide.animations?.length) return next;
   const object = slide.objects.find(item => item.key === key)!;
-  const copy = slideById(next, slideId).objects.find(item => !slide.objects.some(old => old.key === item.key))!;
-  for (const animation of duplicateEntrances(slide, object.shapeId))
+  const effects = duplicateEntrances(slide, object.shapeId);
+  if (!effects.length) return next;
+  const keys = new Set(slide.objects.map(item => item.key));
+  const copy = slideById(next, slideId).objects.find(item => !keys.has(item.key))!;
+  for (const animation of effects)
     next = authorSlideAnimation(next, { name: 'add-animation', slideId, objectKey: copy.key, animation });
   return next;
 }
