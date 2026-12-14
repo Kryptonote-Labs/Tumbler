@@ -8,6 +8,7 @@ import { layoutChartScene, paintChartScene, chartScenePictures } from '@tumblerj
 import type { DrawingGradient, DrawingPictureFill, DrawingPattern } from './appearance.ts';
 import type { PresentationDocument, PresentationSlide } from './model.ts';
 import type { SlideCanvasContext, SlideCanvasOptions } from './canvas-types.ts';
+import { paintConnector } from './canvas-line.ts';
 import { paintSlideText } from './canvas-text.ts';
 export type { SlideCanvasContext, SlideCanvasOptions } from './canvas-types.ts';
 
@@ -90,15 +91,41 @@ export function paintPresentationSlide<Path, Image>(
     ctx.fillStyle = gradient(ctx, object.gradient, object.fill, width, height);
     ctx.strokeStyle = object.stroke;
     ctx.lineWidth = object.strokeWidth;
-    ctx.setLineDash(
-      object.strokeDash
-        .split(/[ ,]+/)
-        .map(Number)
-        .filter((n) => Number.isFinite(n) && n > 0),
-    );
-    for (const path of object.drawingGeometry?.paths ?? []) {
+    ctx.lineCap = object.strokeCap;
+    const dash = object.strokeDash.split(/[ ,]+/).map(Number).filter(n => Number.isFinite(n) && n > 0);
+    // Caps extend by half a stroke on both sides of a dash.
+    ctx.setLineDash(object.strokeCap === 'butt' ? dash : dash.map((n, i) =>
+      i % 2 ? n + object.strokeWidth : Math.max(0, n - object.strokeWidth)));
+    const connector = (object.geometry === 'line' || object.geometry === 'straightConnector1') &&
+      (object.head || object.tail);
+    if (connector) paintConnector(ctx, object, options);
+    const pictureFill = object.image ?? object.pictureFill;
+    const paths = connector ? [] : object.drawingGeometry?.paths ?? [];
+    const glow = object.effects?.find(effect => effect.kind === 'glow');
+    const softEdge = object.effects?.find(effect => effect.kind === 'softEdge');
+    ctx.save();
+    if (softEdge && ctx.filter !== undefined)
+      ctx.filter = `blur(${softEdge.radius * (options.scale ?? 1)}px)`;
+    for (const path of paths) {
       const geometry = options.path(path.d);
       if (path.fill !== 'none' && (object.gradient || object.pattern || object.fill !== 'none')) {
+        for (const effect of [object.shadow, glow]) {
+          if (!effect) continue;
+          ctx.save();
+          ctx.translate(effect.x, effect.y);
+          const radius = 'blur' in effect ? effect.blur : effect.radius;
+          if (ctx.filter !== undefined && radius > 0)
+            ctx.filter = `blur(${radius * (options.scale ?? 1)}px)`;
+          ctx.fillStyle = effect.color;
+          ctx.fill(geometry);
+          if ('radius' in effect && radius > 0) {
+            ctx.strokeStyle = effect.color;
+            ctx.lineWidth = radius * 2;
+            ctx.setLineDash([]);
+            ctx.stroke(geometry);
+          }
+          ctx.restore();
+        }
         if (object.pattern) {
           ctx.save();
           try { ctx.clip(geometry); const decoded = options.image?.(drawingPatternPicture(object.pattern)); if (decoded) paintDrawingPattern(ctx, decoded.image, width, height, { x: object.matrix[4], y: object.matrix[5] }); } finally { ctx.restore(); }
@@ -111,9 +138,35 @@ export function paintPresentationSlide<Path, Image>(
           ctx.restore();
         } else ctx.fill(geometry);
       }
-      if (path.stroke && object.stroke !== 'none' && object.strokeWidth > 0) ctx.stroke(geometry);
+      if (!pictureFill && path.stroke && object.stroke !== 'none' && object.strokeWidth > 0)
+        ctx.stroke(geometry);
     }
-    picture(ctx, object.image ?? object.pictureFill, width, height, options);
+    if (pictureFill) {
+      const mask = paths.filter(path => path.fill !== 'none').map(path => path.d).join(' ');
+      ctx.save();
+      if (mask) ctx.clip(options.path(mask));
+      if (object.imageEffects?.length && ctx.filter !== undefined) {
+        // DrawingML brightness adds a channel offset. Contrast and brightness
+        // together shift channels without changing their slope.
+        const shift = (amount: number) => {
+          const factor = 1 + 2 * Math.min(1, Math.abs(amount));
+          const positive = `contrast(${1 / factor}) brightness(${factor})`;
+          return amount < 0 ? `invert(1) ${positive} invert(1)` : positive;
+        };
+        ctx.filter = object.imageEffects.map(effect => {
+          if (effect.kind === 'grayscale') return 'grayscale(1)';
+          if (effect.kind === 'threshold')
+            return `grayscale(1) ${shift(0.5 - effect.value)} contrast(10000)`;
+          return shift(effect.value);
+        }).join(' ');
+      }
+      picture(ctx, pictureFill, width, height, options);
+      ctx.restore();
+      // The frame straddles the mask boundary, so stroke it after restoring the clip.
+      if (object.stroke !== 'none' && object.strokeWidth > 0)
+        for (const path of paths) if (path.stroke) ctx.stroke(options.path(path.d));
+    }
+    ctx.restore();
     if (object.table) {
       const table = object.table;
       ctx.save();
@@ -149,7 +202,10 @@ export function paintPresentationSlide<Path, Image>(
     if (object.text) {
       const rect = object.drawingGeometry?.textRect ?? [0, 0, width, height];
       ctx.save();
-      ctx.translate(rect[0]!, rect[1]!);
+      // Anchor the label in the flipped text rectangle without reflecting its glyphs.
+      const { flipH, flipV } = object.transform;
+      ctx.translate(flipH ? rect[2]! : rect[0]!, flipV ? rect[3]! : rect[1]!);
+      if (flipH || flipV) ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
       paintSlideText(ctx, object.text, rect[2]! - rect[0]!, rect[3]! - rect[1]!, options, object.hyperlink);
       ctx.restore();
     }

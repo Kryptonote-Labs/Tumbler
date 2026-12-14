@@ -40,6 +40,7 @@ export function exportPresentationPdf<Path, Image>(
   if (!document.slides.length) throw new Error('Cannot export a presentation without slides.');
   const slides = presentationOutputSlides(document, options.includeHidden ?? true, options.range);
   if (!slides.length) throw new Error('No visible slides to export.');
+  const fieldDate = options.fieldDate ?? new Date();
   const destinations = new Map(slides.map((slide, index) => [slide.part, `slide-${index + 1}`]));
   // Speaker copies fit the slide above its notes on portrait Letter pages.
   const width = options.notes ? 612 : document.width * .75;
@@ -59,7 +60,7 @@ export function exportPresentationPdf<Path, Image>(
     context.save();
     if (options.notes) context.translate((width - document.width * scale) / 2, margin);
     paintPresentationSlide(context, document, slide, {
-      ...options, scale,
+      ...options, fieldDate, scale,
       link(target, left, top, right, bottom) {
         if (target.slidePart) {
           const name = destinations.get(target.slidePart);

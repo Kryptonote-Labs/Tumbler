@@ -1393,9 +1393,18 @@ class Reader {
         source.part.name.value,
         this.descendants(element),
       );
+      const imageEffects: NonNullable<SlideObject["imageEffects"]>[number][] = [];
       let image: SlideObject["image"];
       if (kind === "picture") {
-        image = this.pictureFill(this.p(element, "blipFill"));
+        const fill = this.p(element, "blipFill");
+        image = this.pictureFill(fill);
+        for (const effect of this.children(this.child(fill, "blip"))) {
+          if (effect.localName === "grayscl") imageEffects.push({ kind: "grayscale" });
+          if (effect.localName === "biLevel")
+            imageEffects.push({ kind: "threshold", value: percentage(attr(effect, "thresh")) });
+          if (effect.localName === "lum" && attr(effect, "bright"))
+            imageEffects.push({ kind: "brightness", value: percentage(attr(effect, "bright")) });
+        }
         if (!image && !media) {
           kind = "unsupported";
           diagnostics.push(
@@ -1522,6 +1531,7 @@ class Reader {
         shadow,
         media,
         pictureFill,
+        ...(imageEffects.length ? { imageEffects } : {}),
         pattern: this.pattern(fillSource, context),
         effects: this.effects(effects, context),
         reflection: this.reflection(effects),
@@ -1905,7 +1915,7 @@ class Reader {
           : "otherStyle",
     );
     const paragraphs: SlideParagraph[] = [];
-    const numbering = new Map<number, { scheme: string; value: number }>();
+    const numbering = new Map<number, { scheme: string; start: number; value: number }>();
     for (const paragraph of (paragraphOverride ?? this.children(body)).filter(
       (item) => item.localName === "p" && item.namespaceUri === this.ns.drawing,
     )) {
@@ -1939,6 +1949,7 @@ class Reader {
         collectDefaults = true,
         equation?: MathEquation,
         slideNumberStart?: number,
+        dateFormat?: number,
       ): SlideTextRun[] => {
         const defaults = [
           rpr,
@@ -1979,11 +1990,22 @@ class Reader {
                 "Arial");
         };
         const hyperlink = this.hyperlink(this.child(rpr, "hlinkClick"));
-        const result=scriptSegments(value, runAttr("lang")).map((segment) => ({
+        const highlight = this.color(defaults.map(item => this.child(item, "highlight")).find(Boolean), context);
+        const outline = defaults.map(item => this.child(item, "ln")).find(Boolean);
+        const outlineColor = this.fill(outline, context);
+        const fillOwner = defaults.find(item => this.children(item).some(child => child.localName.endsWith("Fill")));
+        const textGradient = this.gradient(fillOwner, context);
+        // One dynamic field must remain one run even when its cache spans scripts.
+        const segments = dateFormat ? [{ text: value, kind: "latin" as const, script: "Latn" }] : scriptSegments(value, runAttr("lang"));
+        const result=segments.map((segment) => ({
+          ...(dateFormat ? { dateField: { format: dateFormat, language: runAttr("lang") ?? "en-US" } } : {}),
           text: segment.text,
           fontFamily: font(segment.kind, segment.script),
           fontSize: (((numeric(runAttr("sz"), 1800) / 100) * 4) / 3) * fontScale,
-          color:
+          ...(highlight ? { highlight } : {}),
+          ...(outlineColor && outlineColor !== "none" ? { outline: { color: outlineColor, width: px(outline, "w", 1) } } : {}),
+          ...(textGradient ? { textGradient } : {}),
+          color: textGradient?.stops[0]?.color ??
             defaults
               .map((item) => this.fill(item, context) ?? this.color(item, context))
               .find((value) => value !== undefined) ?? "#222222",
@@ -1991,6 +2013,7 @@ class Reader {
           italic: ["1", "true", "on"].includes(runAttr("i") ?? ""),
           underline: !!runAttr("u") && runAttr("u") !== "none",
           underlineStyle: runAttr("u"),
+          ...(runAttr("strike") === "dblStrike" ? { doubleStrike: true } : {}),
           strike: !!runAttr("strike") && runAttr("strike") !== "noStrike",
           baseline: percentage(runAttr("baseline")),
           spacing: ((numeric(runAttr("spc"), 0) / 100) * 4) / 3,
@@ -2006,10 +2029,12 @@ class Reader {
         const authored: NativeRunField[] = [];
         for (const [name, fields] of [
           ['sz', ['fontSize']], ['b', ['bold']], ['i', ['italic']],
-          ['u', ['underline', 'underlineStyle']], ['strike', ['strike']],
+          ['u', ['underline', 'underlineStyle']], ['strike', ['strike', 'doubleStrike']],
           ['baseline', ['baseline']], ['spc', ['spacing']], ['cap', ['capitals']],
         ] as const) if (ownAttr(name)) authored.push(...fields);
-        if (owners.some(owner => this.children(owner).some(child => child.localName.endsWith('Fill')))) authored.push('color');
+        if (owners.some(owner => this.children(owner).some(child => child.localName.endsWith('Fill')))) authored.push('color', 'textGradient');
+        if (owners.some(owner => this.child(owner, 'highlight'))) authored.push('highlight');
+        if (owners.some(owner => this.child(owner, 'ln'))) authored.push('outline');
         if (hyperlink) authored.push('hyperlink');
         const ownFont = (tag: string) => owners.map(owner => attr(this.child(owner, tag), 'typeface')).find(value => value !== undefined);
         const ownFonts = { latin: ownFont('latin'), eastAsian: ownFont('ea'), complexScript: ownFont('cs') };
@@ -2049,7 +2074,8 @@ class Reader {
             "Too much presentation text.",
           );
         const start = slideNumber ? number(this.main.xml.root, "firstSlideNum", 1) : undefined;
-        runs.push(...runStyle(this.child(run, "rPr"), value, true, undefined, start));
+        const date = run.localName === "fld" && /^datetime([1-9]|1[0-3])$/i.exec(attr(run, "type") ?? "");
+        runs.push(...runStyle(this.child(run, "rPr"), value, true, undefined, start, date ? Number(date[1]) : undefined));
       }
       // The end mark carries the formatting that new text in an empty paragraph receives.
       const endRun = runs.length
@@ -2092,24 +2118,21 @@ class Reader {
         : (attr(this.child(bulletOwner, "buChar"), "char") ?? "");
       if (autoNum) {
         const scheme = attr(autoNum, "type") ?? "arabicPeriod";
-        const previous = numbering.get(level),
-          start = attr(autoNum, "startAt");
-        const value =
-          start !== undefined
-            ? number(autoNum, "startAt", 1)
-            : previous?.scheme === scheme
-              ? previous.value + 1
-              : 1;
+        const previous = numbering.get(level);
+        const start = number(autoNum, "startAt", previous?.scheme === scheme ? previous.start : 1);
+        // PowerPoint can repeat the same startAt on every paragraph in a list.
+        const value = previous?.scheme === scheme && previous.start === start ? previous.value + 1 : start;
         if (value < 1 || value > 32767)
           throw new PresentationError(
             "invalid_document",
             "Invalid bullet numbering.",
           );
-        numbering.set(level, { scheme, value });
+        numbering.set(level, { scheme, start, value });
         for (const key of numbering.keys())
           if (key > level) numbering.delete(key);
         bullet = formatAutoNumber(value, scheme);
         if (
+          !(scheme === "circleNumDbPlain" && value <= 50) &&
           !/^(arabic|romanUc|romanLc|alphaUc|alphaLc)(Period|ParenR|ParenBoth|Plain)$/.test(
             scheme,
           )

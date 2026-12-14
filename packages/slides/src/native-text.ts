@@ -78,13 +78,14 @@ function formatRun(
       'set' in t.color && t.color.set.type !== 'automatic' && t.color.set.value !== undefined
         ? nativeColour(t.color.set.value)
         : base.color;
+  if (t.color) next.textGradient = 'set' in t.color ? undefined : base.textGradient;
   const authored = new Set(run.nativeAuthored);
   for (const [change, fields] of [
     [t.bold, ['bold']],
     [t.italic, ['italic']],
     [t.fontSize, ['fontSize']],
     [t.underline, ['underline', 'underlineStyle']],
-    [t.color, ['color']],
+    [t.color, ['color', 'textGradient']],
   ] as const)
     if (change)
       for (const field of fields) {

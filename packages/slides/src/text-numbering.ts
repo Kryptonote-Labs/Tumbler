@@ -1,5 +1,11 @@
 /** Common DrawingML automatic numbering schemes. Values are bounded by the reader. */
 export function formatAutoNumber(value: number, scheme: string): string {
+  if (scheme === "circleNumDbPlain" && value >= 1 && value <= 50) {
+    // Enclosed alphanumerics 1–20, then the two CJK enclosed-number blocks.
+    if (value <= 20) return String.fromCodePoint(0x2460 + value - 1);
+    if (value <= 35) return String.fromCodePoint(0x3251 + value - 21);
+    return String.fromCodePoint(0x32b1 + value - 36);
+  }
   let label = String(value);
   if (scheme.startsWith("alpha")) {
     let n = value;

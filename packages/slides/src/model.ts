@@ -37,6 +37,7 @@ export interface SlideTextRun {
   readonly nativeFonts?: NativeTextFonts | undefined;
   readonly nativeDefaults?: Omit<SlideTextRun, 'text' | 'nativeDefaults'>;
   readonly text: string;
+  readonly dateField?: { format: number; language: string };
   readonly fontFamily: string;
   readonly fontSize: number;
   readonly color: string;
@@ -45,6 +46,10 @@ export interface SlideTextRun {
   readonly underline: boolean;
   readonly underlineStyle?: string | undefined;
   readonly strike?: boolean;
+  readonly doubleStrike?: boolean;
+  readonly highlight?: string;
+  readonly outline?: { color: string; width: number };
+  readonly textGradient?: DrawingGradient | undefined;
   readonly baseline?: number;
   readonly spacing?: number;
   readonly capitals?: string;
@@ -166,6 +171,11 @@ export interface SlideObject {
   readonly pattern?: import('./appearance.ts').DrawingPattern | undefined;
   readonly pictureFill?: import('./appearance.ts').DrawingPictureFill | undefined;
   readonly image: import('./appearance.ts').DrawingPictureFill | undefined;
+  readonly imageEffects?: readonly (
+    | { kind: 'grayscale' }
+    | { kind: 'threshold'; value: number }
+    | { kind: 'brightness'; value: number }
+  )[];
   readonly chart: ChartModel | undefined;
   readonly chartContent?: import('@tumblerjs/charts').ChartContent;
   readonly table: SlideTable | undefined;
