@@ -1,4 +1,4 @@
-import { LosslessXmlDocument } from '@tumblerjs/ooxml';
+import { CorePropertiesError, LosslessXmlDocument, LosslessXmlError, readCoreProperties } from '@tumblerjs/ooxml';
 import {
   presentationResourceHash,
   encodeNativeSlide,
@@ -60,6 +60,11 @@ const header = z.object({
   height: z.number().positive(),
   conformance: z.enum(['strict', 'transitional']),
   signed: z.boolean(),
+  properties: z.object({
+    title: z.string().optional(),
+    creator: z.string().optional(),
+    subject: z.string().optional(),
+  }).optional(),
   counter: z.number().int().nonnegative(),
   changes: z.array(z.custom<NativePresentationState['changes'][number]>()),
   embeddedFonts: z.custom<NativePresentationState['embeddedFonts']>().optional(),
@@ -102,17 +107,34 @@ export function createPresentationNativeArchive(
   };
 }
 
+/* Keep export metadata opt-in. Ordinary editing views need no preservation access. */
+export function presentationProperties(input: PresentationArtifact): NonNullable<NativePresentationState['properties']> {
+  if (input instanceof NativePresentationDocument && input.state.properties)
+    return input.state.properties;
+  const pkg = input instanceof NativePresentationDocument ? input.preservationPackage() : input.document.package;
+  try {
+    const { title, subject, creator } = readCoreProperties(pkg)?.values ?? {};
+    return { title, subject, creator };
+  } catch (error) {
+    // Invalid optional metadata should not prevent sharing an otherwise readable deck.
+    if (!(error instanceof CorePropertiesError || error instanceof LosslessXmlError)) throw error;
+    return {};
+  }
+}
+
 /** Current compiled views omit export history and preservation entirely. Blocks reuse immutable slide identities. */
 export function createPresentationNativeView(
   input: PresentationArtifact,
+  options: { includeProperties?: boolean } = {},
 ): Pick<NativePresentationArchive, 'version' | 'manifest' | 'slides' | 'resources'> {
   const model = importNativePresentation(input),
-    { slides, ...metadata } = model.state;
+    { slides, properties: _properties, ...metadata } = model.state;
   const compiled = slides.map((slide) => ({ id: slide.slide.id, ...encodeNativeSlide(slide) }));
   return {
     version: 1,
     manifest: encodePresentationBlock({
       ...metadata,
+      ...(options.includeProperties ? { properties: presentationProperties(input) } : {}),
       changes: [],
       slides: slides.map(({ slide }) => ({
         id: slide.id,

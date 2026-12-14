@@ -95,7 +95,7 @@ export { NativePresentationDocument, importNativePresentation, restoreNativePres
 export type { NativePresentationState, NativeSlide, NativeChange } from "./native-document.ts";
 export { encodePresentationBlock, decodePresentationBlock, isPresentationBlock } from "./native-block.ts";
 
-export { createPresentationNativeArchive, createPresentationNativeView, encodePresentationNativeState, openPresentationNativeArchive, encodePresentationNativeArchive, decodePresentationNativeArchive, readPresentationNativeManifest } from "./native-archive.ts";
+export { presentationProperties, createPresentationNativeArchive, createPresentationNativeView, encodePresentationNativeState, openPresentationNativeArchive, encodePresentationNativeArchive, decodePresentationNativeArchive, readPresentationNativeManifest } from "./native-archive.ts";
 export type { NativePresentationArchive, NativePresentationManifest } from "./native-archive.ts";
 
 export {presentationSlideNeedsCompiledContent,presentationSlideResources,presentationResourceHash} from "./native-resources.ts";
@@ -103,7 +103,7 @@ export {presentationSlideNeedsCompiledContent,presentationSlideResources,present
 export {presentationNativeContent} from "./native-archive.ts";
 
 export { presentationFormatPainterSample, presentationFormatPainterCommands, type PresentationFormatPainterSample } from './format-painter.ts';
-export { exportPresentationPdf, presentationOutputSlides, type PresentationPdfBackend } from './pdf.ts';
+export { exportPresentationPdf, presentationOutputSlides, type PresentationPdfBackend, type PresentationSlideRange } from './pdf.ts';
 
 export { presentationChartContent, editPresentationChart, insertPresentationChart } from './chart-authoring.ts';
 

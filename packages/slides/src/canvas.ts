@@ -150,9 +150,10 @@ export function paintPresentationSlide<Path, Image>(
       const rect = object.drawingGeometry?.textRect ?? [0, 0, width, height];
       ctx.save();
       ctx.translate(rect[0]!, rect[1]!);
-      paintSlideText(ctx, object.text, rect[2]! - rect[0]!, rect[3]! - rect[1]!, options);
+      paintSlideText(ctx, object.text, rect[2]! - rect[0]!, rect[3]! - rect[1]!, options, object.hyperlink);
       ctx.restore();
     }
+    if (object.hyperlink) options.link?.(object.hyperlink, 0, 0, width, height);
     ctx.restore();
   }
   ctx.restore();
