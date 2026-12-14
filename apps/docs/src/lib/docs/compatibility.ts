@@ -33,7 +33,7 @@ export const compatibilityDoc: Doc = {
       { kind: 'text', text: 'The playground reads files into browser memory. It never uploads them or saves them to a server. Downloads are built from what is in memory, and reloading the page throws away your edits.' },
       { kind: 'list', items: [
         'The playground accepts DOCX, XLSX and PPTX files up to 20 MB.',
-        'In a presentation, external links open in a new tab in View mode. In Edit mode, clicking a link edits its text.',
+        'In a presentation, external links open in a new tab in View mode. In Edit mode, click a linked text box to select it, then click again to edit the text.',
       ] },
     ] },
   ],

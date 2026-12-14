@@ -21,7 +21,7 @@ test("presentations navigate, edit, move, resize, undo, and reopen downloaded by
   const object = stage
     .locator("[data-slide-object]")
     .filter({ hasText: "A quieter workspace" });
-  await object.click();
+  await object.dblclick();
   const input = page.getByRole("textbox", { name: "Edit slide text" });
   await input.fill("A better workspace");
   await input.press("Control+Enter");
@@ -159,7 +159,7 @@ test("slide thumbnails switch with keyboard and reflect edits without changing z
   await page
     .locator(".slide-stage [data-slide-object]")
     .filter({ hasText: "A quieter workspace" })
-    .click();
+    .dblclick();
   await page.getByLabel("Edit slide text").fill("Thumbnail updates too");
   await page.getByLabel("Edit slide text").press("Control+Enter");
   await expect(
@@ -208,7 +208,7 @@ test("DrawingML shapes, theme tables, notes, and internal links render together"
   await stage
     .locator("[data-slide-object]")
     .filter({ hasText: "Back to the shape gallery" })
-    .click();
+    .dblclick();
   await expect(
     page.getByRole("textbox", { name: "Edit slide text" }),
   ).toBeVisible();
@@ -238,7 +238,7 @@ test("in-place text keeps its layout and selected-word formatting and shape styl
     const s = getComputedStyle(n);
     return [s.fontFamily, s.fontSize, s.fontWeight, s.color];
   });
-  await object.click();
+  await object.dblclick();
   const editor = page.getByRole("textbox", { name: "Edit slide text" });
   await expect(editor).toBeVisible();
   const after = await span.boundingBox();
@@ -315,7 +315,7 @@ test("caret formatting and plain-text paste work at reduced zoom without moving 
   await expect(object).toBeVisible();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Zoom", { exact: true }).selectOption("0.75");
-  await object.click();
+  await object.dblclick();
   const editor = page.getByRole("textbox", { name: "Edit slide text" });
   await expect(editor).toBeVisible();
   const transform = await object.getAttribute("transform");
@@ -598,7 +598,7 @@ test("blank slide and surrounding canvas clear text selection without breaking t
     stage.locator("svg.slide > rect").first(),
     stage.locator(".slide-space"),
   ]) {
-    await title.click();
+    await title.dblclick();
     await editor.press("Control+Home");
     await editor.press("Control+Shift+ArrowRight");
     await expect
