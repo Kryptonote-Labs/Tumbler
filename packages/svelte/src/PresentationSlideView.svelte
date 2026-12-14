@@ -14,6 +14,9 @@
     slideObjectEnclosed,
     translateSlideObject,
     resizeSlideSelection,
+    rotateSlideSelection,
+    slideSelectionBounds,
+    snapSlideMovement,
     type SlideSelectionRect,
     presentationFormattingState,
     presentationTextTarget,
@@ -74,6 +77,8 @@
     toolbar = true,
     onselectionchange,
     editable = false,
+    gridSpacing,
+    snapToObjects = false,
     minimumEditingTextSize,
     scale = $bindable(1),
     absoluteScale = false,
@@ -118,6 +123,9 @@
     editable?: boolean;
     /** Optional minimum screen text size when entering text editing, using viewport zoom only. */
     minimumEditingTextSize?: number;
+    /** Display a grid and snap moves to this interval in slide pixels. Alt temporarily bypasses snapping. */
+    gridSpacing?: number | undefined;
+    snapToObjects?: boolean;
     scale?: number;
     /** Use document scale rather than a multiple of fit, for shared editor zoom. */
     absoluteScale?: boolean;
@@ -178,6 +186,8 @@
     slide.objects.find((item) => item.key === selectedKey),
   );
   let selectedObjects = $derived(slide.objects.filter(object => selectedKeys.includes(object.key)));
+  const rotationBounds = $derived(selectedObjects.length > 1 && selectedObjects.every(o => o.movable)
+    ? slideSelectionBounds(selectedObjects) : undefined);
   let lastSelectedKey: string | undefined;
   let lastSelectedKeys: string[] | undefined;
   function select(keys: string[]) {
@@ -303,6 +313,13 @@
   }
   const handles = objectHandles;
   type Handle = (typeof handles)[number];
+  const grid = $derived(editable && gridSpacing && gridSpacing > 0 ? gridSpacing : undefined);
+  const snapTargets = $derived(snapToObjects ? [
+    { x: 0, y: 0, width: presentation.width, height: presentation.height },
+    ...slide.objects.filter(o => o.layer === "slide" && !selectedKeys.includes(o.key))
+      .map(o => slideSelectionBounds([o])),
+  ] : []);
+  let guides = $state<ReturnType<typeof snapSlideMovement>>();
   let previews = $state<PresentationObjectChange[]>([]);
   let marquee = $state<{
     pointer: number;
@@ -319,6 +336,8 @@
         pointer: number;
         x: number;
         y: number;
+        clientX: number;
+        clientY: number;
         object: SlideObject;
         mode: "move" | "rotate" | Handle;
         center: { x: number; y: number };
@@ -591,7 +610,7 @@
     object: SlideObject,
     mode: "move" | "rotate" | Handle = "move",
   ) {
-    if (!editable || event.button !== 0) return;
+    if (!editable || object.layer !== "slide" || event.button !== 0) return;
     const outline = event.target instanceof Element && event.target.closest('.selection-outline');
     if (editing === object.key && mode === "move" && !outline) return;
     activeCell = undefined;
@@ -609,15 +628,18 @@
       svg?.focus({ preventScroll: true });
       return;
     }
-    if (mode === "rotate" || !selectedKeys.includes(object.key)) select([object.key]);
-    if (mode === "move" && !outline && !object.table && object.textEditable && selectedKeys.length === 1)
+    const alreadySelected = selectedKeys.includes(object.key);
+    if (!alreadySelected) select([object.key]);
+    if (mode === "move" && !outline && !object.table && object.textEditable && selectedKeys.length === 1 &&
+      (alreadySelected || !slideTextValue(object)))
       textClick = { pointer: event.pointerId, object, x: event.clientX, y: event.clientY };
     if (!object.movable || !(onobjectchange || onobjectschange)) return;
     event.preventDefault();
     const matrix = svg?.getScreenCTM();
     if (!matrix) return;
+    const group = mode === "rotate" && rotationBounds;
     const parent = new DOMMatrix(
-      object.parentMatrix ? [...object.parentMatrix] : undefined,
+      !group && object.parentMatrix ? [...object.parentMatrix] : undefined,
     );
     const inverse = new DOMMatrix([
       matrix.a,
@@ -633,13 +655,18 @@
       inverse,
     );
     drag = {
-      objects: mode === "rotate" ? [object] : selectedObjects.filter(item => item.movable),
+      objects: selectedObjects.filter(item => item.movable),
       pointer: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
       x: point.x,
       y: point.y,
       object,
       mode,
-      center: {
+      center: group ? {
+        x: group.x + group.width / 2,
+        y: group.y + group.height / 2,
+      } : {
         x: object.transform.x + object.transform.width / 2,
         y: object.transform.y + object.transform.height / 2,
       },
@@ -647,9 +674,11 @@
     };
     svg?.focus({ preventScroll: true });
   }
+  // Measure intent in screen pixels, independently of zoom and nested group transforms.
+  const dragThreshold = (event: PointerEvent) => event.pointerType === "touch" ? 5 : 1;
   function move(event: PointerEvent) {
     if (textClick?.pointer === event.pointerId &&
-      Math.hypot(event.clientX - textClick.x, event.clientY - textClick.y) >= 5)
+      Math.hypot(event.clientX - textClick.x, event.clientY - textClick.y) >= dragThreshold(event))
       textClick = undefined;
     if (marquee && marquee.pointer === event.pointerId) {
       const matrix = svg?.getScreenCTM();
@@ -674,7 +703,8 @@
     const dx = point.x - drag.x,
       dy = point.y - drag.y;
     const { transform, key } = drag.object;
-    if (Math.hypot(dx, dy) < 5 / factor) {
+    guides = undefined;
+    if (Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < dragThreshold(event)) {
       previews = [];
       return;
     }
@@ -690,7 +720,13 @@
         point.y - drag.center.y,
         point.x - drag.center.x,
       );
-      const angle = transform.rotation + ((current - initial) * 180) / Math.PI;
+      const delta = ((current - initial) * 180) / Math.PI;
+      if (drag.objects.length > 1) {
+        previews = rotateSlideSelection(drag.objects, event.shiftKey ? Math.round(delta / 15) * 15 : delta)
+          .map(change => ({ slideId: slide.id, ...change }));
+        return;
+      }
+      const angle = transform.rotation + delta;
       next.rotation =
         (((event.shiftKey ? Math.round(angle / 15) * 15 : angle) % 360) + 360) %
         360;
@@ -700,7 +736,12 @@
       const parent = drag.object.parentMatrix ?? [1, 0, 0, 1, 0, 0];
       const sx = parent[0] * dx + parent[2] * dy;
       const sy = parent[1] * dx + parent[3] * dy;
-      previews = drag.objects.map(object => ({ slideId: slide.id, objectKey: object.key, ...translateSlideObject(object, sx, sy) }));
+      if (!event.altKey && (grid || snapToObjects))
+        guides = snapSlideMovement(slideSelectionBounds(drag.objects), { x: sx, y: sy }, snapTargets, 5 / factor, grid);
+      previews = drag.objects.map(object => ({
+        slideId: slide.id, objectKey: object.key,
+        ...translateSlideObject(object, guides?.x.delta ?? sx, guides?.y.delta ?? sy),
+      }));
     } else if (drag.mode !== "rotate") {
       previews = resizeSlideSelection(drag.objects, drag.object, drag.mode, dx, dy, {
         preserveAspectRatio: event.shiftKey,
@@ -715,7 +756,7 @@
     const dx =
       event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     const dy = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    if (!dx && !dy) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || (!dx && !dy)) return;
     event.preventDefault();
     event.stopPropagation();
     const step = event.shiftKey ? 10 : 1;
@@ -743,13 +784,14 @@
       cancel();
       commit(changes);
     }
-    if (clicked && Math.hypot(event.clientX - clicked.x, event.clientY - clicked.y) < 5)
+    if (clicked && Math.hypot(event.clientX - clicked.x, event.clientY - clicked.y) < dragThreshold(event))
       void edit(clicked.object, event);
   }
   function cancel() {
     textClick = undefined;
     const pointer = drag?.pointer;
     drag = undefined;
+    guides = undefined;
     previews = [];
     marquee = undefined;
     if (pointer !== undefined && svg?.hasPointerCapture(pointer))
@@ -831,6 +873,23 @@
         return;
       }
     }
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    // Keep handles out of the slide tab order. F6 cycles the current object's controls.
+    if (event.key === "F6" && svg) {
+      const controls = [...svg.querySelectorAll<SVGElement>(".rotate, .resize")];
+      if (controls.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        const index = controls.findIndex(control => control === event.target);
+        const next = event.shiftKey ? (index < 0 ? controls.length - 1 : index - 1) : index + 1;
+        (controls[next] ?? svg).focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (event.key === " ") {
+      event.preventDefault();
+      return;
+    }
     if (cellAddress && selected.table && event.key.startsWith("Arrow")) {
       event.preventDefault();
       event.stopPropagation();
@@ -856,7 +915,7 @@
       return;
     }
     if (textTarget?.textEditable && (!selected.table || (cellAddress && ontextedit)) &&
-      event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+      event.key.length === 1 && event.key.trim()) {
       event.preventDefault();
       event.stopPropagation();
       void edit(textTarget, undefined, event.key);
@@ -887,7 +946,7 @@
         !editable ||
         event.button !== 0 ||
         !(event.target instanceof Element) ||
-        event.target.closest("[data-slide-object]")
+        event.target.closest("[data-slide-object], .rotate")
       )
         return;
       cancel();
@@ -1093,13 +1152,18 @@
                 shapeMatrix({ ...object.transform, ...change }),
               )
             : object.matrix}
-          <!-- Object buttons are focusable only in Edit mode. -->
+          {@const selectable = editable && object.layer === "slide"}
+          {@const pathHit = selectable && editing !== object.key && object.kind === "shape" &&
+            object.geometry !== "rect" && !!object.drawingGeometry?.paths.length}
+          {@const label = object.alt || (object.text && slideTextValue(object).trim().slice(0, 100)) || object.name}
+          <!-- Inherited graphics are part of the background while editing. -->
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
           <g
             transform={`matrix(${matrix.join(" ")})`}
-            role={editable ? "button" : object.hyperlink ? "link" : "group"}
-            tabindex={(editable && editing !== object.key) || (!editable && object.hyperlink) ? 0 : undefined}
-            aria-label={object.alt || object.name}
+            role={selectable ? "button" : !editable && object.hyperlink ? "link" : "group"}
+            pointer-events={editable && !selectable ? "none" : undefined}
+            tabindex={(selectable && editing !== object.key) || (!editable && object.hyperlink) ? 0 : undefined}
+            aria-label={selectable || !editable ? label : object.alt}
             data-slide-object={object.key}
             data-object-width={w}
             data-object-height={h}
@@ -1119,7 +1183,7 @@
                   selection.removeAllRanges();
                   for (const range of ranges) selection.addRange(range);
                 }
-              } else if (editable && !selectedKeys.includes(object.key)) select([object.key]);
+              } else if (selectable && !selectedKeys.includes(object.key)) select([object.key]);
             }}
             onpointerdowncapture={(event) => {
               if (object.table && editing !== object.key &&
@@ -1142,7 +1206,7 @@
                 return;
               }
               if (
-                editable &&
+                selectable &&
                 !editing &&
                 event.key === "Enter"
               ) {
@@ -1216,7 +1280,7 @@
                   table={object.table}
                   width={w}
                   height={h}
-                  editable={editable && !object.restriction}
+                  editable={selectable && !object.restriction}
                   selectedCell={selectedKey === object.key
                     ? cellAddress
                     : undefined}
@@ -1270,6 +1334,7 @@
                   {object}
                   width={w}
                   height={h}
+                  {pathHit}
                   id={`${viewId}-shape-${object.elementId}`}
                 />
               {/if}
@@ -1287,6 +1352,7 @@
                   ? h / object.transform.height
                   : 1}
                 <foreignObject
+                  pointer-events={pathHit ? "none" : undefined}
                   style:overflow="visible"
                   x={rect[0] * sx}
                   y={rect[1] * sy}
@@ -1343,13 +1409,13 @@
             {#if editable && object.placeholder && object.layer === 'slide' && object.textEditable && !slideTextValue(object) && editing !== object.key}
               <rect width={w} height={h} fill="none" stroke="#82928a" stroke-width="1" stroke-dasharray="5 4" pointer-events="none"/>
             {/if}
-            {#if editable && editing !== object.key && !object.table}<rect
+            {#if selectable && editing !== object.key && !object.table && !pathHit}<rect
                 class="hit"
                 width={Math.max(w, 8)}
                 height={Math.max(h, 8)}
                 fill="transparent"
               />{/if}
-            {#if editable && selectedKeys.includes(object.key)}
+            {#if selectable && selectedKeys.includes(object.key)}
               <rect
                 width={w}
                 height={h}
@@ -1382,8 +1448,8 @@
                   />
                   <circle
                     role="button"
-                    tabindex="0"
-                    aria-label={`Rotate ${object.name}`}
+                    tabindex="-1"
+                    aria-label={`Rotate ${label}`}
                     cx={w / 2}
                     cy={-26 / factor}
                     r={objectSelection.handle / 2 / factor + objectSelection.stroke / factor}
@@ -1393,6 +1459,7 @@
                     class="rotate"
                     onpointerdown={(event) => start(event, object, "rotate")}
                     onkeydown={(event) => {
+                      if (event.ctrlKey || event.metaKey || event.altKey) return;
                       if (
                         [
                           "ArrowLeft",
@@ -1428,8 +1495,8 @@
                 {#each handles as handle}
                   <rect
                     role="button"
-                    tabindex="0"
-                    aria-label={`Resize ${object.name} ${handle.name}`}
+                    tabindex="-1"
+                    aria-label={`Resize ${label} ${handle.name}`}
                     x={((handle.x + 1) * w) / 2 - objectSelection.handle / 2 / factor}
                     y={((handle.y + 1) * h) / 2 - objectSelection.handle / 2 / factor}
                     width={objectSelection.handle / factor}
@@ -1447,6 +1514,47 @@
             {/if}
           </g>
         {/each}
+        {#if grid}
+          <defs>
+            <pattern id={`${viewId}-grid`} width={grid} height={grid} patternUnits="userSpaceOnUse">
+              <path d={`M ${grid} 0 H 0 V ${grid}`} fill="none" stroke="#808080" stroke-opacity="0.45" stroke-width={1.5 / factor} />
+            </pattern>
+          </defs>
+          <rect width={presentation.width} height={presentation.height} fill={`url(#${viewId}-grid)`} pointer-events="none" />
+        {/if}
+        {#if guides}
+          <g pointer-events="none" stroke="#e05286" stroke-width={1 / factor}>
+            {#if guides.x.guide !== undefined}
+              <line x1={guides.x.guide} x2={guides.x.guide} y1="0" y2={presentation.height} />
+            {/if}
+            {#if guides.y.guide !== undefined}
+              <line y1={guides.y.guide} y2={guides.y.guide} x1="0" x2={presentation.width} />
+            {/if}
+          </g>
+        {/if}
+        {#if editable && rotationBounds && selected && (onobjectchange || onobjectschange)}
+          {@const cx = rotationBounds.x + rotationBounds.width / 2}
+          <line x1={cx} y1={rotationBounds.y} x2={cx} y2={rotationBounds.y - 26 / factor}
+            style:stroke="var(--tumbler-selection-accent, #278044)"
+            stroke-width={objectSelection.stroke / factor} pointer-events="none" />
+          <circle role="button" tabindex="-1" aria-label="Rotate selection"
+            cx={cx} cy={rotationBounds.y - 26 / factor}
+            r={objectSelection.handle / 2 / factor + objectSelection.stroke / factor}
+            fill="white" style:stroke="var(--tumbler-selection-accent, #278044)"
+            stroke-width={objectSelection.stroke / factor} class="rotate"
+            onpointerdown={(event) => start(event, selected!, "rotate")}
+            onkeydown={(event) => {
+              if (event.ctrlKey || event.metaKey || event.altKey) return;
+              const direction = ["ArrowLeft", "ArrowDown"].includes(event.key) ? -1
+                : ["ArrowRight", "ArrowUp"].includes(event.key) ? 1 : 0;
+              if (!direction) return;
+              event.preventDefault();
+              event.stopPropagation();
+              commit(rotateSlideSelection(selectedObjects, direction * (event.shiftKey ? 15 : 1))
+                .map(change => ({ slideId: slide.id, ...change })));
+            }}
+          ><title>Rotate selection. Hold Shift to snap to 15°.</title></circle>
+        {/if}
         {#if !thumbnail}{@render overlay?.()}{/if}
       </svg>
       </div>

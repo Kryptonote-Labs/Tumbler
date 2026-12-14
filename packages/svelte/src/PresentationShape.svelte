@@ -9,7 +9,8 @@
     width,
     height,
     id,
-  }: { object: SlideObject; width: number; height: number; id: string } =
+    pathHit = false,
+  }: { object: SlideObject; width: number; height: number; id: string; pathHit?: boolean } =
     $props();
   let geometry = $derived(
     object.drawingGeometry && (
@@ -112,3 +113,18 @@
       />{/if}
   {/each}
 </g>
+
+
+{#if pathHit}
+  {#each geometry?.paths ?? [] as path}
+    <path
+      class="hit"
+      d={path.d}
+      fill={path.fill === "none" ? "none" : "transparent"}
+      stroke="transparent"
+      stroke-width={path.fill === "none" ? 8 : 0}
+      vector-effect="non-scaling-stroke"
+      style:touch-action="none"
+    />
+  {/each}
+{/if}

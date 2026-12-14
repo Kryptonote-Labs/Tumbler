@@ -62,7 +62,7 @@ export type { SlideCanvasContext, SlideCanvasOptions } from './canvas.ts';
 export { validatePresentation, validatePresentationSlide } from './slide-validation.ts';
 export type { SlideValidationOptions, SlideWarning, SlideWarningCode } from './slide-validation.ts';
 
-export { slideObjectEnclosed, translateSlideObject, resizeSlideSelection, type SlideSelectionRect } from "./selection.ts";
+export { placeSlideSelection, slideSelectionBounds, rotateSlideSelection, slideObjectEnclosed, translateSlideObject, resizeSlideSelection, type SlideSelectionRect } from "./selection.ts";
 
 export { findVisibleSlideIndex } from "./slideshow.ts";
 export { rebasePresentationCommands, PresentationRebaseConflict } from './collaboration.ts';
@@ -115,3 +115,4 @@ export type { EntranceAnimation, EntranceAnimationInput, EntranceAnimationKind, 
 export { createPresentationAnimationPlayer, animationProgress } from './animation-program.ts';
 export type { AnimationFrame } from './animation-program.ts';
 export { slideLineBox, slideParagraphFontSize } from './text-line-box.ts';
+export { snapSlideMovement } from "./selection-snap.ts";
