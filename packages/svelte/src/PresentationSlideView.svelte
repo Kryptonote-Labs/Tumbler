@@ -184,6 +184,7 @@
       editing = undefined;
       pendingFormat = undefined;
     }
+    if (keys.length !== 1 || untrack(() => activeCell?.objectKey) !== keys[0]) activeCell = undefined;
     selectedKeys = keys;
     selectedKey = keys.at(-1);
     lastSelectedKey = keys.at(-1);
@@ -256,6 +257,18 @@
     selectCell(object, address);
     void edit(presentationTextTarget(object, address), event);
   }
+  async function focusCell() {
+    await tick();
+    if (!selected || !cellAddress || editing) return;
+    svg?.querySelector<SVGElement>(
+      `[data-slide-object="${CSS.escape(selected.key)}"] [data-table-cell="${cellAddress.row}:${cellAddress.column}"]`,
+    )?.focus({ preventScroll: true });
+  }
+  function finishCell() {
+    editing = undefined;
+    pendingFormat = undefined;
+    void focusCell();
+  }
   function navigateCell(backward: boolean) {
     if (!selected?.table || !cellAddress) return false;
     const cells = selected.table.cells.filter((cell) => cell.text?.editable);
@@ -265,8 +278,9 @@
     );
     const next = cells[index + (backward ? -1 : 1)];
     if (!next) {
-      editing = undefined;
-      return false;
+      if (!editing) return false;
+      finishCell();
+      return true;
     }
     editCell(selected, next);
     return true;
@@ -550,6 +564,7 @@
     if (!editable || event.button !== 0) return;
     const outline = event.target instanceof Element && event.target.closest('.selection-outline');
     if (editing === object.key && mode === "move" && !outline) return;
+    activeCell = undefined;
     textClick = undefined;
     if (editing) {
       editing = undefined;
@@ -779,11 +794,35 @@
         return;
       }
     }
-    if (selectedKeys.length === 1 && selected.textEditable && !selected.table &&
+    if (cellAddress && selected.table && event.key.startsWith("Arrow")) {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = selected.table.cells.find(c => c.row === cellAddress.row && c.column === cellAddress.column);
+      if (!current) return;
+      const row = current.row + (event.key === "ArrowDown" ? current.rowSpan : event.key === "ArrowUp" ? -1 : 0);
+      const column = current.column + (event.key === "ArrowRight" ? current.columnSpan : event.key === "ArrowLeft" ? -1 : 0);
+      const next = selected.table.cells.find(c => row >= c.row && row < c.row + c.rowSpan &&
+        column >= c.column && column < c.column + c.columnSpan);
+      if (next) {
+        selectCell(selected, next);
+        void focusCell();
+      }
+      return;
+    }
+    if (cellAddress && (event.key === "Delete" || event.key === "Backspace")) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (textTarget?.textEditable && ontextedit) {
+        const end = slideTextValue(textTarget).length;
+        if (end) replace(textTarget, { start: 0, end }, "");
+      }
+      return;
+    }
+    if (textTarget?.textEditable && (!selected.table || (cellAddress && ontextedit)) &&
       event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
       event.preventDefault();
       event.stopPropagation();
-      void edit(selected, undefined, event.key);
+      void edit(textTarget, undefined, event.key);
       return;
     }
     if (event.key === "Enter" && selectedKeys.length === 1) {
@@ -1119,6 +1158,7 @@
                   }}
                   onnavigate={navigateCell}
                   editor={{
+                    initialText,
                     point: editPoint,
                     selection: restoredRange,
                     keepCaretVisible: !!minimumEditingTextSize,
@@ -1135,11 +1175,7 @@
                       }
                     },
                     onreplace: (range, value, undoGroup) => replace(object, range, value, undoGroup),
-                    onfinish: () => {
-                      editing = undefined;
-                      pendingFormat = undefined;
-                      void tick().then(() => svg?.focus({preventScroll: true}));
-                    },
+                    onfinish: finishCell,
                     onundo,
                     onshortcut: shortcut,
                     equation: equationFor(object, cellAddress),
