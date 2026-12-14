@@ -67,8 +67,8 @@ export { slideObjectEnclosed, translateSlideObject, resizeSlideSelection, type S
 export { findVisibleSlideIndex } from "./slideshow.ts";
 export { rebasePresentationCommands, PresentationRebaseConflict } from './collaboration.ts';
 
-export { findPresentationMatches } from './search.ts';
-export type { PresentationSearchMatch } from './search.ts';
+export { findPresentationMatches, presentationReplacement } from './search.ts';
+export type { PresentationSearchMatch, PresentationContentMatch } from './search.ts';
 
 export { presentationThemeColours } from './reader.ts';
 

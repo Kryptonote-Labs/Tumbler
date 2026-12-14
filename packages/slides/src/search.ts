@@ -1,3 +1,4 @@
+import type { PresentationCommand } from './commands.ts';
 import { findTextMatches, type TextSearchOptions } from '@tumblerjs/core';
 import {
   presentationTextTarget,
@@ -14,14 +15,36 @@ export interface PresentationSearchMatch extends PresentationTextRange {
   readonly editable: boolean;
 }
 
-/** Find individual occurrences in slide text and table cells, using editable UTF-16 offsets. */
+export type PresentationContentMatch = PresentationSearchMatch | (PresentationTextRange & {
+  readonly slideId: string;
+  readonly notes: true;
+  readonly editable: true;
+});
+
+/** Include speaker notes when requested. A shared layout label is a single source. */
 export function findPresentationMatches(
   document: PresentationDocument,
   query: string,
-  options: TextSearchOptions = {},
-): PresentationSearchMatch[] {
-  return document.slides.flatMap((slide) =>
-    slide.objects.flatMap((object) => {
+  options: TextSearchOptions & { includeNotes: true },
+): PresentationContentMatch[];
+export function findPresentationMatches(
+  document: PresentationDocument,
+  query: string,
+  options?: TextSearchOptions,
+): PresentationSearchMatch[];
+export function findPresentationMatches(
+  document: PresentationDocument,
+  query: string,
+  options: TextSearchOptions & { includeNotes?: boolean } = {},
+): PresentationContentMatch[] {
+  const inherited = new Set<string>();
+  return document.slides.flatMap((slide) => {
+    const matches: PresentationContentMatch[] = slide.objects.flatMap((object) => {
+      if (object.layer === 'layout' || object.layer === 'master') {
+        const source = JSON.stringify([object.key, slideTextValue(object)]);
+        if (inherited.has(source)) return [];
+        inherited.add(source);
+      }
       const targets = object.table
         ? object.table.cells.map((cell) => ({
             target: presentationTextTarget(object, cell),
@@ -37,6 +60,33 @@ export function findPresentationMatches(
           editable: target.textEditable,
         })),
       );
-    }),
-  );
+    });
+    if (options.includeNotes && slide.notes)
+      for (const range of findTextMatches(slide.notes, query, options))
+        matches.push({ slideId: slide.id, notes: true, editable: true, ...range });
+    return matches;
+  });
+}
+
+/** Apply results in reverse document order, collecting each slide's note changes into one edit. */
+export function presentationReplacement(
+  document: PresentationDocument,
+  matches: readonly PresentationContentMatch[],
+  value: string,
+): PresentationCommand | undefined {
+  const commands: Exclude<PresentationCommand, { name: 'batch' }>[] = [];
+  const notes = new Map<string, string>();
+  for (const match of [...matches].reverse()) {
+    if (!match.editable) continue;
+    const { slideId, start, end } = match;
+    if ('notes' in match) {
+      const text = notes.get(slideId) ?? document.slides.find(slide => slide.id === slideId)?.notes;
+      if (text !== undefined) notes.set(slideId, text.slice(0, start) + value + text.slice(end));
+    } else {
+      const { objectKey, cell } = match;
+      commands.push({ name: 'edit-text', slideId, objectKey, cell, start, end, value });
+    }
+  }
+  for (const [slideId, text] of notes) commands.push({ name: 'set-notes', slideId, notes: text });
+  return commands.length > 1 ? { name: 'batch', commands } : commands[0];
 }
