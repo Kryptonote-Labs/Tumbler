@@ -47,9 +47,22 @@ export const entranceAnimation = z
     duration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     delay: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
     direction: z.string().default(''),
+    repeat: z
+      .number()
+      .int()
+      .positive()
+      .max(Math.floor(Number.MAX_SAFE_INTEGER / 1000))
+      .optional(),
+    acceleration: z.number().min(0).max(1).optional(),
+    deceleration: z.number().min(0).max(1).optional(),
   })
   .strict()
   .superRefine((value, context) => {
+    if ((value.acceleration ?? 0) + (value.deceleration ?? 0) > 1)
+      context.addIssue({
+        code: 'custom',
+        message: 'Acceleration and deceleration cannot exceed the effect duration.',
+      });
     const directions: readonly string[] = ENTRANCE_ANIMATIONS[value.kind].directions;
     if (value.direction && !directions.includes(value.direction))
       context.addIssue({
@@ -123,13 +136,32 @@ export interface SlideAnimation {
 export function animationInput(cue: SlideAnimation): EntranceAnimation | undefined {
   if (!isEntranceAnimationKind(cue.kind) || cue.editable === false || !cue.entrance) return;
   const directions: readonly string[] = ENTRANCE_ANIMATIONS[cue.kind].directions;
-  return normalizeEntranceAnimation({
+  const tracks = cue.tracks?.filter((track) => track.behavior.kind !== 'visibility') ?? [];
+  const first = tracks[0];
+  // A single timing control cannot round-trip independent curves or repeats inside a preset.
+  if (
+    first &&
+    tracks.some(
+      (track) =>
+        track.autoReverse ||
+        track.repeat !== first.repeat ||
+        track.acceleration !== first.acceleration ||
+        track.deceleration !== first.deceleration ||
+        (track.repeat !== 1 && (track.delay || track.duration !== first.duration)),
+    )
+  )
+    return;
+  const parsed = entranceAnimation.safeParse({
     kind: cue.kind,
     start: cue.start ?? (cue.step ? 'click' : 'with'),
-    duration: cue.duration,
+    duration: first && first.repeat !== 1 ? first.duration : cue.duration,
+    ...(first && first.repeat !== 1 ? { repeat: first.repeat } : {}),
+    ...(first?.acceleration ? { acceleration: first.acceleration } : {}),
+    ...(first?.deceleration ? { deceleration: first.deceleration } : {}),
     delay: cue.startDelay ?? cue.delay,
     direction: directions.includes(cue.direction) ? cue.direction : '',
   });
+  return parsed.success ? parsed.data : undefined;
 }
 /** Recompute click groups after an authored change, keeping with/after anchored to the previous cue. */
 export function sequenceAnimations(cues: readonly SlideAnimation[]): SlideAnimation[] {

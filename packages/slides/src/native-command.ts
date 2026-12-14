@@ -1,7 +1,7 @@
 import { renumberSlides, resolveSlideFields } from './native-fields.ts';
 import { copyOffset } from './copy-placement.ts';
 import { sequenceAnimations } from './animation.ts';
-import { changeSlideAnimations } from './animation-authoring.ts';
+import { authoredAnimation, changeSlideAnimations, duplicateEntrances } from './animation-authoring.ts';
 import { normalizeSlideTransition } from './transitions.ts';
 import { ThemeColorScheme } from '@tumblerjs/ooxml';
 import { chartContentModel, mergeChartContent, bindChartTheme, bindChartImages } from '@tumblerjs/charts';
@@ -185,9 +185,19 @@ export function applyNativeModelCommand(
         x: object.transform.x + 16,
         y: object.transform.y + 16,
       });
+      const slide = target!.slide;
+      const effects = duplicateEntrances(slide, selected!.shapeId).map((animation) => {
+        const id = nextId();
+        createdAnimations.push(id);
+        return authoredAnimation(key, animation, id);
+      });
       patchSlide({
         ...target!,
-        slide: { ...target!.slide, objects: [...target!.slide.objects, object] },
+        slide: {
+          ...slide,
+          objects: [...slide.objects, object],
+          ...(effects.length ? { animations: sequenceAnimations([...(slide.animations ?? []), ...effects]) } : {}),
+        },
       });
       addObjects(command.slideId, [object]);
       break;

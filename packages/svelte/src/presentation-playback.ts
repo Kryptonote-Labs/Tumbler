@@ -91,8 +91,7 @@ export function presentationPlayback(node: SVGSVGElement, initial: PlaybackOptio
       previous.mode !== next.mode ||
       (previous.mode === 'preview' &&
         next.mode === 'preview' &&
-        previous.preview !== next.preview) ||
-      (previous.mode === 'slideshow' && next.mode === 'slideshow' && next.step < previous.step);
+        previous.preview !== next.preview);
     if (!enabled) {
       clear();
       previous = next;
@@ -123,8 +122,11 @@ export function presentationPlayback(node: SVGSVGElement, initial: PlaybackOptio
         view.performance.now() + (next.mode === 'slideshow' ? (next.entryDelay ?? 0) : 0),
       );
     }
-    if (next.mode === 'slideshow')
-      while (player && player.step < next.step) if (!player.advance(view.performance.now())) break;
+    if (next.mode === 'slideshow') {
+      const now = view.performance.now();
+      while (player.step > next.step) if (!player.retreat(now)) break;
+      while (player.step < next.step) if (!player.advance(now)) break;
+    }
     previous = next;
     view.cancelAnimationFrame(raf);
     paint(view.performance.now());

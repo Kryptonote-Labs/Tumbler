@@ -1,5 +1,6 @@
 import { createPresentation } from './authoring-xml.ts';
 import { pastePresentationObject } from './clipboard.ts';
+import { duplicateObject } from './authoring-objects.ts';
 import { compileNativeSlides } from './native-import.ts';
 import { compactNativeChanges } from './native-changes.ts';
 import { applyNativeModelCommand } from './native-command.ts';
@@ -334,11 +335,14 @@ export class NativePresentationDocument extends PresentationArtifact {
         }
       }
       const before = artifact;
-      artifact = applyPresentationCommand(artifact, command);
+      // Older archives duplicated only the shape. Replay exactly the effects recorded at edit time.
+      artifact = command.name === 'duplicate-object' && !change.createdAnimations?.length
+        ? duplicateObject(artifact, command.slideId, command.objectKey, false)
+        : applyPresentationCommand(artifact, command);
       const added = artifact.document.slides.filter(
         (s) => !before.document.slides.some((p) => p.id === s.id),
       );
-      if (command.name === 'add-animation') {
+      if (command.name === 'add-animation' || command.name === 'duplicate-object') {
         const old = before.document.slides.find(slide => slide.id === command.slideId)?.animations ?? [];
         const added = artifact.document.slides.find(slide => slide.id === command.slideId)?.animations?.filter(cue => !old.some(previous => previous.id === cue.id)) ?? [];
         change.createdAnimations?.forEach((id, index) => { const cue = added[index]; if (!cue?.id) throw new Error('Native export animation identity mismatch.'); animations.set(id, cue.id); });

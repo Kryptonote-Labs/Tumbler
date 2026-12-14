@@ -150,9 +150,7 @@ export function createPresentationAnimationPlayer(
     currentStep = 0;
     active = true;
   }
-  function advance(now: number) {
-    const next = Math.min(...cues.filter((cue) => cue.step > currentStep).map((cue) => cue.step));
-    if (!Number.isFinite(next)) return false;
+  function finishActiveGroups(now: number) {
     // Completing the current click group matches presenter navigation, while with/after share its clock.
     for (const [step, started] of activated) {
       const end = Math.max(
@@ -161,6 +159,20 @@ export function createPresentationAnimationPlayer(
       );
       activated.set(step, Math.min(started, now - end));
     }
+  }
+  /** Undo a whole click group, leaving earlier effects at their final frames. */
+  function retreat(now: number) {
+    if (!currentStep) return false;
+    activated.delete(currentStep);
+    currentStep = Math.max(...activated.keys());
+    finishActiveGroups(now);
+    active = true;
+    return true;
+  }
+  function advance(now: number) {
+    const next = Math.min(...cues.filter((cue) => cue.step > currentStep).map((cue) => cue.step));
+    if (!Number.isFinite(next)) return false;
+    finishActiveGroups(now);
     currentStep = next;
     activated.set(next, now);
     active = true;
@@ -280,6 +292,7 @@ export function createPresentationAnimationPlayer(
   return {
     reset,
     advance,
+    retreat,
     sample,
     get step() {
       return currentStep;

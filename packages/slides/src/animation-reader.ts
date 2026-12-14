@@ -118,8 +118,9 @@ export function readAnimationCues(timing: Element | undefined) {
       if (interactive)
         warn('Interactive animation triggers are preserved but cannot be played yet.');
       const target = tracks.find((track) => track.target)?.target ?? '';
+      const id = animationAttribute(common, 'id');
       cues.push({
-        id: animationAttribute(common, 'id') ?? `effect-${cues.length}`,
+        ...(id ? { id } : {}),
         target,
         kind,
         entrance,
@@ -130,6 +131,7 @@ export function readAnimationCues(timing: Element | undefined) {
         start,
         tracks: localTracks,
         editable:
+          !!id &&
           !interactive &&
           entrance &&
           tracks.every(
