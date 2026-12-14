@@ -131,7 +131,7 @@ export class PresentationArtifact {
     );
   }
 
-  updateObject(change: PresentationObjectChange): PresentationArtifact {
+  updateObject(change: PresentationObjectChange, materializeTransform = false): PresentationArtifact {
     const { object, source } = this.target(change.slideId, change.objectKey);
     if (!object.movable)
       throw new PresentationError(
@@ -165,7 +165,7 @@ export class PresentationArtifact {
         "Object bounds must be finite with valid dimensions.",
       );
     if (
-      angle === previousAngle &&
+      !materializeTransform && angle === previousAngle &&
       values.every(
         (value, index) =>
           Math.round(value * EMUS_PER_PIXEL) ===

@@ -187,6 +187,8 @@ export interface SlideObject {
   readonly alternateTransformIds?: readonly number[];
 }
 export interface PresentationSlide {
+  /** Corresponding built-in authoring layout, if the related slide layout has a known type. */
+  readonly layout?: import("./authoring-layout.ts").PresentationLayout | undefined;
   readonly animationVersion?: 1;
   readonly animationEditingRestriction?: string | undefined;
   readonly animations?: readonly import('./timing.ts').SlideAnimation[];
@@ -195,6 +197,8 @@ export interface PresentationSlide {
   readonly part: string;
   readonly title: string;
   readonly hidden: boolean;
+  /** Inherited decoration suppressed by this slide's showMasterSp flag. */
+  readonly hiddenMasterObjects?: readonly SlideObject[] | undefined;
   readonly notes: string;
   readonly background: string;
   readonly backgroundPattern?: import('./appearance.ts').DrawingPattern | undefined;

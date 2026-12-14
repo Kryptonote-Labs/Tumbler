@@ -20,11 +20,12 @@ import {
   deleteSlide,
   insertSlide,
   moveSlide,
-  setSlideHidden,
+  setSlideVisibility,
   setSlideNotes,
   slideById,
 } from "./authoring-slides.ts";
 import { arrangeObject, deleteObject, duplicateObject, insertObject } from "./authoring-objects.ts";
+import { layoutNames } from "./layout-slots.ts";
 import { applyPresentationLayout } from "./authoring-layout.ts";
 import { paragraphFormat } from "./paragraph-format.ts";
 
@@ -132,7 +133,7 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
     .object({
       name: z.literal("layout"),
       slideId: id,
-      layout: z.enum(["blank", "title", "title-content", "two-content"]),
+      layout: z.enum(layoutNames),
     })
     .strict(),
   z
@@ -145,6 +146,7 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
     .strict(),
   z.object({ name: z.literal("set-notes"), slideId: id, notes: z.string() }).strict(),
   z.object({ name: z.literal("delete-slide"), slideId: id }).strict(),
+  z.object({ name: z.literal("set-master-objects-hidden"), slideId: id, hidden: z.boolean() }).strict(),
   z.object({ name: z.literal("set-slide-hidden"), slideId: id, hidden: z.boolean() }).strict(),
   z
     .object({ name: z.literal("move-slide"), slideId: id, index: z.number().int().nonnegative() })
@@ -353,7 +355,9 @@ export function applyPresentationCommand(
     case "set-transition":
       return setSlideTransition(artifact, command.slideId, command.transition);
     case "set-slide-hidden":
-      return setSlideHidden(artifact, command.slideId, command.hidden);
+      return setSlideVisibility(artifact, command.slideId, "show", command.hidden);
+    case "set-master-objects-hidden":
+      return setSlideVisibility(artifact, command.slideId, "showMasterSp", command.hidden);
     case "move-slide":
       return moveSlide(artifact, command.slideId, command.index);
     case "background":

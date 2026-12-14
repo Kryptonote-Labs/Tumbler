@@ -1,4 +1,5 @@
 /** Headless PresentationML reading, preservation, scenes, and bounded editing. */
+export { LAYOUTS as presentationLayoutSlots, type PresentationLayout } from "./layout-slots.ts";
 export { openPresentationDocument } from "./reader.ts";
 export { openPresentationArtifact, PresentationArtifact } from "./artifact.ts";
 export {
