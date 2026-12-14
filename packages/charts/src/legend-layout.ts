@@ -33,7 +33,8 @@ export function layoutChartLegend(model: SupportedChartModel, width: number, hei
 
 function automaticChartLegend(model: SupportedChartModel, width: number, height: number, measure: Measure, bands?: readonly number[], resolve?: ChartColorResolver, options: ChartSceneOptions = {}) {
   const pie = ['pie', 'doughnut', 'of-pie'].includes(model.kind);
-  const labelX = pie || model.kind === 'bubble' || model.kind === 'scatter' ? 15 : model.kind === 'surface' ? 14 : 12;
+  const lineKeys = model.series.length > 1 && (model.kind === 'line' || model.plots?.some(plot => plot.kind === 'line'));
+  const labelX = lineKeys || pie || model.kind === 'bubble' || model.kind === 'scatter' ? 15 : model.kind === 'surface' ? 14 : 12;
   const position = model.legend?.position ?? 'right', horizontal = position === 'top' || position === 'bottom';
   const padding = pie ? 16 : 8, available = Math.max(1, width - padding * 2);
   const shown = chartLegendEntries(model, chartLegendItems(model, bands, { dateSystem: model.dateSystem ?? '1900', ...options }), resolve);
