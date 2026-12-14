@@ -1,3 +1,4 @@
+import { fitSpreadsheetNumber } from './numeric-fit.ts';
 import { applySpreadsheetDifferentialFormats, type SpreadsheetCellFormat, type SpreadsheetColor, type SpreadsheetDifferentialFormat } from './styles.ts';
 import type { CellAddress } from './references.ts';
 import type { SpreadsheetCellValue, SpreadsheetWorksheet } from './worksheet.ts';
@@ -42,6 +43,7 @@ export interface SpreadsheetBorderPaint {
  */
 export interface SpreadsheetCellPaint {
   readonly text: string;
+  readonly numeric?: { readonly value: number; readonly general: boolean };
   readonly fill: string | undefined;
   readonly color: string | undefined;
   readonly fontFamily: string;
@@ -102,7 +104,7 @@ export function spreadsheetPaintStyle(
 }
 
 /** Resolves theme colours, fonts and borders for a style returned by `spreadsheetPaintStyle`. */
-export function resolveSpreadsheetCellPaint(sheet: SpreadsheetWorksheet, style: SpreadsheetCellFormat, text: string): SpreadsheetCellPaint {
+export function resolveSpreadsheetCellPaint(sheet: SpreadsheetWorksheet, style: SpreadsheetCellFormat, text: string, value?: SpreadsheetCellValue): SpreadsheetCellPaint {
   const color = (value: SpreadsheetColor | undefined) => {
     const argb = sheet.styles.resolveColor(value);
     return argb ? `#${argb.slice(2)}` : undefined;
@@ -120,6 +122,9 @@ export function resolveSpreadsheetCellPaint(sheet: SpreadsheetWorksheet, style: 
   const { horizontal, vertical } = style.alignment;
   return {
     text,
+    ...(value?.type === 'number' && !style.alignment.shrinkToFit ? {
+      numeric: { value: value.value, general: style.numberFormatCode?.toLowerCase() === 'general' || (style.numberFormatCode === undefined && style.numberFormatId === 0) },
+    } : {}),
     fill: style.fill.patternType === 'solid' ? color(style.fill.foreground) : undefined,
     color: color(style.font.color),
     fontFamily: sheet.styles.resolveFontName(style.font),
@@ -197,13 +202,18 @@ export function paintSpreadsheetCell(
   context.direction = cell.rtl ? 'rtl' : 'ltr';
   context.textBaseline = 'alphabetic';
   const stacked = cell.rotation === 255;
+  const borderWidth = (side: SpreadsheetBorderSide) => cell.borders[side]?.width ?? (side === 'bottom' || side === 'right' ? 1 : 0);
+  const indent = cell.indent > 0 ? cell.indent * context.measureText('0').width * 3 : 0;
+  const numeric = cell.rotation === 0 && !cell.wrap ? cell.numeric : undefined;
+  const padding = numeric ? 2 : 8;
+  const available = width - borderWidth('left') - borderWidth('right') - 2 * padding - indent;
+  const text = numeric ? fitSpreadsheetNumber(cell.text, numeric.value, numeric.general, available, s => context.measureText(s).width) : cell.text;
   const lines = stacked
     ? [...cell.text.replaceAll('\n', '')]
     : cell.wrap
       ? wrapSpreadsheetText(context, cell.text, Math.max(0, width - 16))
-      : [cell.text.replaceAll('\n', ' ')];
+      : [text.replaceAll('\n', ' ')];
   const blockHeight = font.lineHeight * lines.length;
-  const borderWidth = (side: SpreadsheetBorderSide) => cell.borders[side]?.width ?? (side === 'bottom' || side === 'right' ? 1 : 0);
   const contentTop = top + borderWidth('top') + 1;
   const contentHeight = height - borderWidth('top') - 1 - borderWidth('bottom') - 1;
   const textTop = cell.vertical === 'top'
@@ -211,13 +221,12 @@ export function paintSpreadsheetCell(
     : cell.vertical === 'center'
       ? contentTop + (contentHeight - blockHeight) / 2
       : contentTop + contentHeight - blockHeight;
-  const indent = cell.indent > 0 ? cell.indent * context.measureText('0').width * 3 : 0;
   const horizontal = stacked ? 'center' : cell.horizontal;
   const x = horizontal === 'right'
-    ? left + width - borderWidth('right') - 8 - indent
+    ? left + width - borderWidth('right') - padding - indent
     : horizontal === 'center'
       ? left + (width + borderWidth('left') - borderWidth('right')) / 2
-      : left + borderWidth('left') + 8 + indent;
+      : left + borderWidth('left') + padding + indent;
   context.textAlign = horizontal;
   if (cell.rotation !== 0 && !stacked) {
     context.translate(left + width / 2, top + height / 2);
