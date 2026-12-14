@@ -1,3 +1,6 @@
+import { formatSlideDate } from './text-date.ts';
+import { paintDrawingGradient } from '@tumblerjs/ooxml';
+import { paintTextDecoration } from './canvas-decoration.ts';
 import { layoutMath, type MathLayout } from '@tumblerjs/core/math';
 import type { SlideText, SlideTextRun } from './model.ts';
 import { slideLineBox, slideParagraphFontSize } from './text-line-box.ts';
@@ -9,11 +12,12 @@ type Fragment = {
   width: number;
   font: string;
   justifyGap?: true;
+  bullet?: true;
   box: ReturnType<typeof slideLineBox>;
   /** An equation run's layout, drawn in place of its object character. */
   math?: MathLayout;
 };
-type Token = { kind: 'word' | 'space' | 'break'; fragments: Fragment[] };
+type Token = { kind: 'word' | 'space' | 'break' | 'tab'; fragments: Fragment[] };
 
 // An inline style change within a word or a space sequence isn't a wrap opportunity.
 // An equation is one word of its own.
@@ -21,7 +25,7 @@ function* textTokens(
   runs: readonly SlideTextRun[],
   measure: (text: string, run: SlideTextRun) => Fragment,
   equation: (run: SlideTextRun) => Fragment,
-) {
+): Generator<Token> {
   let pending: Token | undefined;
   for (const run of runs) {
     if (run.equation) {
@@ -30,14 +34,26 @@ function* textTokens(
       yield { kind: 'word', fragments: [equation(run)] };
       continue;
     }
-    for (const value of run.text.match(/\r\n?|\n|[ \t]+|[^ \t\r\n]+/gu) ?? []) {
+    for (const value of run.text.match(/\r\n?|\n|\t| +|[^ \t\r\n]+/gu) ?? []) {
+      if (value === '\t') {
+        if (pending) yield pending;
+        pending = undefined;
+        yield { kind: 'tab', fragments: [] };
+        continue;
+      }
       const kind = value[0] === '\n' || value[0] === '\r' ? 'break' : /^[ \t]/u.test(value) ? 'space' : 'word';
       if (pending && (pending.kind !== kind || kind === 'break')) {
         yield pending;
         pending = undefined;
       }
       pending ??= { kind, fragments: [] };
-      if (kind !== 'break') pending.fragments.push(measure(value, run));
+      if (kind === 'break') continue;
+      if (run.capitals === 'small') {
+        for (const part of value.match(/(?:\p{Ll}\p{M}*)+|[^\p{Ll}]+/gu) ?? []) {
+          const small = /^\p{Ll}/u.test(part);
+          pending.fragments.push(measure(part.toUpperCase(), small ? { ...run, fontSize: run.fontSize * 0.8 } : run));
+        }
+      } else pending.fragments.push(measure(run.capitals === 'all' ? value.toUpperCase() : value, run));
     }
   }
   if (pending) yield pending;
@@ -54,10 +70,12 @@ type Line = {
   limit: number;
   softWrap: boolean;
   gaps: number;
+  columnStart?: boolean;
+  rtl: boolean;
 };
 
 /** Measures text with the alphabetic baseline the painter uses. */
-export type SlideTextMeasurer = Pick<SlideCanvasContext<unknown, unknown>, 'font' | 'measureText'>;
+export type SlideTextMeasurer = Pick<SlideCanvasContext<unknown, unknown>, 'font' | 'measureText' | 'letterSpacing'>;
 export type SlideTextLine = Line;
 export type SlideTextLayout = ReturnType<typeof layoutSlideText>;
 
@@ -67,10 +85,13 @@ export function layoutSlideText(
   text: SlideText,
   width: number,
   height: number,
-  options: Pick<SlideCanvasOptions<unknown, unknown>, 'prepareFont' | 'fallbackFonts' | 'fontFamily'>,
+  options: Pick<SlideCanvasOptions<unknown, unknown>, 'prepareFont' | 'fallbackFonts' | 'fontFamily' | 'fieldDate'>,
 ) {
+  const originalSpacing = ctx.letterSpacing;
   const [top, right, bottom, left] = text.inset;
-  const available = Math.max(1, width - left - right);
+  const columns = text.columns ?? 1;
+  const gap = text.columnGap ?? 0;
+  const available = Math.max(1, (width - left - right - gap * (columns - 1)) / columns);
   const font = (size: number, run?: SlideTextRun) => {
     const family = run?.fontFamily ?? 'Arial';
     const primary = options.prepareFont?.(family) ?? family;
@@ -101,6 +122,7 @@ export function layoutSlideText(
       const x = paragraph.marginLeft + (first ? paragraph.indent : 0);
       return {
         fragments: [],
+        rtl: !!paragraph.rtl,
         width: 0,
         ...strut,
         x,
@@ -117,9 +139,11 @@ export function layoutSlideText(
     const measure = (value: string, run: SlideTextRun): Fragment => {
       const cssFont = font(run.fontSize, run);
       ctx.font = cssFont;
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${run.spacing ?? 0}px`;
       return { text: value, run, width: ctx.measureText(value).width, font: cssFont, box: box(cssFont, run.fontSize) };
     };
     const equation = (run: SlideTextRun): Fragment => {
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
       const math = layoutMath(run.equation!, {
         size: run.fontSize,
         bold: run.bold,
@@ -153,7 +177,7 @@ export function layoutSlideText(
         fontSize: paragraph.bulletSize ?? base.fontSize,
         color: paragraph.bulletColor ?? base.color,
       });
-      append({ ...bullet, width: Math.max(bullet.width, -paragraph.indent) });
+      append({ ...bullet, bullet: true, width: Math.max(bullet.width, -paragraph.indent) });
     }
     let hasWord = false;
     const flush = (softWrap: boolean) => {
@@ -164,7 +188,44 @@ export function layoutSlideText(
       line = makeLine();
     };
     let spaces: Fragment[] = [];
-    for (const token of textTokens(paragraph.runs, measure, equation)) {
+    const runs = paragraph.runs.some(run => run.dateField)
+      ? paragraph.runs.map(run => run.dateField ? {
+          ...run,
+          text: formatSlideDate(options.fieldDate ?? new Date(), run.dateField.format, run.dateField.language),
+        } : run)
+      : paragraph.runs;
+    const tokens = textTokens(runs, measure, equation);
+    const fields = runs.some(run => run.text.includes('\t')) ? [...tokens] : undefined;
+    let index = 0;
+    for (const token of fields ?? tokens) {
+      index++;
+      if (token.kind === 'tab' && fields) {
+        spaces.forEach(append);
+        spaces = [];
+        const x = line.x + line.width;
+        const stop = paragraph.tabs?.find(tab => tab.position > x);
+        const step = paragraph.defaultTabSize ?? text.tabSize ?? 96;
+        const position = stop?.position ?? (Math.floor(x / step) + 1) * step;
+        let suffix = 0;
+        if (stop && stop.alignment !== 'l') {
+          field: for (let i = index; i < fields.length; i++) {
+            const next = fields[i]!;
+            if (next.kind === 'tab' || next.kind === 'break') break;
+            for (const fragment of next.fragments) {
+              if (stop.alignment === 'dec' && /[.,]/.test(fragment.text)) {
+                suffix += measure(fragment.text.split(/[.,]/)[0]!, fragment.run).width;
+                break field;
+              }
+              suffix += fragment.width;
+            }
+          }
+          if (stop.alignment === 'ctr') suffix /= 2;
+        }
+        // Keep the tab advance separate from justified word spacing.
+        const advance = Math.max(0, position - x - suffix);
+        if (base) append({ ...measure('', base), width: advance });
+        continue;
+      }
       if (token.kind === 'break') {
         if (!text.wrap) spaces.forEach(append);
         flush(false);
@@ -206,14 +267,45 @@ export function layoutSlideText(
     line.after += paragraph.after;
     lines.push(line);
   }
-  const total = lines.reduce((sum, line) => sum + line.before + line.ascent + line.descent + line.after, 0);
   const innerHeight = Math.max(1, height - top - bottom);
+  let column = 0, used = 0, total = 0;
+  for (const line of lines) {
+    const advance = line.before + line.ascent + line.descent + line.after;
+    if (column + 1 < columns && used > 0 && used + advance > innerHeight) {
+      column++;
+      line.columnStart = true;
+      used = 0;
+    }
+    line.x += column * (available + gap);
+    used += advance;
+    total = Math.max(total, used);
+  }
   const offset = top + (text.anchor === 'center'
     ? (innerHeight - total) / 2
     : text.anchor === 'bottom'
       ? innerHeight - total
       : 0);
+  if (originalSpacing !== undefined) ctx.letterSpacing = originalSpacing;
   return { lines, total, innerHeight, offset, left };
+}
+
+/** Shape a whole directional span so the canvas sees neutral characters and
+ * numbers in context, even when the reader split one run by script. */
+function rtlFragments(line: Line): Fragment[] {
+  const spans: Fragment[] = [];
+  for (const fragment of line.fragments) {
+    const last = spans.at(-1);
+    const { run } = fragment;
+    if (last && !last.bullet && last.text && fragment.text && last.font === fragment.font &&
+        last.run.color === run.color && last.run.baseline === run.baseline &&
+        last.run.underlineStyle === run.underlineStyle && last.run.strike === run.strike &&
+        last.run.highlight === run.highlight && last.run.outline === run.outline &&
+        last.run.textGradient === run.textGradient && last.run.doubleStrike === run.doubleStrike && last.run.spacing === run.spacing && last.run.hyperlink === run.hyperlink) {
+      last.text += fragment.text;
+      last.width += fragment.width;
+    } else spans.push({ ...fragment });
+  }
+  return spans.reverse();
 }
 
 /** Wraps styled runs and respects paragraph spacing, insets, bullets and vertical anchoring. */
@@ -226,6 +318,18 @@ export function paintSlideText<Path, Image>(
   shapeLink?: SlideTextRun['hyperlink'],
 ) {
   ctx.save();
+  const vertical = text.direction === 'vert' ? 90 : text.direction === 'vert270' ? -90 : 0;
+  const angle = (text.rotation ?? 0) + vertical;
+  if (angle || vertical) {
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(angle * Math.PI / 180);
+    if (vertical) {
+      [width, height] = [height, width];
+      const [t, r, b, l] = text.inset;
+      text = { ...text, inset: vertical > 0 ? [r, b, l, t] : [l, t, r, b] };
+    }
+    ctx.translate(-width / 2, -height / 2);
+  }
   ctx.textBaseline = 'alphabetic';
   const { lines, total, offset, left } = layoutSlideText(ctx, text, width, height, options);
   // Run sizes already include the saved normAutofit fontScale.
@@ -255,6 +359,7 @@ export function paintSlideText<Path, Image>(
       : 0;
     let x = line.x +
       (line.align === 'center' ? remaining / 2 : line.align === 'right' ? remaining : 0);
+    if (line.columnStart) y = 0;
     y += line.before + line.ascent;
     let active: SlideTextRun['hyperlink'];
     let start = x;
@@ -266,7 +371,8 @@ export function paintSlideText<Path, Image>(
       const bottom = clipY ? Math.min(y + line.descent, height - offset) : y + line.descent;
       if (rightEdge > leftEdge && bottom > top) options.link?.(active, leftEdge, top, rightEdge, bottom);
     };
-    for (const fragment of line.fragments) {
+    ctx.direction = line.rtl ? 'rtl' : 'ltr';
+    for (const fragment of line.rtl && !justify ? rtlFragments(line) : line.fragments) {
       if (options.link && fragment.run.hyperlink !== active) {
         flushLink();
         active = fragment.run.hyperlink;
@@ -274,19 +380,28 @@ export function paintSlideText<Path, Image>(
       }
       const { run } = fragment;
       ctx.font = fragment.font;
-      ctx.fillStyle = run.color;
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${run.spacing ?? 0}px`;
       const baseline = y - (run.baseline ?? 0) * run.fontSize;
-      if (fragment.math) paintMath(ctx, fragment, x, baseline, options);
-      else ctx.fillText(fragment.text, x, baseline);
-      if (run.underline || run.strike) {
-        ctx.beginPath();
-        ctx.lineWidth = Math.max(0.7, run.fontSize / 16);
-        ctx.strokeStyle = run.color;
-        const offset = run.strike ? -run.fontSize * 0.3 : run.fontSize * 0.1;
-        ctx.moveTo(x, baseline + offset);
-        ctx.lineTo(x + fragment.width, baseline + offset);
-        ctx.stroke();
+      if (run.highlight) {
+        ctx.fillStyle = run.highlight;
+        ctx.fillRect(x, baseline - fragment.box.ascent, fragment.width, fragment.box.ascent + fragment.box.descent);
       }
+      ctx.fillStyle = run.textGradient?.kind === 'linear'
+        ? paintDrawingGradient(ctx, run.textGradient, run.color, fragment.width, run.fontSize, { x, y: baseline - run.fontSize })
+        : run.color;
+      if (fragment.math) paintMath(ctx, fragment, x, baseline, options);
+      else {
+        if (run.color !== 'none') ctx.fillText(fragment.text, x, baseline);
+        if (run.outline && ctx.strokeText) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.strokeStyle = run.outline.color;
+          ctx.lineWidth = run.outline.width;
+          ctx.strokeText(fragment.text, x, baseline);
+          ctx.restore();
+        }
+      }
+      paintTextDecoration(ctx, run, fragment.text, x, baseline, fragment.width);
       x += fragment.width + (fragment.justifyGap ? justify : 0);
     }
     flushLink();

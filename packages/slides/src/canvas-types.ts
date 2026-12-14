@@ -4,6 +4,9 @@ import type { DrawingPictureFill } from './appearance.ts';
 
 /** Portable subset satisfied by browser and server Canvas 2D implementations. */
 export interface SlideCanvasContext<Path, Image> extends ChartCanvasContext<Path, Image> {
+  strokeText?(text: string, x: number, y: number): void;
+  letterSpacing?: string;
+  direction?: 'rtl' | 'ltr' | 'inherit';
   transform(a: number, b: number, c: number, d: number, e: number, f: number): void;
   scale(x: number, y: number): void;
   fillRect(x: number, y: number, width: number, height: number): void;
@@ -41,6 +44,8 @@ export interface SlideCanvasOptions<Path, Image> {
   readonly link?: (target: NonNullable<import('./model.ts').SlideTextRun['hyperlink']>,
     left: number, top: number, right: number, bottom: number) => void;
   readonly scale?: number;
+  /** Instant shared by all dynamic date and time fields in an export. */
+  readonly fieldDate?: Date;
   readonly path: (d: string) => Path;
   /** Hosts decode embedded bytes once before painting; missing images remain unpainted. */
   readonly image?: (
