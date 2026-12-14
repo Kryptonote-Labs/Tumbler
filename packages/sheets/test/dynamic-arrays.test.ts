@@ -44,3 +44,20 @@ test("formula operators round trip through native names without touching quoted 
   expect(displayExcelFormula(stored)).toBe(formula);
   expect(workbook().editFormula("F1", "ROWS(B1#)").calculation.displayText("F1")).toBe("4");
 });
+
+test("new spills share metadata, survive a copy and release their anchor on overwrite", async () => {
+  const { createSpreadsheet, applySpreadsheetCommand } = await import("../src/index.ts");
+  const a = createSpreadsheet().editCell("A1", 3).editFormula("B1", "SEQUENCE(A1)").editFormula("C1", "SUM(B1#)");
+  const b = openSpreadsheetArtifact(a.bytes());
+  expect(b.worksheet.cell("B1")?.group).toMatchObject({ kind: "array", dynamic: true });
+  expect(b.worksheet.cell("C1")?.group).toMatchObject({ kind: "array", dynamic: true });
+  expect(b.calculation.displayText("C1")).toBe("6");
+  const copy = applySpreadsheetCommand(b, {name:"copy-range", sheetId:"1", targetSheetId:"1", range:"B1", reference:"B6"});
+  expect(copy.worksheet.cell("B6")?.group).toMatchObject({ dynamic: true, range: { start: { row: 6, column: 2 } } });
+  expect(copy.editCell("A6", 2).calculation.displayText("B7")).toBe("2");
+  const cleared = copy.editCell("B1", "done");
+  expect(cleared.worksheet.cell("B1")?.group).toBeUndefined();
+  expect(cleared.calculation.displayText("B2")).toBe("");
+  expect(cleared.calculation.displayText("B1")).toBe("done");
+  expect(cleared.editFormula("B1", '"_xlfn.SEQUENCE(2)"').worksheet.cell("B1")?.group).toBeUndefined();
+});

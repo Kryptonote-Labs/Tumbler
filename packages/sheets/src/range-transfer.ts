@@ -1,3 +1,4 @@
+import { isDynamicAnchor } from "./dynamic-arrays.ts";
 import { beginLosslessXmlEdit, type LosslessXmlElement } from "@tumblerjs/ooxml";
 import { beginPackageTransaction } from "@tumblerjs/opc";
 import { SpreadsheetArtifact } from "./artifact.ts";
@@ -22,7 +23,7 @@ function checkRegion(worksheet: SpreadsheetWorksheet, range: CellRange) {
     throw new Error("This range intersects a merge, table or hyperlink that cannot be transferred safely.");
   }
   for (const row of worksheet.rows) for (const cell of row.cells) {
-    if (cell.group?.kind === "array" && intersects(cell.group.range, range)) throw new Error("Cannot transfer an array formula.");
+    if (cell.group?.kind === "array" && !isDynamicAnchor(cell.group) && intersects(cell.group.range, range)) throw new Error("Cannot transfer an array formula.");
   }
 }
 
@@ -104,7 +105,7 @@ export function transferRange(
         const before = cell.formula!;
         const after = rewrite(before, sheet.name);
         if (after !== before) {
-          if (cell.group) throw new Error("Cannot change part of a grouped formula.");
+          if (cell.group && !isDynamicAnchor(cell.group)) throw new Error("Cannot change part of a grouped formula.");
           writer.setText(f, after);
         }
       }
@@ -156,7 +157,8 @@ function transferMarkup(worksheet: SpreadsheetWorksheet, node: LosslessXmlElemen
       if (child.localName === "v") return "";
       if (child.localName === "f") {
         const text = formula.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
-        return `<${child.qualified}>${text}</${child.qualified}>`;
+        const array = attribute(child, "t")?.value === "array" ? ` t="array" ref="${formatCellReference(address)}"` : "";
+        return `<${child.qualified}${array}>${text}</${child.qualified}>`;
       }
     }
     return doc.source.slice(child.span.start,child.span.end);
