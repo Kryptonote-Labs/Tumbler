@@ -1,3 +1,4 @@
+import { renderOfficeInkRaster } from '@tumblerjs/ink';
 import { expect, test } from 'bun:test';
 import { createWordArtifact, NativeWordDocument, openWordArtifact, wordInkPoints, type WordAuthoredInk } from '../src/index.ts';
 
@@ -7,7 +8,7 @@ test('authored pen and highlighter are native editable ink with calibrated press
   const drawings = [...openWordArtifact(artifact.bytes()).document.drawings.values()];
   expect(drawings).toHaveLength(2);
   expect(drawings[0]!.ink!.traces[0]!.points).toEqual(ink.points.map(p => [Math.round(p[0] * 2540 / 72), Math.round(p[1] * 2540 / 72), Math.round(p[2] * 1023)]));
-  expect(drawings.every(d => d.kind === 'image' && d.inkRendering === 'vector')).toBe(true);
+  expect(drawings.map(d => d.kind === 'image' && d.inkRendering)).toEqual(['vector', 'raster']);
   expect(drawings[0]!.anchor?.horizontalOffsetPoints).toBe(72);
   expect(drawings[0]!.inkSource!.partName.value).not.toBe(drawings[1]!.inkSource!.partName.value);
 });
@@ -73,4 +74,16 @@ test('a single dot in a shared frame retains its offset without stretching', () 
   expect(dot!.x).toBeCloseTo(30, 1);
   expect(dot!.y).toBeCloseTo(40, 1);
   expect(drawing.inkRenderingDiagnostics).toBeUndefined();
+});
+
+test('a yellow highlighter reopened from DOCX preserves black ink and colours white paper', () => {
+  const stroke = { ...ink, highlighter: true, color: '#ffff00', size: 12 };
+  const file = createWordArtifact({ paragraphs: [{ runs: [{ text: '\uFFFC', ink: stroke }] }] });
+  const [drawing] = openWordArtifact(file.bytes()).document.drawings.values();
+  const result = renderOfficeInkRaster(drawing!.ink!, {
+    bounds: { x: 39, y: 25, width: 2, height: 1 }, scale: 1,
+    destination: new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255]),
+  });
+  if (!result.supported) throw new Error(JSON.stringify(result.diagnostics));
+  expect([...result.data]).toEqual([0, 0, 0, 255, 255, 255, 0, 255]);
 });

@@ -6,7 +6,7 @@ export interface AuthoredInkStroke {
   readonly highlighter?: boolean;
 }
 /** Office InkML with explicit calibration, independent of the host device. */
-export function authoredOfficeInkXml(strokes: readonly AuthoredInkStroke[]): string {
+export function authoredOfficeInkXml(strokes: readonly AuthoredInkStroke[], highlighter: 'transparent' | 'maskPen' = 'transparent'): string {
   if (
     !strokes.length ||
     strokes.some(
@@ -19,10 +19,14 @@ export function authoredOfficeInkXml(strokes: readonly AuthoredInkStroke[]): str
     )
   )
     throw new TypeError('Invalid ink strokes.');
+  // Masking needs the underlying page. Standalone SVG consumers use transparency.
+  const highlight = highlighter === 'maskPen'
+    ? '<brushProperty name="rasterOp" value="maskPen"/><brushProperty name="transparency" value="0"/>'
+    : '<brushProperty name="transparency" value="128"/>';
   const brushes = strokes
     .map(
       (stroke, i) =>
-        `<brush xml:id="pen${i}"><brushProperty name="width" value="${stroke.size}" units="pt"/><brushProperty name="height" value="${stroke.size}" units="pt"/><brushProperty name="color" value="${stroke.color}"/><brushProperty name="tip" value="${stroke.highlighter ? 'rectangle' : 'ellipse'}"/><brushProperty name="transparency" value="${stroke.highlighter ? 128 : 0}"/><brushProperty name="ignorePressure" value="${stroke.highlighter ? 'true' : 'false'}"/><brushProperty name="fitToCurve" value="false"/></brush>`,
+        `<brush xml:id="pen${i}"><brushProperty name="width" value="${stroke.size}" units="pt"/><brushProperty name="height" value="${stroke.size}" units="pt"/><brushProperty name="color" value="${stroke.color}"/><brushProperty name="tip" value="${stroke.highlighter ? 'rectangle' : 'ellipse'}"/>${stroke.highlighter ? highlight : '<brushProperty name="transparency" value="0"/>'}<brushProperty name="ignorePressure" value="${stroke.highlighter ? 'true' : 'false'}"/><brushProperty name="fitToCurve" value="false"/></brush>`,
     )
     .join('');
   const traces = strokes

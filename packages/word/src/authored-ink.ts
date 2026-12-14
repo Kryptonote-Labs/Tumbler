@@ -46,7 +46,7 @@ export function isWordAuthoredInk(value: unknown): value is WordAuthoredInk {
 export function authoredInkXml(ink: WordAuthoredInk): string {
   if (!isWordAuthoredInk(ink)) throw new TypeError('Invalid authored ink.');
   const strokes = ink.strokes ?? [ink];
-  return authoredOfficeInkXml(strokes);
+  return authoredOfficeInkXml(strokes, 'maskPen');
 }
 
 export function authoredInkMarkup(ink: WordAuthoredInk, id: number, availableWidth: number) {
