@@ -103,7 +103,7 @@ export {presentationSlideNeedsCompiledContent,presentationSlideResources,present
 export {presentationNativeContent} from "./native-archive.ts";
 
 export { presentationFormatPainterSample, presentationFormatPainterCommands, type PresentationFormatPainterSample } from './format-painter.ts';
-export { exportPresentationPdf, presentationOutputSlides, type PresentationPdfBackend } from './pdf.ts';
+export { exportPresentationPdf, presentationOutputSlides, type PresentationPdfBackend, type PresentationSlideRange } from './pdf.ts';
 
 export { presentationChartContent, editPresentationChart, insertPresentationChart } from './chart-authoring.ts';
 

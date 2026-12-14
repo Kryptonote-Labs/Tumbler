@@ -54,3 +54,23 @@ test('visible-only PDF omits hidden pages without changing the editable deck', (
   });
   expect(exportVisible).toThrow('No visible slides');
 });
+
+test('speaker copies use original range positions before filtering hidden slides', () => {
+  let deck = createPresentation();
+  for (const index of [1, 2]) deck = applyPresentationCommand(deck, { name: 'insert-slide', index });
+  deck = applyPresentationCommand(deck, {
+    name: 'set-slide-hidden', slideId: deck.document.slides[0]!.id, hidden: true,
+  });
+  deck = applyPresentationCommand(deck, {
+    name: 'set-notes', slideId: deck.document.slides[1]!.id, notes: 'Speaker only',
+  });
+  const pdf = new PDFDocument();
+  const bytes = exportPresentationPdf<Path2D, never>(deck.document, {
+    beginPage: (width, height) => pdf.beginPage(width, height) as SKRSContext2D,
+    endPage: () => pdf.endPage(),
+    close: () => pdf.close(),
+  }, { path: path => new Path2D(path), includeHidden: false, range: { first: 2, last: 2 }, notes: true });
+  const document = openPdfDocument(bytes);
+  expect(document.pages.map(page => page.mediaBox)).toEqual([[0, 0, 612, 792]]);
+  expect(new PdfInterpreter(document).page(0).elements.some(element => element.kind === 'glyph')).toBe(true);
+});
