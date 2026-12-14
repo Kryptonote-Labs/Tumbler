@@ -72,6 +72,10 @@ async function main() {
   await mkdir(output);
   const input = manifest.parse(JSON.parse(await readFile(join(corpus, "manifest.json"), "utf8"))),
     results = [];
+  if (!input.fixtures.some(fixture => fixture.structural === "clean") ||
+      !input.fixtures.some(fixture => fixture.structural === "reject")) {
+    throw new Error("PDF qualification needs both rendering and rejection fixtures.");
+  }
   let pdfium = "";
   for (const fixture of input.fixtures) {
     const bytes = new Uint8Array(await readFile(join(corpus, fixture.file))),

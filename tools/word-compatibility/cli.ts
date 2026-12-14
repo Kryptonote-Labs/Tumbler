@@ -66,7 +66,11 @@ console.log(`Everyday outcomes: ${report.everyday!.overall.failed} failed; ${rep
 console.log(`Reports and artifacts: ${output}`);
 for (const item of evidence.filter(item => item.outcome === 'failed')) console.error(`${item.scenario}/${item.oracle}: ${item.detail}`);
 const required = [values['require-openxml'] ? 'openxml' : undefined, values['require-libreoffice'] ? 'libreoffice' : undefined].filter(Boolean);
-const unavailable = evidence.filter(item => required.includes(item.oracle) && item.outcome !== 'passed');
+const unavailable = required.filter(oracle => {
+  const checks = evidence.filter(item => item.oracle === oracle);
+  return !checks.length || checks.some(item => item.outcome !== 'passed');
+});
+if (unavailable.length) console.error('Missing or unsuccessful required checks', unavailable.join(', '));
 process.exitCode = evidence.some(item => item.outcome === 'failed') || unavailable.length || (!values['inventory-only'] && !requiredProbesPass(taskProbes)) || (values['require-everyday'] && report.everyday!.overall.verified !== report.everyday!.overall.total) ? 1 : 0;
 
 /** Include uncommitted source, excluding ignored artifacts/dependencies; commit alone is insufficient. */
