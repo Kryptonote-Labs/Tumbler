@@ -46,6 +46,8 @@ export interface FunctionContext {
   /** Resolve geometry in the caller's sheet, or an explicit source sheet scope. */
   reference(expression: FormulaExpression, sheet?: string): FunctionReference | FormulaScalarValue;
   readReference(reference: FunctionReference): FunctionValue;
+  /** Sorted row-major indices including spill cells. Undefined requests a dense read. */
+  occupiedOffsets?(reference: FunctionReference): readonly number[] | undefined;
   cell(address: FormulaCellAddress): FormulaCellInput | undefined;
   /** Charge work to the evaluator's bounded operation budget. */
   operation(count?: number): void;

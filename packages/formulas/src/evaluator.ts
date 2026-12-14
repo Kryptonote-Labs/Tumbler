@@ -1062,48 +1062,49 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     return number(serial);
   };
 
-  const readRange = (range: FormulaRangeGeometry, depth: number): FormulaScalarValue[] => {
-    const values: FormulaScalarValue[] = [];
-    for (let row = 0; row < range.height; row += 1) {
-      for (let column = 0; column < range.width; column += 1) {
-        operation();
-        values.push(cellValue(correspondingAddress(range, row, column), depth + 1, true));
-      }
-    }
-    return values;
-  };
+  const lookupRangeLimit = source.occupiedCells ? Number.MAX_SAFE_INTEGER : limits.maxRangeCells;
 
-  const findLookupIndex = (
+  /** Search the key vector, retaining original positions even when blank runs are skipped. */
+  function findLookupIndex(
     lookup: FormulaScalarValue,
-    values: readonly FormulaScalarValue[],
+    vector: FunctionReference,
+    depth: number,
     matchMode: number,
     searchMode: number,
-  ): number | undefined => {
-    const indexes = Array.from({ length: values.length }, (_, index) => index);
-    if (searchMode === -1 || searchMode === -2) indexes.reverse();
-    const wildcard = matchMode === 2 && lookup.type === "string" ? tokenizeWildcard(lookup.value) : undefined;
-    for (const index of indexes) {
+    legacy = false,
+  ): number | undefined {
+    const offsets = sparseOffsets(vector);
+    const length = vector.height * vector.width;
+    const count = offsets?.length ?? length;
+    const reverse = searchMode < 0;
+    const approximate = matchMode === -1 || matchMode === 1;
+    const wildcard = lookup.type === "string" && (matchMode === 2 || legacy && !approximate && /[~*?]/.test(lookup.value))
+      ? tokenizeWildcard(lookup.value) : undefined;
+    let best: { index: number; value: FormulaScalarValue } | undefined;
+    let next = reverse ? length - 1 : 0;
+    for (let step = 0; step < count; step++) {
       operation();
-      const candidate = values[index]!;
-      if (candidate.type === "error") continue;
-      const exact = wildcard === undefined
-        ? lookup.type === candidate.type && compare(lookup, candidate) === 0
-        : candidate.type === "string" && wildcardMatches(wildcard, candidate.value);
-      if (exact) return index;
+      const position = reverse ? count - step - 1 : step;
+      const index = offsets?.[position] ?? position;
+      if (lookup.type === "blank" && index !== next) return next;
+      next = index + (reverse ? -1 : 1);
+      const address = correspondingAddress(vector, vector.width === 1 ? index : 0, vector.width === 1 ? 0 : index);
+      const candidate = cellValue(address, depth + 1, true);
+      if (candidate.type === "error" || candidate.type !== lookup.type) continue;
+      if (wildcard) {
+        if (candidate.type === "string" && wildcardMatches(wildcard, candidate.value)) return index;
+        continue;
+      }
+      const order = compare(candidate, lookup);
+      if (order === 0 && (!legacy || !approximate || candidate.type === "blank")) return index;
+      if (!approximate || candidate.type === "blank" || order * matchMode < 0) continue;
+      // Compare eligible keys directly because collation only gives their relative order.
+      const improvement = best ? compare(best.value, candidate) * matchMode : 1;
+      if (improvement > 0 || legacy && improvement === 0) best = { index, value: candidate };
     }
-    if (matchMode !== -1 && matchMode !== 1) return undefined;
-    let best: { readonly index: number; readonly distance: number } | undefined;
-    for (const index of indexes) {
-      operation();
-      const candidate = values[index]!;
-      if (candidate.type !== lookup.type || candidate.type === "error" || candidate.type === "blank") continue;
-      const comparison = compare(candidate, lookup);
-      if (matchMode === -1 && comparison > 0 || matchMode === 1 && comparison < 0) continue;
-      const distance = Math.abs(comparison);
-      if (best === undefined || distance < best.distance) best = { index, distance };
-    }
+    if (lookup.type === "blank" && next >= 0 && next < length) return next;
     return best?.index;
-  };
+  }
 
   const callChoose: FormulaFunction = (args, sheet, depth) => {
     if (args.length < 2) return error("#VALUE!");
@@ -1132,7 +1133,7 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     if (args.length < 2 || args.length > maximum) return error("#VALUE!");
     const lookup = scalar(evaluate(args[0]!, sheet, depth + 1));
     if (lookup.type === "error") return lookup;
-    const range = resolveRange(args[1]!, sheet, source, limits.maxRangeCells);
+    const range = resolveRange(args[1]!, sheet, source, lookupRangeLimit);
     if (isFormulaError(range)) return range;
     if (range.height > 1 && range.width > 1) return error("#N/A");
     const modeValue = args[2] === undefined ? number(extended ? 0 : 1) : numeric(scalar(evaluate(args[2], sheet, depth + 1)));
@@ -1144,7 +1145,7 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     if (!(extended ? [-1, 0, 1, 2].includes(matchMode) : [-1, 0, 1].includes(matchMode))) return error("#N/A");
     if (![1, -1, 2, -2].includes(searchMode)) return error("#VALUE!");
     const lookupMode = extended ? matchMode : matchMode === 1 ? -1 : matchMode === -1 ? 1 : 0;
-    const index = findLookupIndex(lookup, readRange(range, depth), lookupMode, searchMode);
+    const index = findLookupIndex(lookup, range, depth, lookupMode, searchMode, !extended);
     return index === undefined ? error("#N/A") : number(index + 1);
   };
 
@@ -1152,8 +1153,8 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     if (args.length < 3 || args.length > 6) return error("#VALUE!");
     const lookup = scalar(evaluate(args[0]!, sheet, depth + 1));
     if (lookup.type === "error") return lookup;
-    const lookupRange = resolveRange(args[1]!, sheet, source, limits.maxRangeCells);
-    const resultRange = resolveRange(args[2]!, sheet, source, limits.maxRangeCells);
+    const lookupRange = resolveRange(args[1]!, sheet, source, lookupRangeLimit);
+    const resultRange = resolveRange(args[2]!, sheet, source, lookupRangeLimit);
     if (isFormulaError(lookupRange)) return lookupRange;
     if (isFormulaError(resultRange)) return resultRange;
     if (lookupRange.height > 1 && lookupRange.width > 1 || (lookupRange.width === 1 ? lookupRange.height !== resultRange.height : lookupRange.width !== resultRange.width)) return error("#VALUE!");
@@ -1164,7 +1165,7 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     const matchMode = Math.trunc(match.value);
     const searchMode = Math.trunc(search.value);
     if (![-1, 0, 1, 2].includes(matchMode) || ![1, -1, 2, -2].includes(searchMode)) return error("#VALUE!");
-    const index = findLookupIndex(lookup, readRange(lookupRange, depth), matchMode, searchMode);
+    const index = findLookupIndex(lookup, lookupRange, depth, matchMode, searchMode);
     if (index === undefined) return args[3] === undefined ? error("#N/A") : scalar(evaluate(args[3], sheet, depth + 1));
     return readReference({...resultRange, firstRow: resultRange.firstRow + (lookupRange.width === 1 ? index : 0), firstColumn: resultRange.firstColumn + (lookupRange.width === 1 ? 0 : index), height: lookupRange.width === 1 ? 1 : resultRange.height, width: lookupRange.width === 1 ? resultRange.width : 1}, depth + 1);
   };
@@ -1173,7 +1174,7 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     if (args.length < 3 || args.length > 4) return error("#VALUE!");
     const lookup = scalar(evaluate(args[0]!, sheet, depth + 1));
     if (lookup.type === "error") return lookup;
-    const table = resolveRange(args[1]!, sheet, source, limits.maxRangeCells);
+    const table = resolveRange(args[1]!, sheet, source, lookupRangeLimit);
     if (isFormulaError(table)) return table;
     const selected = numeric(scalar(evaluate(args[2]!, sheet, depth + 1)));
     const approximate = args[3] === undefined ? boolean(true) : logical(scalar(evaluate(args[3], sheet, depth + 1)));
@@ -1182,11 +1183,8 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
     const selectedIndex = Math.trunc(selected.value);
     const selectedLimit = horizontal ? table.height : table.width;
     if (selectedIndex < 1 || selectedIndex > selectedLimit) return error("#REF!");
-    const lookupLength = horizontal ? table.width : table.height;
-    const lookupValues = Array.from({ length: lookupLength }, (_, index) => cellValue(
-      correspondingAddress(table, horizontal ? 0 : index, horizontal ? index : 0), depth + 1, true,
-    ));
-    const index = findLookupIndex(lookup, lookupValues, approximate.value ? -1 : 0, 1);
+    const vector = { ...table, height: horizontal ? 1 : table.height, width: horizontal ? table.width : 1 };
+    const index = findLookupIndex(lookup, vector, depth, approximate.value ? -1 : 0, 1, true);
     if (index === undefined) return error("#N/A");
     return cellValue(correspondingAddress(table, horizontal ? selectedIndex - 1 : index, horizontal ? index : selectedIndex - 1), depth + 1, true);
   };
@@ -1500,6 +1498,7 @@ function evaluateWorkbook(source: FormulaWorkbookSource, options: FormulaCalcula
         return result;
       }),
       readReference: ref => scoped(() => readReference(ref, depth + 1)),
+      occupiedOffsets: ref => sparseOffsets(ref),
       cell: address => readCell(source, address), operation,
       now: () => new Date(capturedNow.getTime()), random: options.random ?? Math.random,
       unavailable: message => { throw new EvaluationUnavailable("unavailable-dependency", message); },
