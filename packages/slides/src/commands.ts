@@ -1,3 +1,4 @@
+import { decodeSlideBytes } from './base64.ts';
 import { entranceAnimation } from './animation.ts';
 import { authorSlideAnimation } from './animation-authoring.ts';
 import { slideTransition } from './transitions.ts';
@@ -332,7 +333,7 @@ export function applyPresentationCommand(
         artifact,
         command.slideId,
         openPresentationArtifact(
-          Uint8Array.from(atob(command.source), (c) => c.charCodeAt(0)),
+          decodeSlideBytes(command.source),
           artifact.options,
         ),
         command.sourceSlideId,

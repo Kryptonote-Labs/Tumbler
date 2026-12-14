@@ -24,7 +24,7 @@ export const slideXml = (objects = "") =>
 export function partXml(artifact: PresentationArtifact, part: string) {
   const owner = artifact.document.package.getPart(part);
   if (!owner) throw new Error("Presentation part not found.");
-  return parseLosslessXml(artifact.document.package.readPart(owner));
+  return artifact.document.sources.get(owner.name.value) ?? parseLosslessXml(artifact.document.package.readPart(owner));
 }
 export function commitXml(artifact: PresentationArtifact, part: string, bytes: Uint8Array) {
   const tx = beginPackageTransaction(artifact.document.package);

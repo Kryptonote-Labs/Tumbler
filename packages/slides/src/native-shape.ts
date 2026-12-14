@@ -1,3 +1,4 @@
+import { decodeSlideBytes } from './base64.ts';
 import { multiply, shapeMatrix } from './geometry.ts';
 import { evaluateGeometry, nativePresetGeometry, resizeDrawingGeometry } from './drawing-geometry.ts';
 import { shapePath } from './authoring-objects.ts';
@@ -190,7 +191,7 @@ export function insertNativeObject(
   if (input.kind === 'image') {
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(input.data) || input.data.length % 4)
       throw new TypeError('Image data must be base64.');
-    const bytes = Uint8Array.from(atob(input.data), (c) => c.charCodeAt(0));
+    const bytes = decodeSlideBytes(input.data);
     if (
       input.contentType === 'image/png'
         ? ![137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)

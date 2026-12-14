@@ -86,9 +86,18 @@ export interface NativePresentationArchive {
 export function createPresentationNativeArchive(
   input: PresentationArtifact,
 ): NativePresentationArchive {
-  const model = importNativePresentation(input),
-    snapshot = model.snapshot();
-  const { slides, ...metadata } = snapshot;
+  return archiveSlides(importNativePresentation(input));
+}
+
+/** Object paste needs one compiled slide. Preserve the full source and edit chain for OOXML export. */
+export function encodePresentationClipboard(input: PresentationArtifact, slideId: string) {
+  return encodePresentationNativeArchive(archiveSlides(importNativePresentation(input), slideId));
+}
+
+function archiveSlides(model: NativePresentationDocument, slideId?: string): NativePresentationArchive {
+  const { slides: all, ...metadata } = model.snapshot();
+  const slides = slideId === undefined ? all : all.filter(({ slide }) => slide.id === slideId);
+  if (slideId !== undefined && !slides.length) throw new Error('Slide not found.');
   const compiled = slides.map((slide) => ({ id: slide.slide.id, ...encodeNativeSlide(slide) }));
   return {
     version: 1,

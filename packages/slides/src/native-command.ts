@@ -1,5 +1,6 @@
 import { renumberSlides, resolveSlideFields } from './native-fields.ts';
 import { copyOffset } from './copy-placement.ts';
+import { decodeSlideBytes } from './base64.ts';
 import { sequenceAnimations } from './animation.ts';
 import { authoredAnimation, changeSlideAnimations, duplicateEntrances } from './animation-authoring.ts';
 import { normalizeSlideTransition } from './transitions.ts';
@@ -35,9 +36,24 @@ import { validatePresentationShapeStyle } from './authoring-validation.ts';
 import { nativeBackground, applyNativeBackgroundToAll } from './native-background.ts';
 import { inheritNativeText } from './native-text-inheritance.ts';
 type AtomicCommand = Exclude<PresentationCommand, { name: 'batch' | 'replace-all' }>;
+/** Bound to one command batch, even when it contains pastes from different presentations. */
+export function nativePasteReader() {
+  let last: { data: string; model: ReturnType<typeof importNativePresentation> } | undefined;
+  return (data: string) => {
+    if (last?.data === data) return last.model;
+    const bytes = decodeSlideBytes(data);
+    const model = isPresentationBlock(bytes)
+      ? openPresentationNativeArchive(decodePresentationNativeArchive(bytes))
+      : importNativePresentation(openPresentationArtifact(bytes));
+    last = { data, model };
+    return model;
+  };
+}
+
 export function applyNativeModelCommand(
   state: Omit<NativePresentationState, 'changes'>,
   command: AtomicCommand,
+  readPaste = nativePasteReader(),
 ) {
   const target =
     'slideId' in command ? state.slides.find((s) => s.slide.id === command.slideId) : undefined;
@@ -214,10 +230,7 @@ export function applyNativeModelCommand(
       break;
     }
     case 'paste-object': {
-      const bytes = Uint8Array.from(atob(command.source), (c) => c.charCodeAt(0));
-      const source = isPresentationBlock(bytes)
-        ? openPresentationNativeArchive(decodePresentationNativeArchive(bytes))
-        : importNativePresentation(openPresentationArtifact(bytes));
+      const source = readPaste(command.source);
       const object = source.document.slides
         .find((s) => s.id === command.sourceSlideId)
         ?.objects.find((o) => o.key === command.objectKey);
@@ -278,7 +291,7 @@ export function applyNativeModelCommand(
       break;
     case 'replace-picture':
       if (selected!.kind !== 'picture' || !selected!.image) throw new Error('Select a picture.');
-      patchObject({ ...selected!, image: { ...selected!.image!, bytes: Uint8Array.from(atob(command.data), c => c.charCodeAt(0)), contentType: command.contentType } });
+      patchObject({ ...selected!, image: { ...selected!.image!, bytes: decodeSlideBytes(command.data), contentType: command.contentType } });
       break;
     case 'set-link': {
       if ((command.start === undefined) !== (command.end === undefined)) throw new Error('Provide both link range boundaries.');

@@ -1,9 +1,10 @@
 import { createPresentation } from './authoring-xml.ts';
 import { pastePresentationObject } from './clipboard.ts';
 import { duplicateObject } from './authoring-objects.ts';
+import { decodeSlideBytes } from './base64.ts';
 import { compileNativeSlides } from './native-import.ts';
 import { compactNativeChanges } from './native-changes.ts';
-import { applyNativeModelCommand } from './native-command.ts';
+import { applyNativeModelCommand, nativePasteReader } from './native-command.ts';
 import type { OpcPackage } from '@tumblerjs/opc';
 import { presentationResourceHash, resolvePresentationResources } from './native-resources.ts';
 import { PresentationArtifact } from './artifact.ts';
@@ -29,11 +30,6 @@ import type {
 import { PresentationError } from './model.ts';
 
 import { findPresentationMatches } from './search.ts';
-import {
-  decodePresentationNativeArchive,
-  openPresentationNativeArchive,
-} from './native-archive.ts';
-import { isPresentationBlock } from './native-block.ts';
 import { openPresentationArtifact } from './artifact.ts';
 import { bindPresentationThemeColours } from './reader.ts';
 import { ThemeColorScheme, THEME_COLOR_SLOTS } from '@tumblerjs/ooxml';
@@ -302,6 +298,7 @@ export class NativePresentationDocument extends PresentationArtifact {
     const slides = new Map<string, string>(),
       animations = new Map<string, string>(),
       objects = new Map<string, string>();
+    let clipboard: { data: string; source: PresentationArtifact } | undefined;
     for (const change of this.snapshot().changes) {
       let command = change.command;
       if (command.name === 'batch') throw new Error('Native changes must be atomic commands.');
@@ -320,26 +317,32 @@ export class NativePresentationDocument extends PresentationArtifact {
             ? { layoutSourceId: slides.get(command.layoutSourceId) ?? command.layoutSourceId }
             : {}),
         };
-      if (command.name === 'paste-object') {
-        const bytes = Uint8Array.from(atob(command.source), (c) => c.charCodeAt(0));
-        if (isPresentationBlock(bytes)) {
-          const model = openPresentationNativeArchive(decodePresentationNativeArchive(bytes));
-          const source = model.exportArtifact();
-          let binary = '';
-          for (const byte of source.bytes()) binary += String.fromCharCode(byte);
-          command = {
-            ...command,
-            source: btoa(binary),
-            sourceSlideId: model.exportSlides.get(command.sourceSlideId) ?? command.sourceSlideId,
-            objectKey: model.exportObjects.get(command.objectKey) ?? command.objectKey,
-          };
-        }
-      }
       const before = artifact;
-      // Older archives duplicated only the shape. Replay exactly the effects recorded at edit time.
-      artifact = command.name === 'duplicate-object' && !change.createdAnimations?.length
-        ? duplicateObject(artifact, command.slideId, command.objectKey, false)
-        : applyPresentationCommand(artifact, command);
+      if (command.name === 'paste-object') {
+        presentationCommand.parse(command);
+        if (clipboard?.data !== command.source)
+          clipboard = {
+            data: command.source,
+            source: openPresentationArtifact(decodeSlideBytes(command.source), artifact.options),
+          };
+        const { source } = clipboard;
+        const model = source instanceof NativePresentationDocument ? source : undefined;
+        // Export establishes the source's own identity mapping before the destination is edited.
+        const exported = model?.exportArtifact() ?? source;
+        artifact = pastePresentationObject(
+          artifact,
+          command.slideId,
+          exported,
+          model?.exportSlides.get(command.sourceSlideId) ?? command.sourceSlideId,
+          model?.exportObjects.get(command.objectKey) ?? command.objectKey,
+          command.samePresentation ? 'local' : 'paste',
+        );
+      } else {
+        // Older archives duplicated only the shape. Replay exactly the effects recorded at edit time.
+        artifact = command.name === 'duplicate-object' && !change.createdAnimations?.length
+          ? duplicateObject(artifact, command.slideId, command.objectKey, false)
+          : applyPresentationCommand(artifact, command);
+      }
       const added = artifact.document.slides.filter(
         (s) => !before.document.slides.some((p) => p.id === s.id),
       );
@@ -392,39 +395,40 @@ export class NativePresentationDocument extends PresentationArtifact {
     const command = presentationCommand.parse(input);
     if (this.state.signed)
       throw new PresentationError('unsupported_edit', 'Signed presentations are read-only.');
-    if (command.name === 'batch')
-      return command.commands.reduce(
-        (model, cmd) => model.nativeCommand(cmd),
-        this as NativePresentationDocument,
-      );
-    if (command.name === 'replace-all') {
-      let result: NativePresentationDocument = this;
-      for (const { editable, ...match } of findPresentationMatches(this.document, command.find, {
-        matchCase: command.caseSensitive,
-        wholeWord: command.wholeWord ?? false,
-      }).reverse())
-        if (editable)
-          result = result.nativeCommand({ name: 'edit-text', ...match, value: command.value });
-      return result;
-    }
-    const applied = applyNativeModelCommand(this.state, command);
-    return new NativePresentationDocument(
-      {
+    const commands = command.name === 'batch' ? command.commands : [command];
+    let state = this.state;
+    let chain = this.chain;
+    const materialize = (): NativePresentationDocument =>
+      chain === this.chain ? this : new NativePresentationDocument(state, this.source, chain, this.options);
+    // Keep the exact atomic revision chain, but only build a document when a reader needs it.
+    const readPaste = nativePasteReader();
+    const apply = (edit: Parameters<typeof applyNativeModelCommand>[1]) => {
+      const applied = applyNativeModelCommand(state, edit, readPaste);
+      state = {
         ...applied.state,
         revisionKey: presentationResourceHash(
           new TextEncoder().encode(
-            this.state.revisionKey +
-              ':' +
-              this.state.counter +
-              ':' +
-              JSON.stringify(applied.change.command),
+            state.revisionKey + ':' + state.counter + ':' + JSON.stringify(applied.change.command),
           ),
         ),
-      },
-      this.source,
-      { previous: this.chain, change: applied.change },
-      this.options,
-    );
+      };
+      chain = { previous: chain, change: applied.change };
+    };
+    for (const edit of commands) {
+      if (edit.name !== 'replace-all') {
+        apply(edit);
+        continue;
+      }
+      for (const { editable, ...match } of findPresentationMatches(materialize().document, edit.find, {
+        matchCase: edit.caseSensitive,
+        wholeWord: edit.wholeWord ?? false,
+      }).reverse())
+        if (editable) {
+          const { cell, ...range } = match;
+          apply({ name: 'edit-text', ...range, ...(cell ? { cell } : {}), value: edit.value });
+        }
+    }
+    return materialize();
   };
 }
 
