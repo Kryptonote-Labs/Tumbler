@@ -1,3 +1,4 @@
+import { removeContent } from "./authoring-removal.ts";
 import { newSlideLayout } from "./new-slide-layout.ts";
 import { applyPresentationLayout } from "./authoring-layout.ts";
 import { beginPackageTransaction } from "@tumblerjs/opc";
@@ -111,7 +112,7 @@ export function deleteSlide(artifact: PresentationArtifact, id: string) {
   editable(artifact);
   if (artifact.document.slides.length === 1)
     throw new Error("Keep at least one slide in the presentation.");
-  slideById(artifact, id);
+  const slide = slideById(artifact, id);
   const main = mainPart(artifact),
     source = partXml(artifact, main);
   const list = children(source.root).find((e) => e.localName === "sldIdLst")!;
@@ -122,11 +123,10 @@ export function deleteSlide(artifact: PresentationArtifact, id: string) {
   const rid = item.attributes.find((a) => a.localName === "id" && a.namespaceUri)!.value;
   const edit = beginLosslessXmlEdit(source);
   edit.replaceElementMarkup(item, "");
-  // Retain detached parts: other slides may reference the removed slide via hyperlinks.
-  const tx = beginPackageTransaction(artifact.document.package)
-    .replacePart(main, edit.commit().bytes)
-    .removeRelationship(main, rid);
-  return openPresentationArtifact(tx.commit(), artifact.options);
+  for (const entry of source.elements(source.root.namespaceUri, "sld"))
+    if (entry.attributes.some(a => a.namespaceUri && a.localName === "id" && a.value === rid))
+      edit.replaceElementMarkup(entry, "");
+  return removeContent(artifact, main, edit.commit().bytes, new Set([rid]), slide.part);
 }
 export function moveSlide(artifact: PresentationArtifact, id: string, index: number) {
   editable(artifact);

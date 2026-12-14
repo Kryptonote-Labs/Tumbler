@@ -1,3 +1,4 @@
+import { removedReferences, removeContent } from "./authoring-removal.ts";
 import { authorSlideAnimation } from './animation-authoring.ts';
 import { beginLosslessXmlEdit } from "@tumblerjs/ooxml";
 import { beginPackageTransaction } from "@tumblerjs/opc";
@@ -195,7 +196,9 @@ export function deleteObject(artifact: PresentationArtifact, slideId: string, ke
   const { slide, source, element } = objectTarget(artifact, slideId, key);
   const edit = beginLosslessXmlEdit(source);
   edit.replaceElementMarkup(element, "");
-  return commitXml(artifact, slide.part, edit.commit().bytes);
+  const ids = removedReferences(source, element);
+  const bytes = edit.commit().bytes;
+  return ids.size ? removeContent(artifact, slide.part, bytes, ids) : commitXml(artifact, slide.part, bytes);
 }
 export function duplicateObject(artifact: PresentationArtifact, slideId: string, key: string) {
   editable(artifact);
