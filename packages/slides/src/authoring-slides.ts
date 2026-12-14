@@ -1,3 +1,4 @@
+import { partCopier } from './copy-parts.ts';
 import { removeContent } from "./authoring-removal.ts";
 import { newSlideLayout } from "./new-slide-layout.ts";
 import { editNoteParagraphs } from "./authoring-notes.ts";
@@ -74,10 +75,9 @@ export function insertSlide(
             : slideXml(layout?.objects),
         ),
   );
-  if (original)
+  if (original) {
+    const copy = partCopier(pkg, pkg, tx, { original: original.part, copy: part });
     for (const rel of pkg.relationships(pkg.getPart(original.part)!.name).items) {
-      // Notes belong to one slide; copies must not alias the original's notes.
-      if (rel.type.endsWith("/notesSlide")) continue;
       tx.addRelationship(
         part,
         rel.targetMode === "External"
@@ -85,12 +85,12 @@ export function insertSlide(
           : {
               id: rel.id,
               type: rel.type,
-              target: rel.targetPartName,
+              target: /\/(chart|chartEx|notesSlide)$/.test(rel.type) ? copy(rel.targetPartName.value) : rel.targetPartName,
               ...(rel.fragment === undefined ? {} : { fragment: rel.fragment }),
             },
       );
     }
-  else if (layout?.part)
+  } else if (layout?.part)
     tx.addRelationship(part, {
       id: "rIdLayout",
       type: `${artifact.document.conformance === "strict" ? "http://purl.oclc.org/ooxml/officeDocument/relationships" : R}/slideLayout`,

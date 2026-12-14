@@ -1,3 +1,4 @@
+import { pastePresentationObject } from "./clipboard.ts";
 import { removedReferences, removeContent } from "./authoring-removal.ts";
 import { authorSlideAnimation } from './animation-authoring.ts';
 import { beginLosslessXmlEdit } from "@tumblerjs/ooxml";
@@ -201,56 +202,7 @@ export function deleteObject(artifact: PresentationArtifact, slideId: string, ke
   return ids.size ? removeContent(artifact, slide.part, bytes, ids) : commitXml(artifact, slide.part, bytes);
 }
 export function duplicateObject(artifact: PresentationArtifact, slideId: string, key: string) {
-  editable(artifact);
-  const { slide, source, element, object } = objectTarget(artifact, slideId, key);
-  if (
-    !children(children(source.root).find((e) => e.localName === "cSld")!).some(
-      (e) => e.localName === "spTree" && children(e).some((n) => n.id === element.id),
-    )
-  )
-    throw new Error("Duplicate the containing group instead.");
-  let maxId = 1;
-  const visit = (node: typeof element) => {
-    for (const child of children(node)) {
-      if (child.localName === "cNvPr")
-        maxId = Math.max(
-          maxId,
-          Number(child.attributes.find((a) => a.localName === "id" && !a.namespaceUri)?.value ?? 1),
-        );
-      visit(child);
-    }
-  };
-  visit(source.root);
-  const id = maxId + 1;
-  // Every alternate representation is the same object and must retain the same identity.
-  const identityEdit = beginLosslessXmlEdit(source);
-  function rename(node: typeof element) {
-    if (node.localName === 'cNvPr') {
-      const attr = node.attributes.find(a => a.localName === 'id' && !a.namespaceUri);
-      if (attr) identityEdit.setAttribute(attr, String(id));
-    }
-    for (const child of children(node)) rename(child);
-  }
-  rename(element);
-  const renamed = identityEdit.commit().document;
-  const fragment = raw(renamed, renamed.element(element.id)!);
-  const edit = beginLosslessXmlEdit(source);
-  const tree = children(children(source.root).find((e) => e.localName === "cSld")!).find(
-    (e) => e.localName === "spTree",
-  )!;
-  const extension = children(tree).find((e) => e.localName === "extLst");
-  const markup = fragment;
-  if (extension) edit.insertMarkupBefore(extension, markup);
-  else edit.appendMarkup(tree, markup);
-  let next = commitXml(artifact, slide.part, edit.commit().bytes);
-  const copy = slideById(next, slideId).objects.find((o) => o.shapeId === String(id))!;
-  return next.updateObject({
-    slideId,
-    objectKey: copy.key,
-    ...copy.transform,
-    x: copy.transform.x + 16,
-    y: copy.transform.y + 16,
-  });
+  return pastePresentationObject(artifact, slideId, artifact, slideId, key, "duplicate");
 }
 export function arrangeObject(
   artifact: PresentationArtifact,

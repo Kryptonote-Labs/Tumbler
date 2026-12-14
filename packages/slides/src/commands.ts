@@ -121,6 +121,7 @@ const singlePresentationCommand = z.discriminatedUnion("name", [
   z
     .object({
       name: z.literal("paste-object"),
+      samePresentation: z.boolean().optional(),
       slideId: id,
       source: z.string(),
       sourceSlideId: id,
@@ -334,6 +335,7 @@ export function applyPresentationCommand(
         ),
         command.sourceSlideId,
         command.objectKey,
+        command.samePresentation ? "local" : "paste",
       );
     case "layout":
       return applyPresentationLayout(artifact, command.slideId, command.layout);

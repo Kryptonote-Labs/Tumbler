@@ -1,3 +1,5 @@
+import { createPresentation } from './authoring-xml.ts';
+import { pastePresentationObject } from './clipboard.ts';
 import { compileNativeSlides } from './native-import.ts';
 import { compactNativeChanges } from './native-changes.ts';
 import { applyNativeModelCommand } from './native-command.ts';
@@ -279,6 +281,18 @@ export class NativePresentationDocument extends PresentationArtifact {
     completed.compiledContentsUpgraded = true;
     return completed;
   }
+  /** Cross-document edit history must contain only the selected objects and their resources. */
+  clipboardSelection(slideId: string, keys: readonly string[]) {
+    const source = this.exportArtifact();
+    const { width, height, conformance } = this.document;
+    let result = createPresentation({ ...this.options, width, height, conformance });
+    const target = result.document.slides[0]!.id;
+    for (const key of keys)
+      result = pastePresentationObject(result, target, source, this.exportSlides.get(slideId) ?? slideId,
+        this.exportObjects.get(key) ?? key, 'extract');
+    return { bytes: result.bytes(), slideId: target, objectKeys: result.document.slides[0]!.objects.map(o => o.key) };
+  }
+
   /** Existing OOXML writers remain the lossless export reconciler, outside the editing path. */
   exportArtifact(): PresentationArtifact {
     if (this.exported) return this.exported;

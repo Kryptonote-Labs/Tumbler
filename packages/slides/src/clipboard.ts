@@ -1,11 +1,13 @@
 import { materializeClipboardText } from "./clipboard-appearance.ts";
 import { presentationClipboardTheme } from "./reader.ts";
 import { beginLosslessXmlEdit, type LosslessXmlElement } from "@tumblerjs/ooxml";
-import { beginPackageTransaction, relationshipItemName } from "@tumblerjs/opc";
+import { beginPackageTransaction } from "@tumblerjs/opc";
 import { openPresentationArtifact, type PresentationArtifact } from "./artifact.ts";
 import { objectTarget } from "./authoring-objects.ts";
 import { children, editable, raw, slideById } from "./authoring-slides.ts";
-import { partXml } from "./authoring-xml.ts";
+import { copyOffset } from "./copy-placement.ts";
+import { partCopier } from "./copy-parts.ts";
+import { partXml, xml } from "./authoring-xml.ts";
 
 /** Copy one slide-local object with all relationships needed to preserve its content. */
 export function pastePresentationObject(
@@ -14,11 +16,13 @@ export function pastePresentationObject(
   source: PresentationArtifact,
   sourceSlideId: string,
   objectKey: string,
+  mode: "duplicate" | "paste" | "extract" | "local" = "paste",
 ) {
   editable(destination);
+  const duplicate = mode === "duplicate";
   if (source.document.conformance !== destination.document.conformance)
     throw new Error("Clipboard objects must use the destination presentation conformance.");
-  source = materializeClipboardText(source, sourceSlideId, objectKey);
+  if (!duplicate) source = materializeClipboardText(source, sourceSlideId, objectKey);
   const target = slideById(destination, slideId),
     targetSource = partXml(destination, target.part);
   const {
@@ -27,11 +31,6 @@ export function pastePresentationObject(
     slide,
     object: sourceObject,
   } = objectTarget(source, sourceSlideId, objectKey);
-  const sourceTree = children(children(sourceXml.root).find((e) => e.localName === "cSld")!).find(
-    (e) => e.localName === "spTree",
-  )!;
-  if (!children(sourceTree).some((e) => e.id === element.id))
-    throw new Error("Copy a top-level slide object.");
   const tree = children(children(targetSource.root).find((e) => e.localName === "cSld")!).find(
     (e) => e.localName === "spTree",
   )!;
@@ -51,13 +50,17 @@ export function pastePresentationObject(
   });
   // A copied fragment must carry namespace declarations inherited from its source ancestors.
   const declarations = new Map<string, string>();
+  const groups: LosslessXmlElement[] = [];
   const find = (node: LosslessXmlElement): boolean => {
     const before = new Map(declarations);
     for (const attr of node.attributes)
       if (attr.qualified === "xmlns" || attr.prefix === "xmlns")
         declarations.set(attr.qualified, attr.value);
     if (node.id === element.id) return true;
-    for (const child of children(node)) if (find(child)) return true;
+    for (const child of children(node)) if (find(child)) {
+      if (node.localName === "grpSp") groups.push(node);
+      return true;
+    }
     declarations.clear();
     for (const [k, v] of before) declarations.set(k, v);
     return false;
@@ -65,7 +68,7 @@ export function pastePresentationObject(
   find(sourceXml.root);
   const edit = beginLosslessXmlEdit(sourceXml);
   const theme = presentationClipboardTheme(source.document, sourceSlideId);
-  visit(element, (node) => {
+  if (!duplicate) visit(element, (node) => {
     if (node.localName === "schemeClr") {
       const color = theme.color(node.attributes.find((a) => a.localName === "val")?.value ?? "");
       if (color) {
@@ -124,35 +127,7 @@ export function pastePresentationObject(
       }
     }
   });
-  let rootNumber = 1;
-  while (pkg.parts.some((part) => part.name.value.startsWith(`/ppt/clipboard/copy${rootNumber}/`)))
-    rootNumber++;
-  const root = `/ppt/clipboard/copy${rootNumber}`;
-  const copied = new Map<string, string>();
-  const copyPart = (name: string): string => {
-    const prior = copied.get(name);
-    if (prior) return prior;
-    const original = source.document.package.getPart(name);
-    if (!original) throw new Error("Clipboard resource is missing.");
-    const dest = root + name;
-    copied.set(name, dest);
-    tx.addPart(dest, original.contentType, source.document.package.readPart(original));
-    for (const rel of source.document.package.archive.get(relationshipItemName(original.name))
-      ? source.document.package.relationships(original.name).items
-      : [])
-      tx.addRelationship(
-        dest,
-        rel.targetMode === "External"
-          ? { id: rel.id, type: rel.type, target: rel.target, targetMode: "External" }
-          : {
-              id: rel.id,
-              type: rel.type,
-              target: copyPart(rel.targetPartName.value),
-              ...(rel.fragment ? { fragment: rel.fragment } : {}),
-            },
-      );
-    return dest;
-  };
+  const copyPart = partCopier(source.document.package, pkg, tx);
   const relationships = source.document.package.relationships(
     source.document.package.getPart(slide.part)!.name,
   );
@@ -171,6 +146,13 @@ export function pastePresentationObject(
       if (!id) {
         const rel = relationships.get(attr.value);
         if (!rel) throw new Error("Clipboard relationship is missing.");
+        if (duplicate && !/\/(chart|chartEx)$/.test(rel.type)) continue;
+        const jump = rel.targetMode === "Internal" && rel.type.endsWith("/slide");
+        if (jump && (mode !== "local" || !destination.document.slides.some(s => s.part === rel.targetPartName.value))) {
+          // A slide jump has no destination outside its originating presentation.
+          edit.replaceElementMarkup(node, "");
+          return;
+        }
         let n = 1;
         while (used.has(`rIdClipboard${n}`)) n++;
         id = `rIdClipboard${n}`;
@@ -183,7 +165,7 @@ export function pastePresentationObject(
             : {
                 id,
                 type: rel.type,
-                target: copyPart(rel.targetPartName.value),
+                target: jump ? rel.targetPartName.value : copyPart(rel.targetPartName.value),
                 ...(rel.fragment ? { fragment: rel.fragment } : {}),
               },
         );
@@ -194,11 +176,27 @@ export function pastePresentationObject(
   const edited = edit.commit().document;
   const fragment = edited.element(element.id)!;
   // Element ids are stable for source edits, but added resource declarations do not alter child order.
-  const markup = raw(edited, fragment);
+  let markup = raw(edited, fragment);
+  // A member uses its ancestors' coordinate spaces. Carry only those transforms,
+  // never the unselected siblings or the group's links and metadata.
+  for (const group of groups) {
+    const props = children(group).find(e => e.localName === "grpSpPr")!;
+    const transform = children(props).find(e => e.localName === "xfrm")!;
+    const p = sourceXml.root.namespaceUri;
+    const a = transform.namespaceUri;
+    markup = `<p:grpSp xmlns:p="${xml(p)}" ${transform.prefix ? "xmlns:" + transform.prefix : "xmlns"}="${xml(a)}"><p:nvGrpSpPr><p:cNvPr id="${++maxId}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>${raw(sourceXml, transform)}</p:grpSpPr>${markup}</p:grpSp>`;
+  }
   const targetEdit = beginLosslessXmlEdit(targetSource),
     extension = children(tree).find((e) => e.localName === "extLst");
   if (extension) targetEdit.insertMarkupBefore(extension, markup);
   else targetEdit.appendMarkup(tree, markup);
   tx.replacePart(target.part, targetEdit.commit().bytes);
-  return openPresentationArtifact(tx.commit(), destination.options);
+  const result = openPresentationArtifact(tx.commit(), destination.options);
+  const delta = duplicate ? 16 : mode === "extract" ? 0 : copyOffset(sourceObject, target.objects);
+  if (!delta) return result;
+  const copy = slideById(result, slideId).objects.find(o => o.shapeId === identities.get(sourceObject.shapeId))!;
+  return result.updateObject({
+    slideId, objectKey: copy.key, ...copy.transform,
+    x: copy.transform.x + delta, y: copy.transform.y + delta,
+  });
 }

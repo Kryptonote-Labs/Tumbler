@@ -1,3 +1,5 @@
+import { renumberSlides, resolveSlideFields } from './native-fields.ts';
+import { copyOffset } from './copy-placement.ts';
 import { sequenceAnimations } from './animation.ts';
 import { changeSlideAnimations } from './animation-authoring.ts';
 import { normalizeSlideTransition } from './transitions.ts';
@@ -212,8 +214,16 @@ export function applyNativeModelCommand(
         throw new Error('Copy an editable slide object.');
       if (source.state.conformance !== state.conformance)
         throw new Error('Clipboard objects must use the destination presentation conformance.');
-      const key = nextId(),
-        copy = { ...object, key, shapeId: key, sourcePart: target!.slide.part };
+      const key = nextId();
+      const delta = copyOffset(object, target!.slide.objects);
+      let copy: SlideObject = {
+        ...resolveSlideFields(object, slides.indexOf(target!), command.samePresentation ? slides : []),
+        key, shapeId: key, sourcePart: target!.slide.part,
+      };
+      if (delta) copy = moveNativeObject(copy, {
+        name: 'update-object', slideId: command.slideId, objectKey: key, ...copy.transform,
+        x: copy.transform.x + delta, y: copy.transform.y + delta,
+      });
       patchSlide({
         ...target!,
         slide: { ...target!.slide, objects: [...target!.slide.objects, copy] },
@@ -329,7 +339,6 @@ export function applyNativeModelCommand(
         animationVersion: 1 as const,
         id,
         part,
-        notes: command.sourceId ? '' : template.notes,
         objects,
       };
       const next = {
@@ -483,6 +492,8 @@ export function applyNativeModelCommand(
     }
   }
 
+  if (['insert-slide', 'move-slide', 'delete-slide', 'layout'].includes(command.name))
+    slides = renumberSlides(slides);
   return {
     state: { ...state, slides, counter },
     change: {

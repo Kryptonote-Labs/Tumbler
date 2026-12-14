@@ -32,9 +32,9 @@ export function commitXml(artifact: PresentationArtifact, part: string, bytes: U
   return openPresentationArtifact(tx.commit(), artifact.options);
 }
 export function createPresentation(
-  options: { width?: number; height?: number } & OpenPresentationOptions = {},
+  options: { width?: number; height?: number; conformance?: "strict" | "transitional" } & OpenPresentationOptions = {},
 ) {
-  const { width: requestedWidth, height: requestedHeight, ...openOptions } = options;
+  const { width: requestedWidth, height: requestedHeight, conformance, ...openOptions } = options;
   const width = requestedWidth ?? 1280,
     height = requestedHeight ?? 720;
   for (const n of [width, height])
@@ -69,7 +69,10 @@ export function createPresentation(
     writeZipArchiveChanges(openZipArchive(empty), {
       additions: Object.entries(parts).map(([name, data]) => ({
         name,
-        data: encoder.encode(data),
+        data: encoder.encode(conformance === "strict" ? data
+          .replaceAll(P, "http://purl.oclc.org/ooxml/presentationml/main")
+          .replaceAll(A, "http://purl.oclc.org/ooxml/drawingml/main")
+          .replaceAll(R, "http://purl.oclc.org/ooxml/officeDocument/relationships") : data),
       })),
     }),
     openOptions,
