@@ -9,6 +9,19 @@ export function translateSpreadsheetFormula(formula: string, origin: CellAddress
   collectReferenceExpressions(parsed.expression, references);
   let result = formula;
   for (const reference of references.sort((left, right) => right.start - left.start)) {
+    if (reference.whole && reference.endReference) {
+      const axis = (ref: FormulaReferenceExpression["startReference"]) => {
+        const rows = reference.whole === "rows";
+        const shifted = shiftReference({...ref, absoluteColumn: rows || ref.absoluteColumn,
+          absoluteRow: !rows || ref.absoluteRow}, origin, target);
+        return rows ? (ref.absoluteRow ? "$" : "") + shifted.row
+          : (ref.absoluteColumn ? "$" : "") + formatCellReference(shifted).replace(/[0-9]+$/, "");
+      };
+      const prefix = reference.sheet === undefined ? "" : quoteSheetName(reference.sheet) + "!";
+      result = result.slice(0, reference.start) + prefix + axis(reference.startReference) + ":" +
+        axis(reference.endReference) + result.slice(reference.end);
+      continue;
+    }
     const shiftedStart = shiftReference(reference.startReference, origin, target);
     const shiftedEnd = reference.endReference === undefined ? undefined : shiftReference(reference.endReference, origin, target);
     const qualifier = reference.sheet === undefined ? "" : `${quoteSheetName(reference.sheet)}!`;
@@ -21,6 +34,11 @@ export function translateSpreadsheetFormula(formula: string, origin: CellAddress
 function collectReferenceExpressions(expression: FormulaExpression, result: FormulaReferenceExpression[]): void {
   switch (expression.kind) {
     case "reference": result.push(expression); break;
+    case "invoke": collectReferenceExpressions(expression.callee, result);
+      expression.arguments.forEach(arg => collectReferenceExpressions(arg, result)); break;
+    case "array": expression.rows.forEach(row => row.forEach(item => collectReferenceExpressions(item, result))); break;
+    case "intersection":
+    case "spill":
     case "unary":
     case "percent": collectReferenceExpressions(expression.operand, result); break;
     case "binary": collectReferenceExpressions(expression.left, result); collectReferenceExpressions(expression.right, result); break;

@@ -147,3 +147,17 @@ include number formats, borders, fills and alignment.
 
 `inspectSpreadsheet` and CLI `sheets read` include `formattingSample` for the requested
 range. Pass that object unchanged as `styles` to `paint-formatting` in the same workbook.
+
+### Calculation and stored data
+
+Use `artifact.calculation.effectiveValue(address)` for displayed values, including
+spill followers. Use `artifact.calculation.inspect(range)` for sparse inspection
+with formula sources and diagnostics. Failed formulas and their dependants
+display `#N/A`. The original producer cache remains available through
+`worksheet.cell(address)?.value` for source inspection only. Export requests a
+full recalculation on load after edits. It does not write the live overlay to disk.
+
+SUM, COUNTBLANK, COUNTIF, SUMIF and related aggregates can scan sparse references
+without allocating their empty tails. Functions requiring actual arrays remain
+subject to calculation budgets. Shared formulas are expanded in the read model.
+Legacy array results retain their declared extent and reject partial writes.

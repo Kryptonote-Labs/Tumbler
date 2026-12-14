@@ -42,8 +42,12 @@ export interface FormulaWorkbookSource {
   resolveSheet(currentSheet: string, name: string): string | undefined;
   sheetNames?(): readonly string[];
   sheetIndex?(sheet: string): number | undefined;
+  /** Explicit cells only. Calculation overlays are added by the evaluator. */
+  occupiedCells?(sheet: string): Iterable<FormulaCellAddress>;
   usedDimensions?(sheet: string): { readonly rows: number; readonly columns: number };
   resolveName?(name: string, address: FormulaCellAddress): FormulaExpression | FunctionReference | undefined;
+  /** The output rectangle of a legacy array formula, including its anchor. */
+  arrayRange?(address: FormulaCellAddress): FunctionReference | undefined;
   spillBlocked?(address: FormulaCellAddress): boolean;
   rowVisibility?(sheet: string, row: number): FormulaRowVisibility;
 }
@@ -102,6 +106,13 @@ export class FormulaCalculation {
 
   arrayValue(address: FormulaCellAddress): FunctionArray | undefined {
     return this.#arrays.get(addressKey(address));
+  }
+
+  *calculatedAddresses(sheet: string): Iterable<FormulaCellAddress> {
+    for (const key of this.#values.keys()) {
+      const [owner, row, column] = key.split("\u0000");
+      if (owner === sheet) yield { sheet, row: Number(row), column: Number(column) };
+    }
   }
 
   dependencies(address: FormulaCellAddress): readonly FormulaCellAddress[] {
@@ -168,9 +179,9 @@ export function calculateFormulas(
       const refs = collectReferences(result.expression, address.sheet, source, limits.maxRangeCells);
       const whole: FunctionReference[] = [];
       walkExpression(result.expression, node => {
-        if (node.kind === "reference" && node.whole) {
+        if (node.kind === "reference") {
           const ref = referenceGeometry(node, address.sheet, source);
-          if (!("type" in ref)) whole.push(ref);
+          if (!("type" in ref) && (node.whole || ref.height * ref.width > limits.maxRangeCells)) whole.push(ref);
         }
       });
       wholeDependencies.set(key, whole);
@@ -289,7 +300,12 @@ export function calculateFormulas(
     const knownFailure = unavailable.get(key);
     if (knownFailure !== undefined) {
       if (asDependency) throw knownFailure;
-      return readCell(source, address)?.value ?? BLANK;
+      return BLANK;
+    }
+    const fixed = source.arrayRange?.(address);
+    if (fixed && (fixed.firstRow !== address.row || fixed.firstColumn !== address.column)) {
+      cellValue(correspondingAddress(fixed, 0, 0), depth + 1, true);
+      return values.get(key) ?? error("#N/A");
     }
     const remembered = memo.get(key);
     if (remembered !== undefined) return remembered;
@@ -310,7 +326,14 @@ export function calculateFormulas(
     try {
       const expression = parse(address, input.formula).expression;
       publicExpression = expression;
-      const evaluated = toFunction(evaluate(expression, address.sheet, depth + 1));
+      let evaluated = toFunction(evaluate(expression, address.sheet, depth + 1));
+      if (fixed) {
+        assertArray(fixed.height, fixed.width);
+        const output = matrix(evaluated);
+        evaluated = {kind: "array", rows: Array.from({length: fixed.height}, (_, r) =>
+          Array.from({length: fixed.width}, (_, c) =>
+            output[output.length === 1 ? 0 : r]?.[output[0]?.length === 1 ? 0 : c] ?? error("#N/A")))};
+      }
       let result = scalar(evaluated);
       if (result.type === "blank") result = number(0);
       if ("kind" in evaluated && evaluated.kind === "array") {
@@ -329,7 +352,7 @@ export function calculateFormulas(
             // Track both the occupied coordinate and its shape-changing owner.
             obstructions.add(targetKey); obstructions.add(owner);
           }
-          if (input?.formula !== undefined || input !== undefined && input.value.type !== "blank" || owner !== undefined || source.spillBlocked?.(target)) blocked = true;
+          if (input?.formula !== undefined || !fixed && input !== undefined && input.value.type !== "blank" || owner !== undefined || source.spillBlocked?.(target)) blocked = true;
         }
         if (blocked && obstructions.size) spillObstructions.set(key, obstructions);
         result = blocked ? error("#SPILL!") : rows[0]![0]!;
@@ -365,13 +388,10 @@ export function calculateFormulas(
     } catch (cause) {
       if (!(cause instanceof EvaluationUnavailable)) throw cause;
       diagnose(address, input.formula, cause);
-      if (cause.code === "circular-reference") {
-        unavailable.set(key, cause);
-        if (asDependency) throw cause;
-        return input.value;
-      }
-      memo.set(key, input.value);
-      return input.value;
+      // Producer caches may predate any of the current inputs.
+      unavailable.set(key, cause);
+      if (asDependency) throw cause;
+      return BLANK;
     } finally {
       visiting.delete(key);
       activeAddress = previousAddress; bindings = previousBindings; publicExpression = previousPublic;
@@ -453,7 +473,7 @@ export function calculateFormulas(
   };
 
   function referenceFromGeometry(ref: FunctionReference, depth: number): EvaluationValue {
-    if (ref.height === MAX_SPREADSHEET_ROW || ref.width === MAX_SPREADSHEET_COLUMN) {
+    if (ref.height * ref.width > limits.maxRangeCells || ref.height === MAX_SPREADSHEET_ROW || ref.width === MAX_SPREADSHEET_COLUMN) {
       let materialized: RangeEvaluationValue | undefined;
       const read = () => {
         if (!materialized) {
@@ -467,9 +487,34 @@ export function calculateFormulas(
     return referenceResult(readReference(ref, depth + 1), ref);
   }
 
+  // Large aggregates visit the union of actual input and spill coordinates.
+  // Missing coordinates are implicit blanks, including in projected SUMIF ranges.
+  function sparseOffsets(ref: FunctionReference, projected?: FunctionReference) {
+    if (!source.occupiedCells || ref.height * ref.width <= limits.maxRangeCells) return undefined;
+    const offsets = new Set<number>();
+    for (const range of projected ? [ref, projected] : [ref]) {
+      const add = (row: number, column: number) => {
+        operation();
+        const r = row - range.firstRow, c = column - range.firstColumn;
+        if (r >= 0 && r < ref.height && c >= 0 && c < ref.width) offsets.add(r * ref.width + c);
+      };
+      for (const cell of source.occupiedCells(range.sheet)) add(cell.row, cell.column);
+      for (const key of spillOwners.keys()) {
+        const [sheet, row, column] = key.split("\u0000");
+        if (sheet === range.sheet) add(Number(row), Number(column));
+      }
+    }
+    return [...offsets].sort((a, b) => a - b);
+  }
+
   function aggregateValue(expression: FormulaExpression, sheet: string, depth: number): EvaluationValue {
     const value = evaluate(expression, sheet, depth + 1);
     const ref = isRange(value) ? value.reference : undefined;
+    const offsets = ref && sparseOffsets(ref);
+    if (ref && offsets) {
+      const values = offsets.map(i => cellValue(correspondingAddress(ref, Math.floor(i / ref.width), i % ref.width), depth + 1, true));
+      return {kind: "range", rows: [values], values, reference: ref};
+    }
     if (!ref || ref.height !== MAX_SPREADSHEET_ROW && ref.width !== MAX_SPREADSHEET_COLUMN) return value;
     return referenceResult(readReference(scanReference(ref), depth + 1));
   }
@@ -554,7 +599,7 @@ export function calculateFormulas(
     (args, sheet, depth) => {
       const validArgumentCount = name === "COUNTIF" ? args.length === 2 : args.length === 2 || args.length === 3;
       if (!validArgumentCount) return error("#VALUE!");
-      const inspected = resolveRange(args[0]!, sheet, source, limits.maxRangeCells);
+      const inspected = resolveRange(args[0]!, sheet, source, source.occupiedCells ? Number.MAX_SAFE_INTEGER : limits.maxRangeCells);
       if (isFormulaError(inspected)) return inspected;
       const criterionValue = scalar(evaluate(args[1]!, sheet, depth + 1));
       if (criterionValue.type === "error") return criterionValue;
@@ -563,12 +608,14 @@ export function calculateFormulas(
         ? inspected
         : resolveReference(args[2], sheet, depth + 1);
       if ("type" in resultStart) return resultStart.type === "error" ? resultStart : error("#VALUE!");
-      assertCorrespondingRange(resultStart, inspected.height, inspected.width, limits.maxRangeCells);
-
-      let count = 0;
+      const offsets = sparseOffsets(inspected, resultStart);
+      assertCorrespondingRange(resultStart, inspected.height, inspected.width, offsets ? Number.MAX_SAFE_INTEGER : limits.maxRangeCells);
+      const size = inspected.height * inspected.width;
+      let count = name === "COUNTIF" && offsets && matchesCriterion(BLANK, criterion) ? size - offsets.length : 0;
       let total = 0;
-      for (let rowOffset = 0; rowOffset < inspected.height; rowOffset += 1) {
-        for (let columnOffset = 0; columnOffset < inspected.width; columnOffset += 1) {
+      for (let i = 0; i < (offsets?.length ?? size); i++) {
+          const offset = offsets?.[i] ?? i;
+          const rowOffset = Math.floor(offset / inspected.width), columnOffset = offset % inspected.width;
           operation();
           const inspectedValue = cellValue({
             sheet: inspected.sheet,
@@ -587,7 +634,6 @@ export function calculateFormulas(
           if (resultValue.type !== "number") continue;
           count += 1;
           total += resultValue.value;
-        }
       }
       if (name === "COUNTIF") return number(count);
       if (name === "AVERAGEIF") return count === 0 ? error("#DIV/0!") : finite(total / count);
@@ -744,13 +790,15 @@ export function calculateFormulas(
 
   const callStatistic = (name: string): FormulaFunction => (args, sheet, depth) => {
     if (args.length === 0 || name === "COUNTBLANK" && args.length !== 1) return error("#VALUE!");
-    const evaluated = args.map(argument => name === "COUNTBLANK" ? evaluate(argument, sheet, depth + 1) : aggregateValue(argument, sheet, depth));
+    const evaluated = args.map(argument => aggregateValue(argument, sheet, depth));
     if (name === "COUNTA" || name === "COUNTBLANK") {
       const values = flatten(evaluated);
       const count = values.filter((value) => name === "COUNTA"
         ? value.type !== "blank"
         : value.type === "blank" || value.type === "string" && value.value === "").length;
-      return number(count);
+      const first = evaluated[0]!;
+      const ref = isRange(first) ? first.reference : undefined;
+      return number(count + (name === "COUNTBLANK" && ref ? ref.height * ref.width - values.length : 0));
     }
     const firstError = flatten(evaluated).find((value) => value.type === "error");
     if (firstError?.type === "error") return firstError;
@@ -1518,6 +1566,7 @@ function collectReferences(
         if (sheet !== undefined) {
           const ref = referenceGeometry(node, currentSheet, source);
           if (!("type" in ref)) {
+            if (source.occupiedCells && ref.height * ref.width > maxRangeCells) break;
             const scanned = node.whole ? usedReference(ref, source) : ref;
             result.push(...correspondingRangeAddresses(scanned, scanned.height, scanned.width, maxRangeCells));
           }
@@ -1539,6 +1588,7 @@ function collectReferences(
             visit(node.arguments[2]!);
             break;
           }
+          if (source.occupiedCells && inspected.height * inspected.width > maxRangeCells) break;
           result.push(...correspondingRangeAddresses(projected, inspected.height, inspected.width, maxRangeCells));
           break;
         }
@@ -1939,11 +1989,21 @@ function logical(value: FormulaScalarValue): Extract<FormulaScalarValue, { type:
   }
 }
 
+const textOrder = new Intl.Collator("en-US", { sensitivity: "accent", numeric: false });
+
 function compare(left: FormulaScalarValue, right: FormulaScalarValue): number {
+  if (left.type === "blank" && right.type === "blank") return 0;
+  if (left.type === "blank") return compare(emptyFor(right), right);
+  if (right.type === "blank") return compare(left, emptyFor(left));
   if (left.type === "number" && right.type === "number") return left.value - right.value;
   if (left.type === "boolean" && right.type === "boolean") return Number(left.value) - Number(right.value);
-  if (left.type === "blank" && right.type === "blank") return 0;
-  return text(left).localeCompare(text(right), "en-US", { sensitivity: "base", numeric: true });
+  if (left.type === "string" && right.type === "string") return textOrder.compare(left.value, right.value);
+  const rank = {number: 0, string: 1, boolean: 2, error: 3};
+  return rank[left.type] - rank[right.type];
+}
+
+function emptyFor(other: FormulaScalarValue): FormulaScalarValue {
+  return other.type === "string" ? string("") : other.type === "boolean" ? boolean(false) : number(0);
 }
 
 function text(value: FormulaScalarValue): string {

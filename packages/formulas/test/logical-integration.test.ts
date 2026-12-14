@@ -63,7 +63,7 @@ import { calculateFormulas, type FormulaWorkbookSource } from "../src/index.ts";
 test("MAP preserves whole-column shape instead of trimming to used cells", () => {
   const fixture: FormulaFixtureCase = {name:"map full shape",formula:"ROWS(MAP(Inputs!A:A,LAMBDA(item,item)))",cells:{A1:{type:"number",value:7}},expected:{type:"number",value:99}};
   const bytes = buildFormulaDocument(fixture), artifact = openFormulaDocument(fixture,bytes);
-  expect(artifact.calculation.value("A1")).toBeUndefined();
+  expect(artifact.calculation.value("A1")).toEqual({type:"error",value:"#N/A"});
   expect(artifact.calculation.diagnostics.map(diagnostic=>diagnostic.code)).toEqual(["evaluation-limit"]);
   expect(artifact.bytes()).toEqual(bytes);
 });

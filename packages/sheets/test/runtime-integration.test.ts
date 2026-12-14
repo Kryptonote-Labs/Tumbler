@@ -162,9 +162,9 @@ test("budget-limited workbook calculation publishes no partial spill and preserv
     const limited = calculateSpreadsheetWorksheet(artifact.worksheet,{maxOperations:12});
     expect(limited.diagnostics).toContainEqual(expect.objectContaining({code:"evaluation-limit",address:expect.objectContaining({row:2,column:1})}));
     expect(limited.arrayValue("A2")).toBeUndefined();
-    expect(limited.value("A2")).toBeUndefined();
+    expect(limited.value("A2")).toEqual({type:"error",value:"#N/A"});
     expect(limited.value("B2")).toBeUndefined();
-    expect(limited.displayText("A2")).toBe("99");
+    expect(limited.displayText("A2")).toBe("#N/A");
     expect(limited.displayText("E1")).toBe("1");
     expect(artifact.worksheet.cell("A2")?.value).toMatchObject({type:"number",value:99});
     expect(artifact.worksheet.cell("B2")).toBeUndefined();
