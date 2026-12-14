@@ -1,5 +1,6 @@
+import { rebaseChartSources, rebaseSheetParts } from "./structure-parts.ts";
 import { assertSheetPermission } from "./constraints.ts";
-import { beginLosslessXmlEdit, parseLosslessXml, type LosslessXmlElement } from '@tumblerjs/ooxml';
+import { beginLosslessXmlEdit, type LosslessXmlElement } from '@tumblerjs/ooxml';
 import { beginPackageTransaction } from '@tumblerjs/opc';
 import { SpreadsheetArtifact } from './artifact.ts';
 import {
@@ -27,8 +28,6 @@ const attribute = (element: LosslessXmlElement, name: string) =>
 const children = (element: LosslessXmlElement) =>
   element.children.filter((node): node is LosslessXmlElement => node.kind === 'element');
 const unsupported = new Set([
-  'tableParts',
-  'drawing',
   'legacyDrawing',
   'legacyDrawingHF',
   'pivotTableParts',
@@ -36,8 +35,6 @@ const unsupported = new Set([
   'controls',
   'oleObjects',
   'customSheetViews',
-  'filterColumn',
-  'sortState',
   'rowBreaks',
   'colBreaks',
 ]);
@@ -46,6 +43,8 @@ const rangeAttributes = new Map([
   ['dimension', 'ref'],
   ['mergeCell', 'ref'],
   ['autoFilter', 'ref'],
+  ['sortState', 'ref'],
+  ['sortCondition', 'ref'],
   ['hyperlink', 'ref'],
   ['conditionalFormatting', 'sqref'],
   ['dataValidation', 'sqref'],
@@ -69,33 +68,36 @@ export function applySpreadsheetStructureCommand(
   const permission = (change.remove ? 'delete' : 'insert') + (change.axis === 'row' ? 'Rows' : 'Columns');
   assertSheetPermission(artifact.selectSheet(target.sheetId).worksheet, permission);
   const transaction = beginPackageTransaction(artifact.workbook.package);
-  // These resources contain references whose semantics require their own edit engines.
-  if (
-    artifact.workbook.package.parts.some((part) =>
-      /(?:chart|pivot|externalLink|comments|calcChain)/i.test(part.contentType),
-    )
-  ) {
-    // Calculation chains are disposable and are removed below. Other reference-bearing resources are retained unchanged by rejecting this edit.
-    if (
-      artifact.workbook.package.parts.some((part) =>
-        /(?:chart|pivot|externalLink|comments)/i.test(part.contentType),
-      )
-    )
-      throw new Error(
-        'Rows and columns cannot yet move in workbooks with charts, pivot tables, comments or external links. The workbook has not changed.',
-      );
+  if (artifact.workbook.package.parts.some(part => /pivot|externalLink|chartEx/i.test(part.contentType))) {
+    throw new Error('This operation requires rebasing pivot, extended chart or external link resources.');
   }
+  rebaseChartSources(artifact.worksheet, transaction,
+    formula => rebaseSpreadsheetFormula(formula, undefined, target.name, command));
   for (const sheet of artifact.workbook.sheets) {
-    const document = parseLosslessXml(
-      artifact.workbook.package.readPart(artifact.workbook.package.getPart(sheet.partName)!),
-    );
+    const worksheet = artifact.selectSheet(sheet.sheetId).worksheet;
+    const document = worksheet.document;
     const editor = beginLosslessXmlEdit(document);
     const namespace = document.root.namespaceUri;
     const removed = new Set<number>();
     const isTarget = sheet === target;
     const rewrite = (formula: string) =>
       rebaseSpreadsheetFormula(formula, sheet.name, target.name, command);
-    function visit(element: LosslessXmlElement): void {
+    rebaseSheetParts(worksheet, transaction, isTarget ? change : undefined, rewrite);
+    if (isTarget && worksheet.autoFilter?.columns.length && change.axis === "column") {
+      const filter = worksheet.autoFilter.range;
+      const next = moveRange(filter, change);
+      if (!next || next.end.column - next.start.column !== filter.end.column - filter.start.column) {
+        throw new Error("This edit would change the filtered column schema.");
+      }
+    }
+    for (const row of worksheet.rows) for (const cell of row.cells) {
+      if (!isTarget || cell.group?.kind !== "array") continue;
+      const range = cell.group.range, moved = moveRange(range, change);
+      if (!moved || moved.end[change.axis] - moved.start[change.axis] !== range.end[change.axis] - range.start[change.axis]) {
+        throw new Error("Cannot resize an array formula.");
+      }
+    }
+    function visit(element: LosslessXmlElement, parent?: LosslessXmlElement): void {
       if (element.namespaceUri !== namespace) {
         if (isTarget)
           throw new Error(
@@ -122,7 +124,7 @@ export function applySpreadsheetStructureCommand(
               ref.value
                 .trim()
                 .split(/\s+/)
-                .every((value) => !moveRange(parseCellRange(value), change))
+                .every((value) => !moveRange(parseCellRange(value.replaceAll("$", "")), change))
             );
           })
         ) {
@@ -185,7 +187,7 @@ export function applySpreadsheetStructureCommand(
           const ranges = ref.value
             .trim()
             .split(/\s+/)
-            .map((value) => moveRange(parseCellRange(value), change))
+            .map((value) => moveRange(parseCellRange(value.replaceAll("$", "")), change))
             .filter((value): value is CellRange => !!value);
           if (!ranges.length) {
             if (['pane', 'sheetView', 'selection'].includes(element.localName)) {
@@ -237,13 +239,24 @@ export function applySpreadsheetStructureCommand(
         }
       }
       if (formulaNames.has(element.localName)) {
-        if (
-          element.localName === 'f' &&
-          element.attributes.some((attr) => ['t', 'si', 'ref'].includes(attr.localName))
-        )
-          throw new Error(
-            'Rows and columns cannot yet move shared, array or data-table formulas. The workbook has not changed.',
-          );
+        if (element.localName === 'f') {
+          const kind = attribute(element, 't')?.value;
+          if (kind === 'shared') {
+            const ref = parent && attribute(parent, 'r')?.value;
+            const formula = ref && worksheet.cell(ref)?.formula;
+            if (!formula) throw new Error("Cannot resolve the shared formula.");
+            const text = rewrite(formula).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+            editor.replaceElementMarkup(element, `<${element.qualified}>${text}</${element.qualified}>`);
+            return;
+          }
+          if (kind === 'array' && isTarget) {
+            const ref = attribute(element, 'ref');
+            if (!ref) throw new Error("Missing array extent.");
+            const next = moveRange(parseCellRange(ref.value), change);
+            if (!next) throw new Error("Cannot delete an array formula.");
+            editor.setAttribute(ref, formatCellRange(next));
+          } else if (kind && kind !== 'normal' && kind !== 'array') throw new Error("Unsupported formula group.");
+        }
         const before = document.textContent(element);
         if (before) {
           const after = rewrite(before);
@@ -251,7 +264,7 @@ export function applySpreadsheetStructureCommand(
         }
       }
       const nodes = children(element);
-      for (const child of nodes) visit(child);
+      for (const child of nodes) visit(child, element);
       const count = attribute(element, 'count');
       if (count && ['mergeCells', 'dataValidations'].includes(element.localName)) {
         const remaining = nodes.filter((child) => !removed.has(child.id)).length;

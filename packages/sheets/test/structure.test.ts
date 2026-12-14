@@ -1,3 +1,5 @@
+import { buildWorkbookFixture } from "./workbook-fixture.ts";
+import { openSpreadsheetArtifact } from "../src/index.ts";
 import { expect, test } from 'bun:test';
 import { beginPackageTransaction } from '@tumblerjs/opc';
 import {
@@ -149,9 +151,8 @@ test('structural operations retain unsupported imported content by failing befor
     applySpreadsheetCommand(artifact, { name: 'insert-rows', sheetId: '1', index: 1 }),
   ).toThrow('extLst');
   expect(artifact.worksheet.document.source).toContain('<extLst/>');
-  expect(() =>
-    rebaseSpreadsheetFormula('SUM(Table1[Column])', 'Sheet1', 'Sheet1', rows('insert-rows', 1)),
-  ).toThrow();
+  expect(rebaseSpreadsheetFormula('SUM(Table1[Column])+A2', 'Sheet1', 'Sheet1', rows('insert-rows', 1)))
+    .toBe('SUM(Table1[Column])+A3');
 });
 
 test('structural rebasing traverses extended syntax without dropping references', () => {
@@ -159,7 +160,9 @@ test('structural rebasing traverses extended syntax without dropping references'
   expect(rebaseSpreadsheetFormula('LAMBDA(item,item+A1)(B2)', 'Sheet1', 'Sheet1', change)).toBe('LAMBDA(item,item+A2)(B3)');
   expect(rebaseSpreadsheetFormula('{A1,B2;C3,D4}', 'Sheet1', 'Sheet1', change)).toBe('{A2,B3;C4,D5}');
   expect(rebaseSpreadsheetFormula('@A1+A2#', 'Sheet1', 'Sheet1', change)).toBe('@A2+A3#');
-  expect(() => rebaseSpreadsheetFormula('SUM(A:A)', 'Sheet1', 'Sheet1', change)).toThrow('whole-axis');
+  expect(rebaseSpreadsheetFormula('SUM(A:A)', 'Sheet1', 'Sheet1', change)).toBe('SUM(A:A)');
+  expect(rebaseSpreadsheetFormula('SUM($2:4)', 'Sheet1', 'Sheet1', change)).toBe('SUM($3:5)');
+  expect(rebaseSpreadsheetFormula('SUM($B:D)', 'Sheet1', 'Sheet1', rows('delete-columns',2))).toBe('SUM($B:C)');
 });
 
 function replaceSheet(artifact: SpreadsheetArtifact, change: (source: string) => string) {
@@ -218,4 +221,19 @@ test('structural edits update defined names and conditional formulas and remove 
   });
   expect(removed.worksheet.document.source).not.toContain('dataValidations');
   expect(removed.workbook.document.source).toContain('Sheet1!$A$5:$A$8');
+});
+
+test('insertion through a table body resizes the table and its filter together', () => {
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const artifact = openSpreadsheetArtifact(buildWorkbookFixture({sheets:[{
+    name:'Sheet1', sheetId:1, relationshipId:'data',
+    xml:`<worksheet xmlns="${ns}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData/><tableParts count="1"><tablePart r:id="table"/></tableParts></worksheet>`,
+    tables:[{relationshipId:'table',target:'../tables/table1.xml',
+      xml:`<table xmlns="${ns}" id="1" name="Sales" displayName="Sales" ref="A1:B4"><autoFilter ref="A1:B4"/><tableColumns count="2"><tableColumn id="1" name="Item"/><tableColumn id="2" name="Price"/></tableColumns></table>`}]
+  }]}));
+  const result = applySpreadsheetCommand(artifact, rows('insert-rows',3));
+  const table = openSpreadsheetArtifact(result.bytes()).worksheet.tables[0]!;
+  expect(table.range.end.row).toBe(5);
+  expect(table.autoFilter?.range).toEqual(table.range);
+  expect(() => applySpreadsheetCommand(result, rows('delete-columns',1))).toThrow('schema');
 });

@@ -54,7 +54,6 @@ export function moveRange(range: CellRange, change: StructureChange): CellRange 
 function references(expression: FormulaExpression, result: FormulaReferenceExpression[]): void {
   switch (expression.kind) {
     case 'reference':
-      if (expression.whole) throw new Error('Structural edits of whole-axis formula references are not supported. The workbook has not changed.');
       result.push(expression);
       break;
     case 'binary':
@@ -75,7 +74,6 @@ function references(expression: FormulaExpression, result: FormulaReferenceExpre
       expression.arguments.forEach((argument) => references(argument, result));
       break;
     case 'name':
-      if (expression.name.includes('[')) throw new Error('Structural edits of table formula references are not supported. The workbook has not changed.');
       break;
     case 'function':
       expression.arguments.forEach((argument) => references(argument, result));
@@ -84,13 +82,45 @@ function references(expression: FormulaExpression, result: FormulaReferenceExpre
       break;
   }
 }
-function formatReference(reference: FormulaReferenceExpression['startReference']) {
-  const plain = formatCellReference(reference);
-  const column = plain.match(/^[A-Z]+/)![0];
-  return `${reference.absoluteColumn ? '$' : ''}${column}${reference.absoluteRow ? '$' : ''}${reference.row}`;
+type Coordinate = FormulaReferenceExpression['startReference'];
+type ReferenceResult = {
+  start: Coordinate;
+  end?: Coordinate | undefined;
+  sheet?: string | undefined;
+};
+
+function formatReference(ref: Coordinate, whole: FormulaReferenceExpression['whole']) {
+  const column = formatCellReference(ref).replace(/[0-9]+$/, '');
+  const x = (ref.absoluteColumn ? '$' : '') + column, y = (ref.absoluteRow ? '$' : '') + ref.row;
+  return whole === 'rows' ? y : whole === 'columns' ? x : x + y;
 }
 
-/** Rewrites parsed reference spans, keeping strings, dollar signs and surrounding parentheses intact. */
+/** Replace only parsed coordinate spans. A missing result preserves the source verbatim. */
+export function transformReferences(
+  formula: string,
+  transform: (ref: FormulaReferenceExpression) => ReferenceResult | '#REF!' | undefined,
+): string {
+  const found: FormulaReferenceExpression[] = [];
+  references(parseFormula(formula).expression, found);
+  const tokens = tokenizeFormula(formula);
+  let result = formula;
+  for (const ref of found.sort((a, b) => b.start - a.start)) {
+    const next = transform(ref);
+    if (!next) continue;
+    const source = tokens.filter(t => t.start >= ref.start && t.end <= ref.end && t.kind !== 'eof' &&
+      !['(', ')'].includes(formula.slice(t.start, t.end)));
+    const first = source[0], last = source.at(-1);
+    if (!first || !last) throw new Error('Invalid formula reference span.');
+    const prefix = next === '#REF!' || next.sheet === undefined ? '' :
+      next.sheet === ref.sheet ? formula.slice(first.start, source.find(t => formula.slice(t.start,t.end) === '!')!.end)
+      : "'" + next.sheet.replaceAll("'", "''") + "'!";
+    const replacement = next === '#REF!' ? next : prefix + formatReference(next.start, ref.whole) +
+      (next.end ? ':' + formatReference(next.end, ref.whole) : '');
+    result = result.slice(0, first.start) + replacement + result.slice(last.end);
+  }
+  return result;
+}
+
 export function rebaseSpreadsheetFormula(
   formula: string,
   contextSheet: string | undefined,
@@ -98,73 +128,19 @@ export function rebaseSpreadsheetFormula(
   command: SpreadsheetStructureCommand,
 ): string {
   const change = normalize(command);
-  const parsed = parseFormula(formula),
-    found: FormulaReferenceExpression[] = [];
-  references(parsed.expression, found);
-  if (!contextSheet && found.some((reference) => reference.sheet === undefined))
-    throw new Error(
-      'A workbook-scoped relative name cannot yet be rebased safely. The workbook has not changed.',
-    );
-  const tokens = tokenizeFormula(formula);
-  let result = formula;
-  for (const reference of found.sort((left, right) => right.start - left.start)) {
-    if ((reference.sheet ?? contextSheet)?.toLowerCase() !== targetSheet.toLowerCase()) continue;
-    const end = reference.endReference ?? reference.startReference;
-    const reverseRow = reference.startReference.row > end.row,
-      reverseColumn = reference.startReference.column > end.column;
-    let range = moveRange(
-      {
-        start: {
-          row: Math.min(reference.startReference.row, end.row),
-          column: Math.min(reference.startReference.column, end.column),
-        },
-        end: {
-          row: Math.max(reference.startReference.row, end.row),
-          column: Math.max(reference.startReference.column, end.column),
-        },
-      },
-      change,
-    );
-    if (range && (reverseRow || reverseColumn)) {
-      range = {
-        start: {
-          row: reverseRow ? range.end.row : range.start.row,
-          column: reverseColumn ? range.end.column : range.start.column,
-        },
-        end: {
-          row: reverseRow ? range.start.row : range.end.row,
-          column: reverseColumn ? range.start.column : range.end.column,
-        },
-      };
-    }
-    // A parenthesized reference's AST span includes the parentheses. Token spans identify only its reference source.
-    const source = tokens.filter(
-      (token) =>
-        token.start >= reference.start && token.end <= reference.end && token.kind !== 'eof',
-    );
-    const cellTokens = source.filter((token) => token.kind === 'reference');
-    const first = cellTokens[0],
-      last = cellTokens.at(-1);
-    if (!first || !last) throw new Error('Spreadsheet formula reference spans are invalid.');
-    const qualified = reference.sheet !== undefined;
-    const qualifier = qualified
-      ? source.find(
-          (token) =>
-            token.kind === 'sheet' || token.kind === 'identifier' || token.kind === 'reference',
-        )
-      : first;
-    const start = qualifier!.start;
-    const prefix = qualified ? formula.slice(start, first.start) : '';
-    const replacement = range
-      ? prefix +
-        formatReference({ ...reference.startReference, ...range.start }) +
-        (reference.endReference
-          ? ':' + formatReference({ ...reference.endReference, ...range.end })
-          : '')
-      : '#REF!';
-    result = result.slice(0, start) + replacement + result.slice(last.end);
-  }
-  return result;
+  return transformReferences(formula, ref => {
+    const sheet = ref.sheet ?? contextSheet;
+    if (!sheet) throw new Error('Cannot rebase a workbook-scoped relative name.');
+    if (sheet.toLowerCase() !== targetSheet.toLowerCase()) return;
+    if (ref.whole && ref.whole !== change.axis + 's') return;
+    const first = ref.startReference[change.axis], last = ref.endReference?.[change.axis] ?? first;
+    const moved = interval(Math.min(first, last), Math.max(first, last), change);
+    if (!moved) return '#REF!';
+    const [start, end] = first <= last ? moved : [moved[1], moved[0]];
+    if (start === first && end === last) return;
+    return {sheet: ref.sheet, start: {...ref.startReference, [change.axis]: start},
+      end: ref.endReference && {...ref.endReference, [change.axis]: end}};
+  });
 }
 export function normalize(command: SpreadsheetStructureCommand): StructureChange {
   const axis = command.name.endsWith('rows') ? 'row' : 'column';
