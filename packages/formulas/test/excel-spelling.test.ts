@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { nativeExcelFormula } from "../../../scripts/formula-conformance/excel-spelling.ts";
+import { nativeExcelFormula } from "../src/excel-spelling.ts";
 import { buildFormulaDocument, openFormulaDocument, verifyFormulaDocument, type FormulaFixtureCase } from "../../../scripts/formula-conformance/corpus.ts";
 
 test("native spellings preserve strings and encode captured lexical names", () => {

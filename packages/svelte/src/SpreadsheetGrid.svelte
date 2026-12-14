@@ -32,6 +32,7 @@
   } from "@tumblerjs/sheets";
   import { calculateSpreadsheetViewport, type SpreadsheetViewport } from "./spreadsheet-viewport.ts";
   import { composeSpreadsheetGridLayout, frozenAxisExtent, placeSpreadsheetDrawing, type SpreadsheetGridLayout } from "./spreadsheet-grid-layout.ts";
+  import { displayExcelFormula } from "@tumblerjs/formulas";
   import { coerceSpreadsheetEditValue, spreadsheetCellUsesTextFormat, type SpreadsheetGridEdit } from "./spreadsheet-edit.ts";
   import { measureMaximumDigitWidth, spreadsheetFontShorthand } from "./spreadsheet-font-metrics.ts";
   import { spreadsheetCellContentCss, spreadsheetCellCss } from "./spreadsheet-cell-style.ts";
@@ -624,7 +625,7 @@
     editingText = initial === undefined;
     editing = reference;
     const cell = worksheet.cell(reference);
-    draft = initial ?? (cell?.formula === undefined ? displayValue(cell?.value) : `=${cell.formula}`);
+    draft = initial ?? (cell?.formula === undefined ? displayValue(cell?.value) : `=${displayExcelFormula(cell.formula)}`);
   }
 
   function cellKeydown(event: KeyboardEvent, row: number, column: number) {

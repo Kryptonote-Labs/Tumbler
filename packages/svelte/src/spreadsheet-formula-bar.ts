@@ -1,3 +1,4 @@
+import { displayExcelFormula } from "@tumblerjs/formulas";
 import type { EditableCellValue, SpreadsheetCell } from "@tumblerjs/sheets";
 import { coerceSpreadsheetEditValue } from "./spreadsheet-edit.ts";
 
@@ -7,7 +8,7 @@ export type SpreadsheetFormulaBarEdit =
 
 /** Presents stored formula source with the UI-only equals prefix used by spreadsheet formula bars. */
 export function spreadsheetFormulaBarText(cell: SpreadsheetCell | undefined): string {
-  if (cell?.formula !== undefined) return `=${cell.formula}`;
+  if (cell?.formula !== undefined) return `=${displayExcelFormula(cell.formula)}`;
   const value = cell?.value;
   if (value === undefined || value.type === "blank") return "";
   if (value.type === "boolean") return value.value ? "TRUE" : "FALSE";
