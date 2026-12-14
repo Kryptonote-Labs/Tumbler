@@ -105,6 +105,7 @@
       >
         {#if paragraph.bullet && (editor?.active || paragraph.runs.some(run => run.text.trim()))}<span
             data-bullet
+            style:text-indent="0"
             contenteditable="false"
             style:font-family={fonts?.family(paragraph.bulletFont ?? family) ??
               cssFontFamily(paragraph.bulletFont ?? family)}

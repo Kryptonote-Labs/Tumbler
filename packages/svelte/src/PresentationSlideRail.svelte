@@ -512,16 +512,19 @@
     pointer-events: none;
   }
   button {
+    --number-width: 16px;
+    --number-gap: 7px;
+    --side-padding: 3px;
     position: relative;
     flex-shrink: 0;
     display: flex;
-    gap: 7px;
+    gap: var(--number-gap);
     align-items: flex-start;
     width: 100%;
     border: 0;
     background: transparent;
     color: #acb9ae;
-    padding: 5px 3px;
+    padding: 5px var(--side-padding);
     margin: 0 0 10px;
     border-radius: 3px;
     cursor: pointer;
@@ -532,7 +535,7 @@
       11px Arial,
       sans-serif;
     padding-top: 3px;
-    min-width: 16px;
+    min-width: var(--number-width);
     text-align: right;
   }
   .insertion-point {
@@ -548,7 +551,7 @@
     display: none;
     position: absolute;
     top: -7px;
-    left: 50%;
+    left: calc((100% + var(--number-width) + var(--number-gap)) / 2);
     transform: translateX(-50%);
     z-index: 1;
     width: 26px;
@@ -569,8 +572,8 @@
     content: '';
     position: absolute;
     top: 5px;
-    left: 23px;
-    right: 3px;
+    left: calc(var(--side-padding) + var(--number-width) + var(--number-gap));
+    right: var(--side-padding);
     height: 2px;
     background: var(--accent, #82b68e);
   }
