@@ -57,7 +57,27 @@ function validName(artifact: SpreadsheetArtifact, name: string, except?: Spreads
 /** Apply the same validated spreadsheet actions in browser, service and command line hosts. */
 export function applySpreadsheetCommand(artifact: SpreadsheetArtifact, input: SpreadsheetCommand): SpreadsheetArtifact {
   const command = spreadsheetCommand.parse(input);
-  if (command.name === 'batch') return command.commands.reduce(applySpreadsheetCommand, artifact);
+  if (command.name === 'batch') {
+    // Structural and formatting commands are ordering barriers for cell writes.
+    let current = artifact;
+    let editor = beginSpreadsheetEdit(current.workbook);
+    const flush = () => {
+      if (editor.hasChanges) current = fromPackage(editor.commitPackage(), current.activeSheet.sheetId);
+    };
+    for (const item of command.commands) {
+      if (item.name === 'set-cell' || item.name === 'set-formula') {
+        const sheet = resolveSheet(current, item.sheetId);
+        if (item.name === 'set-cell') editor.setCellValue(sheet, item.reference, item.value);
+        else editor.setCellFormula(sheet, item.reference, item.formula.replace(/^=/, ''));
+      } else {
+        flush();
+        current = applySpreadsheetCommand(current, item);
+        editor = beginSpreadsheetEdit(current.workbook);
+      }
+    }
+    flush();
+    return current;
+  }
   if (isSpreadsheetDrawingCommand(command)) return applySpreadsheetDrawingCommand(artifact, command);
   if (command.name === 'insert-rows' || command.name === 'delete-rows' || command.name === 'insert-columns' || command.name === 'delete-columns') return applySpreadsheetStructureCommand(artifact, command);
   if (command.name === 'add-sheet' || command.name === 'delete-sheet' || command.name === 'rename-sheet' || command.name === 'move-sheet') return editSheets(artifact, command);

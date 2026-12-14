@@ -1,7 +1,5 @@
 import {
   beginLosslessXmlEdit,
-  encodeXmlSource,
-  parseLosslessXml,
   type LosslessXmlAttribute,
   type LosslessXmlDocument,
   type LosslessXmlElement,
@@ -100,8 +98,7 @@ export class SpreadsheetEditor {
       for (const edit of edits) if (original.arrayRange(edit.address)) {
         throw new SpreadsheetError("unsupported_formula", "Cannot edit part of an array formula.");
       }
-      let bytes = original.document.originalBytes();
-      for (const edit of edits) bytes = applyCellEdit(bytes, this.workbook.conformance, edit.address, edit);
+      const bytes = applyCellEdits(original.document, edits);
       if (!equalBytes(bytes, original.document.originalBytes())) replacements.set(sheet.partName, bytes);
     }
     if (replacements.size === 0) {
@@ -188,72 +185,75 @@ export function beginSpreadsheetEdit(workbook: SpreadsheetWorkbook): Spreadsheet
   return new SpreadsheetEditor(workbook);
 }
 
-function applyCellEdit(
-  bytes: Uint8Array,
-  conformance: "strict" | "transitional",
-  address: CellAddress,
-  edit: StagedCellEdit,
-): Uint8Array {
-  const document = parseLosslessXml(bytes);
-  const namespace = conformance === "strict"
-    ? "http://purl.oclc.org/ooxml/spreadsheetml/main"
-    : "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-  const sheetData = children(document.root, namespace, "sheetData")[0];
-  if (sheetData === undefined) throw new SpreadsheetError("invalid_worksheet", "A worksheet must contain sheetData before it can be edited.");
-  const location = locateCell(document, sheetData, namespace, address);
-  if (location.cell !== undefined) {
-    assertOrdinaryFormulaCell(location.cell, namespace, formatCellReference(address));
-    if (shouldSkipEdit(document, location.cell, namespace, edit)) return bytes;
-  }
-  if (location.cell === undefined && edit.kind === "value" && edit.value === null) return bytes;
-
-  const editor = beginLosslessXmlEdit(document);
-  const reference = formatCellReference(address);
-  if (location.cell !== undefined) {
-    editor.replaceElementMarkup(location.cell, serializeExistingCell(document, location.cell, namespace, edit));
-  } else if (location.row !== undefined) {
-    const markup = serializeNewCell(location.row.prefix, reference, edit);
-    const next = location.cells.find(({ address: candidate }) => candidate.column > address.column)?.element;
-    if (next !== undefined) editor.insertMarkupBefore(next, markup);
-    else if (location.row.selfClosing) editor.replaceElementMarkup(location.row, openSelfClosingElement(document, location.row, markup));
-    else editor.appendMarkup(location.row, markup);
-  } else {
-    const rowMarkup = `<${qualified(sheetData.prefix, "row")} r="${address.row}">${serializeNewCell(sheetData.prefix, reference, edit)}</${qualified(sheetData.prefix, "row")}>`;
-    const nextRow = location.rows.find(({ index }) => index > address.row)?.element;
-    if (nextRow !== undefined) editor.insertMarkupBefore(nextRow, rowMarkup);
-    else if (sheetData.selfClosing) editor.replaceElementMarkup(sheetData, openSelfClosingElement(document, sheetData, rowMarkup));
-    else editor.appendMarkup(sheetData, rowMarkup);
-  }
-  if (edit.kind === "formula" || edit.value !== null) updateDimension(editor, document, namespace, sheetData, address);
-  return editor.commit().bytes;
-}
-
-function locateCell(document: LosslessXmlDocument, sheetData: LosslessXmlElement, namespace: string, target: CellAddress): {
-  readonly row: LosslessXmlElement | undefined;
-  readonly cell: LosslessXmlElement | undefined;
-  readonly rows: readonly { readonly index: number; readonly element: LosslessXmlElement }[];
-  readonly cells: readonly { readonly address: CellAddress; readonly element: LosslessXmlElement }[];
-} {
-  const rows: { index: number; element: LosslessXmlElement }[] = [];
-  let previousRow = 0;
-  for (const element of children(sheetData, namespace, "row")) {
-    const raw = attribute(element, "r")?.value;
-    const index = raw === undefined ? previousRow + 1 : Number(raw);
-    rows.push({ index, element });
-    previousRow = index;
-  }
-  const row = rows.find(({ index }) => index === target.row)?.element;
-  const cells: { address: CellAddress; element: LosslessXmlElement }[] = [];
-  if (row !== undefined) {
-    let previousColumn = 0;
-    for (const element of children(row, namespace, "c")) {
-      const raw = attribute(element, "r")?.value;
-      const address = raw === undefined ? { row: target.row, column: previousColumn + 1 } : parseCellReference(raw);
-      cells.push({ address, element });
-      previousColumn = address.column;
+/** Merge sorted edits with the original row/cell coordinates in a single XML transaction. */
+function applyCellEdits(document: LosslessXmlDocument, edits: readonly StagedCellEdit[]): Uint8Array {
+  const namespace = document.root.namespaceUri;
+  const data = children(document.root, namespace, "sheetData")[0];
+  if (!data) throw new SpreadsheetError("invalid_worksheet", "Worksheet has no sheetData.");
+  const writer = beginLosslessXmlEdit(document);
+  let dimension: CellRange | undefined;
+  const include = (address: CellAddress) => {
+    dimension = dimension ? {
+      start: {row: Math.min(dimension.start.row, address.row), column: Math.min(dimension.start.column, address.column)},
+      end: {row: Math.max(dimension.end.row, address.row), column: Math.max(dimension.end.column, address.column)},
+    } : {start: address, end: address};
+  };
+  let previous = 0;
+  const rows = children(data, namespace, "row").map(element => {
+    previous = Number(attribute(element, "r")?.value ?? previous + 1);
+    return {index: previous, element};
+  });
+  let rowIndex = 0;
+  const newRows: string[] = [];
+  for (const [index, changes] of Map.groupBy(edits, edit => edit.address.row)) {
+    while (rows[rowIndex] && rows[rowIndex]!.index < index) rowIndex++;
+    const next = rows[rowIndex];
+    const row = next?.index === index ? next.element : undefined;
+    const prefix = row?.prefix ?? data.prefix;
+    let column = 0, cursor = 0;
+    const cells = row ? children(row, namespace, "c").map(element => {
+      const ref = attribute(element, "r");
+      column = ref ? parseCellReference(ref.value).column : column + 1;
+      return {column, element};
+    }) : [];
+    const append: string[] = [];
+    for (const edit of changes) {
+      const address = edit.address;
+      const ref = formatCellReference(address);
+      while (cells[cursor] && cells[cursor]!.column < address.column) cursor++;
+      const at = cells[cursor];
+      if (at?.column === address.column) {
+        assertOrdinaryFormulaCell(at.element, namespace, ref);
+        if (shouldSkipEdit(document, at.element, namespace, edit)) continue;
+        writer.replaceElementMarkup(at.element, serializeExistingCell(document, at.element, namespace, edit));
+      } else {
+        if (edit.kind === "value" && edit.value === null) continue;
+        const markup = serializeNewCell(prefix, ref, edit);
+        if (at) writer.insertMarkupBefore(at.element, markup);
+        else append.push(markup);
+      }
+      if (edit.kind === "formula" || edit.value !== null) include(address);
+    }
+    if (!append.length) continue;
+    const markup = append.join("");
+    if (row) {
+      const extension = children(row, namespace, "extLst")[0];
+      if (extension) writer.insertMarkupBefore(extension, markup);
+      else if (row.selfClosing) writer.replaceElementMarkup(row, openSelfClosingElement(document, row, markup));
+      else writer.appendMarkup(row, markup);
+    } else {
+      const tag = qualified(prefix, "row");
+      const added = `<${tag} r="${index}">${markup}</${tag}>`;
+      if (next) writer.insertMarkupBefore(next.element, added);
+      else newRows.push(added);
     }
   }
-  return { row, cell: cells.find(({ address }) => address.column === target.column)?.element, rows, cells };
+  if (newRows.length) {
+    if (data.selfClosing) writer.replaceElementMarkup(data, openSelfClosingElement(document, data, newRows.join("")));
+    else writer.appendMarkup(data, newRows.join(""));
+  }
+  if (dimension) updateDimension(writer, document, namespace, data, dimension);
+  return writer.commit().bytes;
 }
 
 function serializeExistingCell(
@@ -349,19 +349,19 @@ function updateDimension(
   document: LosslessXmlDocument,
   namespace: string,
   sheetData: LosslessXmlElement,
-  address: CellAddress,
+  bounds: CellRange,
 ): void {
   const dimension = children(document.root, namespace, "dimension")[0];
   if (dimension === undefined) {
-    editor.insertMarkupBefore(sheetData, `<${qualified(document.root.prefix, "dimension")} ref="${formatCellReference(address)}"/>`);
+    editor.insertMarkupBefore(sheetData, `<${qualified(document.root.prefix, "dimension")} ref="${formatCellRange(bounds)}"/>`);
     return;
   }
   const reference = attribute(dimension, "ref");
   if (reference === undefined) return;
   const existing = parseRange(reference.value);
   const expanded: CellRange = {
-    start: { row: Math.min(existing.start.row, address.row), column: Math.min(existing.start.column, address.column) },
-    end: { row: Math.max(existing.end.row, address.row), column: Math.max(existing.end.column, address.column) },
+    start: { row: Math.min(existing.start.row, bounds.start.row), column: Math.min(existing.start.column, bounds.start.column) },
+    end: { row: Math.max(existing.end.row, bounds.end.row), column: Math.max(existing.end.column, bounds.end.column) },
   };
   const formatted = formatCellRange(expanded);
   if (formatted !== reference.value) editor.setAttribute(reference, formatted);
