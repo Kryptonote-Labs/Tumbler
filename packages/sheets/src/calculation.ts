@@ -83,6 +83,10 @@ export class SpreadsheetCalculationSnapshot {
       });
   }
 
+  spillOwner(address: CellAddress): CellAddress | undefined {
+    return this.calculation.spillOwner({sheet: sheetKey(this.worksheet.sheet), ...address});
+  }
+
   arrayValue(reference: string | CellAddress) {
     const address = typeof reference === "string" ? parseCellReference(reference) : reference;
     return this.calculation.arrayValue({sheet: sheetKey(this.worksheet.sheet), ...address});

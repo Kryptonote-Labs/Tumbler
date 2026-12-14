@@ -177,3 +177,16 @@ formulas before changing coordinates. Operations that would change a table's
 column schema, split an array or collapse a drawing are rejected atomically.
 Pivot, external-link, extended-chart and legacy drawing resources still need
 specialized handling.
+
+### Range commands
+
+`move-range` and `copy-range` take a source `sheetId` and `range`, a
+`targetSheetId` and the destination top-left `reference`. Hosts should keep
+Cut pending until paste and send one move against the original revision.
+Only authorize a move for a clipboard payload the host issued for that workbook.
+A copy translates relative references. A move redirects references wholly
+contained in the source, including absolute references. Overlap is supported.
+
+The commands transfer cell markup and explicit styles. Merges, tables,
+hyperlinks and fixed arrays intersecting the selection are rejected. They do
+not move row heights, column widths, drawing objects or validation regions.

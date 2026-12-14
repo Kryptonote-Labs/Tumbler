@@ -85,34 +85,7 @@ export class SpreadsheetEditor {
       this.#status = "committed";
       return this.workbook.package;
     }
-    const editsByPart = new Map<string, StagedCellEdit[]>();
-    for (const edit of this.#edits.values()) {
-      const edits = editsByPart.get(edit.sheet.partName.equivalenceKey) ?? [];
-      edits.push(edit);
-      editsByPart.set(edit.sheet.partName.equivalenceKey, edits);
-    }
-    const checks: FormulaCondition[] = [];
-    const replacements = new Map<PartName, Uint8Array>();
-    for (const edits of editsByPart.values()) {
-      edits.sort((left, right) => left.address.row - right.address.row || left.address.column - right.address.column);
-      const sheet = edits[0]!.sheet;
-      const original = openWorksheet(this.workbook, sheet);
-      for (const edit of edits) if (original.arrayRange(edit.address)) {
-        throw new SpreadsheetError("unsupported_formula", "Cannot edit part of an array formula.");
-      }
-      collectConstraints(original, edits.map(edit => edit.address), checks);
-      const bytes = applyCellEdits(original.document, edits);
-      if (!equalBytes(bytes, original.document.originalBytes())) replacements.set(sheet.partName, bytes);
-    }
-    if (replacements.size === 0) {
-      this.#status = "committed";
-      return this.workbook.package;
-    }
-    const transaction = beginPackageTransaction(this.workbook.package);
-    for (const [partName, bytes] of replacements) transaction.replacePart(partName, bytes);
-    invalidateCalculationState(transaction, this.workbook);
-    const output = transaction.commitPackage();
-    if (checks.length) validateConditions(openSpreadsheet(output), checks);
+    const output = commitWorksheetEdits(this.workbook, this.#edits.values());
     this.#status = "committed";
     return output;
   }
@@ -128,6 +101,45 @@ export class SpreadsheetEditor {
       throw new SpreadsheetError("invalid_worksheet", `The spreadsheet editor is already ${this.#status.replace("_", " ")}.`);
     }
   }
+}
+
+export interface CellTransfer {
+  readonly kind: "transfer";
+  readonly sheet: SpreadsheetSheet;
+  readonly address: CellAddress;
+  readonly markup: string | null;
+}
+type WorksheetEdit = StagedCellEdit | CellTransfer;
+
+export function commitWorksheetEdits(workbook: SpreadsheetWorkbook, changes: Iterable<WorksheetEdit>) {
+  const editsByPart = new Map<string, WorksheetEdit[]>();
+  for (const edit of changes) {
+    const edits = editsByPart.get(edit.sheet.partName.equivalenceKey) ?? [];
+    edits.push(edit);
+    editsByPart.set(edit.sheet.partName.equivalenceKey, edits);
+  }
+  const checks: FormulaCondition[] = [];
+  const replacements = new Map<PartName, Uint8Array>();
+  for (const edits of editsByPart.values()) {
+    edits.sort((left, right) => left.address.row - right.address.row || left.address.column - right.address.column);
+    const sheet = edits[0]!.sheet;
+    const original = openWorksheet(workbook, sheet);
+    for (const edit of edits) if (original.arrayRange(edit.address)) {
+      throw new SpreadsheetError("unsupported_formula", "Cannot edit part of an array formula.");
+    }
+    collectConstraints(original, edits.map(edit => edit.address), checks);
+    const bytes = applyCellEdits(original.document, edits);
+    if (!equalBytes(bytes, original.document.originalBytes())) replacements.set(sheet.partName, bytes);
+  }
+  if (replacements.size === 0) {
+    return workbook.package;
+  }
+  const transaction = beginPackageTransaction(workbook.package);
+  for (const [partName, bytes] of replacements) transaction.replacePart(partName, bytes);
+  invalidateCalculationState(transaction, workbook);
+  const output = transaction.commitPackage();
+  if (checks.length) validateConditions(openSpreadsheet(output), checks);
+  return output;
 }
 
 function invalidateCalculationState(
@@ -190,7 +202,7 @@ export function beginSpreadsheetEdit(workbook: SpreadsheetWorkbook): Spreadsheet
 }
 
 /** Merge sorted edits with the original row/cell coordinates in a single XML transaction. */
-function applyCellEdits(document: LosslessXmlDocument, edits: readonly StagedCellEdit[]): Uint8Array {
+function applyCellEdits(document: LosslessXmlDocument, edits: readonly WorksheetEdit[]): Uint8Array {
   const namespace = document.root.namespaceUri;
   const data = children(document.root, namespace, "sheetData")[0];
   if (!data) throw new SpreadsheetError("invalid_worksheet", "Worksheet has no sheetData.");
@@ -228,15 +240,20 @@ function applyCellEdits(document: LosslessXmlDocument, edits: readonly StagedCel
       const at = cells[cursor];
       if (at?.column === address.column) {
         assertOrdinaryFormulaCell(at.element, namespace, ref);
-        if (shouldSkipEdit(document, at.element, namespace, edit)) continue;
-        writer.replaceElementMarkup(at.element, serializeExistingCell(document, at.element, namespace, edit));
+        if (edit.kind === "transfer") {
+          writer.replaceElementMarkup(at.element, edit.markup ?? `<${at.element.qualified} r="${ref}"/>`);
+        } else {
+          if (shouldSkipEdit(document, at.element, namespace, edit)) continue;
+          writer.replaceElementMarkup(at.element, serializeExistingCell(document, at.element, namespace, edit));
+        }
       } else {
         if (edit.kind === "value" && edit.value === null) continue;
-        const markup = serializeNewCell(prefix, ref, edit);
+        const markup = edit.kind === "transfer" ? edit.markup : serializeNewCell(prefix, ref, edit);
+        if (!markup) continue;
         if (at) writer.insertMarkupBefore(at.element, markup);
         else append.push(markup);
       }
-      if (edit.kind === "formula" || edit.value !== null) include(address);
+      if (edit.kind === "transfer" ? edit.markup : edit.kind === "formula" || edit.value !== null) include(address);
     }
     if (!append.length) continue;
     const markup = append.join("");

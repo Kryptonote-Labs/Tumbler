@@ -1,3 +1,4 @@
+import { transferRange } from "./range-transfer.ts";
 import { assertWorkbookStructure } from "./constraints.ts";
 import { spreadsheetFormatPainterSample } from './format-painter.ts';
 import { spreadsheetDrawingObjectId, spreadsheetDrawingBounds } from './drawings.ts';
@@ -30,6 +31,8 @@ const single = z.discriminatedUnion('name', [
   z.object({name:z.literal('set-cell'),sheetId:id,reference:id,value}).strict(),
   z.object({name:z.literal('set-formula'),sheetId:id,reference:id,formula:z.string()}).strict(),
   z.object({name:z.literal('set-range'),sheetId:id,reference:id,values:z.array(z.array(value))}).strict(),
+  z.object({name:z.literal('move-range'),sheetId:id,range:id,targetSheetId:id,reference:id}).strict(),
+  z.object({name:z.literal('copy-range'),sheetId:id,range:id,targetSheetId:id,reference:id}).strict(),
   z.object({name:z.literal('clear-range'),sheetId:id,range:id}).strict(),
   ...spreadsheetFormattingCommand.options,
   z.object({name:z.literal('add-sheet'),nameValue:z.string().optional()}).strict(),
@@ -81,6 +84,10 @@ export function applySpreadsheetCommand(artifact: SpreadsheetArtifact, input: Sp
   }
   if (["add-sheet", "delete-sheet", "move-sheet", "rename-sheet", "set-sheet-state"].includes(command.name)) {
     assertWorkbookStructure(artifact.workbook);
+  }
+  if (command.name === 'move-range' || command.name === 'copy-range') {
+    return transferRange(artifact, command.name, resolveSheet(artifact, command.sheetId),
+      parseCellRange(command.range), resolveSheet(artifact, command.targetSheetId), parseCellReference(command.reference));
   }
   if (isSpreadsheetDrawingCommand(command)) return applySpreadsheetDrawingCommand(artifact, command);
   if (command.name === 'insert-rows' || command.name === 'delete-rows' || command.name === 'insert-columns' || command.name === 'delete-columns') return applySpreadsheetStructureCommand(artifact, command);
