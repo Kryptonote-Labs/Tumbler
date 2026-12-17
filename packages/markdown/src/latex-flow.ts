@@ -371,7 +371,7 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
         effect({ before: 'page', after: 'page' });
         return;
       }
-      if (layout.columns === 2 && /^\\begin\s*\{figure\*\}/.test(source)) {
+      if (layout.columns === 2 && /^\\begin\s*\{(?:figure|table)\*\}/.test(source)) {
         effect({ wideFloat: true });
         return;
       }
