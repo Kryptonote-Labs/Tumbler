@@ -82,3 +82,20 @@ test('inline formulas and printable TeX ligatures retain their editor positions'
   expect(node.nodeAt(formula.position)?.attrs.source).toBe('x=2');
   expect(serializeLatex(document)).toBe(source);
 });
+
+test('authored penalties choose breaks without adding a glyph, space or hyphen', () => {
+  function lines(source: string, width: number) {
+    const doc = parseLatex(source);
+    expect(serializeLatex(doc)).toBe(source);
+    const { text, penalties } = latexParagraphText(doc.firstChild!)!.segments[0]!;
+    return composeLatexParagraph(text, width, 0, { ...simpleMetrics, stretch: 4, penalties })
+      .map(({ from, to, hyphen }) => text.slice(from, to) + (hyphen ? '-' : ''));
+  }
+  expect(lines('foo\\allowbreak{}bar', 3)).toEqual(['foo', 'bar']);
+  expect(lines('foo\\allowbreak{}bar', 6)).toEqual(['foobar']);
+  expect(lines('one\\linebreak two', 12)).toEqual(['one', 'two']);
+  expect(lines('a b\\nolinebreak[4] c d', 3)).toEqual(['a', 'b c', 'd']);
+  expect(lines('aa bb cc dd ee ff gg', 8)[0]).toBe('aa bb cc');
+  expect(lines('aa bb\\linebreak[3] cc dd ee ff gg', 8)[0]).toBe('aa bb');
+  expect(lines('aa bb\\linebreak[1] cc', 12)).toEqual(['aa bb cc']);
+});

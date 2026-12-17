@@ -83,7 +83,7 @@ export { isLatexHeading } from './latex-spec';
 export { latexEnvironmentName, latexEnvironmentOption } from './latex-environments';
 export { latexItemLabel, latexListOptions, withLatexItemLabel } from './latex-list';
 export { composeLatexParagraph, latexInterwordGlue, type LatexLine, type LatexTextMetrics } from './latex-lines';
-export { latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphText, type LatexParagraphSegment } from './latex-paragraph';
+export { latexBreakPenalty, latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphText, type LatexParagraphSegment } from './latex-paragraph';
 export { latexRomanGlue, measureLatexRoman, type LatexRomanFont } from './latex-font-metrics';
 export { layoutLatexDrawing, readLatexDrawing } from './latex-drawings';
 export { readLatexCodeBlock } from './latex-code';
@@ -290,7 +290,9 @@ function inline(
             }
           }
         }
-        if (command === '\\quad' || command === '\\qquad') end = whitespaceEnd(source, end);
+        if (command === '\\quad' || command === '\\qquad' ||
+            (end === position + command.length && /^\\(?:allowbreak|(?:no)?linebreak)$/.test(command)))
+          end = whitespaceEnd(source, end);
         const raw = source.slice(position, end);
         nodes.push(
           schema.nodes.latex_inline!.create(
