@@ -43,6 +43,7 @@ export type LatexBlockFlow =
       kind: 'content';
       before?: LatexBreak;
       wideFloat?: true;
+      suppressTopFloats?: true;
       floatPlacement?: import('./latex-float-queue').FloatPlacement;
       after?: LatexBreak;
     } & FolioEffect);
@@ -305,6 +306,8 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
     const explicitTitle = standard && isLatexTitlePage(node);
     const skip = latexVerticalSpace(source);
     const plainChapter = () => {
+      // Standard single-column title and chapter openings zero the top float count.
+      if (layout.columns === 1) effect({ suppressTopFloats: true });
       const rule = flow.get(position);
       if ((activeDocumentStyle && activeDocumentStyle !== 'plain') ||
           (rule?.kind === 'content' && rule.pageStyle)) effect({ pageStyle: 'plain' });

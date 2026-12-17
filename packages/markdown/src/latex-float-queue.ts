@@ -24,6 +24,7 @@ export function latexFloatQueue(body: number, point: number) {
   const between = 12 * point;
   const waiting: Entry[] = [];
   const placed: LatexWideFloat[] = [];
+  const suppressedTops = new Set<number>();
   const tops = new Map<number, number>();
   const bottoms = new Map<number, number>();
   const counts = new Map<number, { top: number; bottom: number }>();
@@ -53,7 +54,7 @@ export function latexFloatQueue(body: number, point: number) {
       const available = body - Math.max(used, strict ? body * 0.2 : 0) - top - bottom;
       const fits = (span: number) => size + (span ? between : textGap) < available;
       if ((!placement || placement.top) && fits(top) &&
-          (!strict || (count.top < 2 && top + size < 0.7 * body))) {
+          (!strict || (!suppressedTops.has(sheet) && count.top < 2 && top + size < 0.7 * body))) {
         const offset = top ? top - textGap + between : 0;
         placed.push({ position, sheet, offset, height: size });
         tops.set(sheet, offset + size + textGap);
@@ -75,5 +76,5 @@ export function latexFloatQueue(body: number, point: number) {
       for (const item of placed.slice(first)) item.offset += fill;
     }
   }
-  return { waiting, placed, tops, bottoms, place };
+  return { waiting, placed, tops, bottoms, suppressedTops, place };
 }

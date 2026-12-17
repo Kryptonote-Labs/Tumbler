@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   latexPageLayout,
   latexFloatPlacement,
+  latexFlow,
   latexListOptions,
   latexMathMacros,
   latexNumbering,
@@ -185,4 +186,24 @@ test('literal and additive paragraph glue keep independent stretch and shrink', 
   expect(layout.paragraphStretch).toBeCloseTo(6 * 96 / 72.27);
   expect(layout.paragraphShrink).toBeCloseTo(96 / 72.27);
   expect(layout.flushBottom).toBe(true);
+});
+
+test('a standard article title suppresses ordinary top floats for that sheet only', () => {
+  const doc = parseLatex(String.raw`\documentclass{article}
+\title{Observations}
+\begin{document}
+\maketitle
+Text.
+\end{document}`);
+  const title = { position: 0, top: 0, bottom: 30, flow: latexFlow(doc).get(0) };
+  const float = (spec: string) => ({
+    position: 1, top: 30, bottom: 50,
+    flow: { kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure}[' + spec + ']')! } as const,
+  });
+  const following = { position: 2, top: 30, bottom: 250 };
+  const offsets = (spec: string) => paginateLatex([title, float(spec), following], 200, 20)
+    .wideFloats.map(({ sheet, offset }) => [sheet, offset]);
+  expect(offsets('tbp')).toEqual([[0, 180]]);
+  expect(offsets('t!')).toEqual([[0, 0]]);
+  expect(offsets('t')).toEqual([[1, 0]]);
 });
