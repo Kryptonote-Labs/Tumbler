@@ -324,9 +324,13 @@ export function readLatexMulticolumn(source: string) {
   return { columns: span.count, align: /[lcr]/.exec(span.spec)?.[0], text: latexFieldText(span.text) ?? span.text };
 }
 
+/** Editable TeX inside the span, without the structural row or column command. */
+export const latexTableCellSource = (cell: Cell) =>
+  readLatexCellSpan(cell.body)?.text ?? cell.body;
+
 /** Text shown in a cell, or undefined when its TeX has to be edited as TeX. */
 export const latexTableCellText = (cell: Cell) =>
-  latexFieldText(readLatexCellSpan(cell.body)?.text ?? cell.body);
+  latexFieldText(latexTableCellSource(cell));
 
 const rowSource = (row: Row) =>
   row.rules + row.cells.map((cell) => cell.lead + cell.body + cell.trail).join('&') + row.end;

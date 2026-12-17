@@ -154,6 +154,7 @@ export {
   deleteLatexTableRow,
   insertLatexTableColumn,
   insertLatexTableRow,
+  latexTableCellSource,
   latexTableCellText,
   latexTableSource,
   readLatexMulticolumn,
