@@ -151,12 +151,12 @@ test('bottom floats reserve room for the callout and its notes without moving th
   expect(plan.footnotes).toEqual([0]);
 });
 
-test('a late top float waits for the next text page and a page-only float waits for the float page', () => {
-  const float = (position: number, spec: string) => ({position, top: 90, bottom: 115,
+test('a top float clears the depth of its callout and a page-only float waits for the float page', () => {
+  const float = (position: number, spec: string) => ({position, top: 70, bottom: 95,
     flow: {kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{table}[' + spec + ']')!} as const});
   const result = paginateLatex([
-    {position: 0, top: 0, bottom: 90}, float(1, 't'), float(2, 'p'),
-    {position: 3, top: 90, bottom: 130},
+    {position: 0, top: 0, bottom: 70, depth: 3}, float(1, 't'), float(2, 'p'),
+    {position: 3, top: 70, bottom: 130},
   ],120,20);
   expect(result.wideFloats.map(f => [f.sheet, f.offset])).toEqual([[1,0],[2,47.5]]);
   expect(result.pages).toBe(3);

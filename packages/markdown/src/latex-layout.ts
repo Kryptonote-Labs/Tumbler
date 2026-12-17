@@ -459,6 +459,7 @@ export function paginateLatex(
   let trailing: Glue | undefined;
   let shrink = 0;
   let lastBottom = 0;
+  let lastBoxBottom = 0;
   let start = 0;
   let pages = 1;
   let folio = initialFolio;
@@ -493,7 +494,8 @@ export function paginateLatex(
     }
     trailing = line.shrinkAfter ? { position: line.position, edge: 'after', size: line.shrinkAfter } : undefined;
     if (line.fills) fills.push(...line.fills);
-    lastBottom = line.bottom - (line.depth ?? 0);
+    lastBoxBottom = line.bottom;
+    lastBottom = lastBoxBottom - (line.depth ?? 0);
     notes = room(line);
     for (const _ of line.notes ?? []) footnotes.push(pages - 1);
     footHeights[pages - 1] = notes;
@@ -570,7 +572,9 @@ export function paginateLatex(
       if (columns === 1 && flow.floatPlacement && !pending && deferred.length === 1) {
         const sheet = pages - 1;
         const previous = floatSpans.get(sheet) ?? 0;
-        placeFloats(sheet, Math.max(0, lastBottom - start) + notes);
+        // LaTeX adds the depth of the held column back before testing a
+        // float. Ordinary page breaks still use the preceding baseline.
+        placeFloats(sheet, (occupied ? Math.max(0, lastBoxBottom - start) : 0) + notes);
         const opening = breaks.at(-1);
         if (opening) opening.height += (floatSpans.get(sheet) ?? 0) - previous;
       }
