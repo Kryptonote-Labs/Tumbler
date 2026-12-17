@@ -13,6 +13,7 @@ type SectionSize = TextSize & { before: number; after: number };
 
 export type LatexTypography = Readonly<{
   text: TextSize;
+  footnote: TextSize & { gap: number; romanFont?: 'cmr9' | 'cmr10' };
   inTextFloat: Readonly<{
     before: number;
     after: number;
@@ -68,6 +69,7 @@ export type LatexTypography = Readonly<{
 export function latexTypography(points: LatexBaseSize, prefix: string, twoColumns = false): LatexTypography {
   const sized = (command: Parameters<typeof latexBaseFontMetrics>[1]) => latexBaseFontMetrics(points, command);
   const baseText = sized('normalsize');
+  const footnote = sized('footnotesize');
   const author = sized('large');
   const title = sized('LARGE');
   const { stretch } = latexLineSpacing(prefix, points);
@@ -138,6 +140,13 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
   }));
   return {
     text,
+    footnote: {
+      size: footnote.size,
+      ...(usesClassicRoman ? { romanFont: points === 11 ? 'cmr9' : 'cmr10' } : {}),
+      leading: footnote.leading * (packages.some(entry => entry.name === 'setspace') ? 1 : stretch),
+      // The standard classes set \skip\footins independently of body line spacing.
+      gap: points === 10 ? 9 * texPoint : points === 11 ? 10 * texPoint : points === 12 ? 10.8 * texPoint : text.leading,
+    },
     list,
     inTextFloat: {
       before: inTextSep - textDescent,
