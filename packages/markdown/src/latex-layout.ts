@@ -421,6 +421,8 @@ export type PageLine = {
   stretchBefore?: number;
   stretchAfter?: number;
   gluePosition?: number;
+  /** The closing skip may belong to a different container than the opening skip. */
+  glueAfterPosition?: number;
   shrinkBefore?: number;
   shrinkAfter?: number;
   /** Infinite glue appended with this line, keyed by its editable source node. */
@@ -521,7 +523,7 @@ export function paginateLatex(
       shrink += size;
     }
     trailing = line.shrinkAfter || line.stretchAfter
-      ? { position, edge: 'after', size: line.shrinkAfter ?? 0, stretch: line.stretchAfter ?? 0 }
+      ? { position: line.glueAfterPosition ?? position, edge: 'after', size: line.shrinkAfter ?? 0, stretch: line.stretchAfter ?? 0 }
       : undefined;
     if (line.fills) fills.push(...line.fills);
     lastBottom = line.bottom - (line.depth ?? 0);

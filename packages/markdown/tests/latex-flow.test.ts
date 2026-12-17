@@ -253,3 +253,15 @@ test('section depth follows the active preamble and begin-document hook', () => 
   const hook = String.raw`\AtBeginDocument{\setcounter{secnumdepth}{0}}`;
   expect(latexNumbering(parseLatex(hook + '\n' + source))?.headings.size).toBe(0);
 });
+
+test('one line can close its list while opening an item with a different margin owner', () => {
+  const layout = paginateLatex([
+    { position: 1, top: 0, bottom: 30 },
+    { position: 8, top: 40, bottom: 60, gluePosition: 7, glueAfterPosition: 2, shrinkBefore: 2, shrinkAfter: 6 },
+    { position: 11, top: 70, bottom: 104 },
+  ], 100, 20);
+  expect([...layout.shrinkages]).toEqual([
+    [7, { before: 1, after: 0 }],
+    [2, { before: 0, after: 3 }],
+  ]);
+});
