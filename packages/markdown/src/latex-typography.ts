@@ -11,6 +11,17 @@ export { texPoint } from './latex-size-table';
 type TextSize = Readonly<{ size: number; leading: number }>;
 type SectionSize = TextSize & { before: number; after: number };
 
+type TitleMetrics = Readonly<{
+  text: TextSize;
+  author: TextSize;
+  before: number;
+  after: number;
+  authorGap: number;
+  emptyAuthorGap: number;
+  dateGap: number;
+  emptyDateAfter: number;
+}>;
+
 export type LatexTypography = Readonly<{
   text: TextSize & { quad: number };
   inTextFloat: Readonly<{
@@ -52,17 +63,8 @@ export type LatexTypography = Readonly<{
   /** The browser family for a catalogue body font other than Computer or Latin Modern. */
   bodyFont?: Readonly<{ family: string; category: 'serif' | 'sans' }>;
   expansion?: { stretch: number; shrink: number };
-  inlineTitle: Readonly<{
-    text: TextSize;
-    author: TextSize;
-    before: number;
-    after: number;
-    authorGap: number;
-    emptyAuthorGap: number;
-    dateGap: number;
-    emptyDateAfter: number;
-    paragraphAfter: number;
-  }>;
+  inlineTitle: TitleMetrics & { paragraphAfter: number };
+  titlePage: TitleMetrics;
 }>;
 
 /** Standard LaTeX size defaults and Computer Modern interword glue, in CSS pixels. */
@@ -192,6 +194,18 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
     ...(usesClassicRoman ? { romanFont } : {}),
     ...(expansion ? { expansion } : {}),
     ...(english ? { hyphenation: 'english' } : {}),
+    // Standard title pages start with a null box and 60pt skip. The
+    // closing null box advances by one body baseline from the last field.
+    titlePage: {
+      text: title,
+      author,
+      before: (points + 60) * texPoint + title.leading - titleAscent,
+      authorGap: 3 * quad + author.leading - titleDescent - authorAscent,
+      emptyAuthorGap: 3 * quad + author.leading - titleDescent,
+      dateGap: 1.5 * quad,
+      after: centerSkip + text.leading - authorDescent,
+      emptyDateAfter: 1.5 * quad + text.leading - authorDescent,
+    },
     inlineTitle: {
       text: title,
       author,
