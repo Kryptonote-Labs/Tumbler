@@ -1,3 +1,4 @@
+import { latexHorizontalSpace, type HorizontalLength } from './latex-horizontal-space';
 import { readLatexForcedPageBreak, readLatexPageDirective } from './latex-flow';
 import { latexLength } from './latex-lengths';
 import { commandEnd, groupAt, whitespaceEnd } from './latex-syntax';
@@ -61,9 +62,10 @@ export function latexInlineRule(source: string, em = 10 * 96 / 72.27) {
 
 type RunRange = { from: number; to: number; position: number };
 type TextRun = RunRange & { kind: 'text'; bold: boolean; italic: boolean; family?: 'sans' | 'mono' };
+type FixedSpace = RunRange & { kind: 'space'; length: HorizontalLength; discardable: boolean };
 type InlineBox = RunRange & { kind: 'math' };
 
-export type LatexParagraphSegment = { text: string; runs: (TextRun | InlineBox)[]; penalties?: Map<number, number> };
+export type LatexParagraphSegment = { text: string; runs: (TextRun | InlineBox | FixedSpace)[]; penalties?: Map<number, number> };
 
 /** Project native inline content to measured text, retaining offsets into the editable node. */
 export function latexParagraphText(node: Node, resolvedInline?: (source: string) => boolean) {
@@ -90,6 +92,14 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
     }
     const segment = segments.at(-1)!;
     if (child.type.name === 'latex_inline') {
+      const space = latexHorizontalSpace(child.attrs.source);
+      if (space && space.end === child.attrs.source.length) {
+        const from = segment.text.length;
+        const discardable = !space.starred && from > 0;
+        segment.text += discardable ? ' ' : '\ufffc';
+        segment.runs.push({ kind: 'space', from, to: from + 1, position, length: space.length, discardable });
+        return;
+      }
       const penalty = latexBreakPenalty(child.attrs.source);
       if (penalty !== undefined) {
         (segment.penalties ??= new Map()).set(segment.text.length, penalty);
