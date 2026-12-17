@@ -472,7 +472,7 @@ export function paginateLatex(
   const rectoBlanks = new Set<number>();
   const footnotes: number[] = [];
   const footHeights: number[] = [0];
-  const { waiting: deferred, placed: wideFloats, tops: floatSpans, bottoms: bottomSpans, place: placeFloats } =
+  const { waiting: deferred, placed: wideFloats, tops: floatSpans, bottoms: bottomSpans, suppressedTops, place: placeFloats } =
     latexFloatQueue(bodyHeight, texPoint);
   type Glue = { position: number; edge: 'before' | 'after'; size: number; stretch: number };
   const shrinkages = new Map<number, { before: number; after: number }>();
@@ -506,7 +506,8 @@ export function paginateLatex(
     return line.bottom - (line.depth ?? 0) - start - availableShrink + room(line) + (line.reserveAfter ?? 0) <= bodyHeight - currentSpan();
   };
 
-  function place(line: PageLine) {
+  function place(line: PageLine, flow?: LatexBlockFlow) {
+    if (flow?.kind === 'content' && flow.suppressTopFloats) suppressedTops.add(sheetOf(pages - 1));
     if (trailing) {
       glues.push(trailing);
       shrink += trailing.size;
@@ -694,14 +695,14 @@ export function paginateLatex(
     const forced = internal?.some(line => line.before);
     if (!forced && (fits(block, !block.preferFragments && !block.keepHeadingWithNext) || (!occupied && !block.split))) {
       occupied = true;
-      place(block);
+      place(block, flow);
       continue;
     }
     const lines = internal ?? split() ?? [];
     if (lines.length < 2) {
       if (occupied) advance(block, undefined, true);
       occupied = true;
-      place(block);
+      place(block, flow);
       continue;
     }
     for (const [index, line] of lines.entries()) {
@@ -710,7 +711,7 @@ export function paginateLatex(
       if (occupied && (line.before || !fits(line, !block.preferFragments || index === 0) || orphans))
         advance(line, line.before, !line.before);
       occupied = true;
-      place(line);
+      place(line, index === 0 ? flow : undefined);
     }
   }
   settle();
