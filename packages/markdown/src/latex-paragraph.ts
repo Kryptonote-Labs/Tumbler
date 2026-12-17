@@ -5,6 +5,17 @@ import { latexMeasureFraction } from './latex-text-layout';
 import { latexVerticalSpace } from './latex-vertical-space';
 import type { Node } from 'prosemirror-model';
 
+// Standard classes define the three intermediate penalties used by LaTeX's \@getpen.
+const penalties = [0, 51, 151, 301, 10_000] as const;
+
+export function latexBreakPenalty(source: string) {
+  if (/^\\allowbreak\s*(?:\{\})?$/.test(source.trim())) return 0;
+  const match = /^\\(no)?linebreak(?:\s*\[\s*([0-4])\s*\])?(?:\s*\{\})?$/.exec(source.trim());
+  if (!match) return;
+  const value = penalties[Number(match[2] ?? 4)]!;
+  return match[1] || !value ? value : -value;
+}
+
 export type LatexInlineFlow = 'no-indent' | 'line-break';
 
 export function latexInlineFlow(source: string): LatexInlineFlow | undefined {
@@ -52,7 +63,7 @@ type RunRange = { from: number; to: number; position: number };
 type TextRun = RunRange & { kind: 'text'; bold: boolean; italic: boolean; family?: 'sans' | 'mono' };
 type InlineBox = RunRange & { kind: 'math' };
 
-export type LatexParagraphSegment = { text: string; runs: (TextRun | InlineBox)[] };
+export type LatexParagraphSegment = { text: string; runs: (TextRun | InlineBox)[]; penalties?: Map<number, number> };
 
 /** Project native inline content to measured text, retaining offsets into the editable node. */
 export function latexParagraphText(node: Node, resolvedInline?: (source: string) => boolean) {
@@ -78,6 +89,13 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
           latexVerticalSpace(source)?.end === source.length) return;
     }
     const segment = segments.at(-1)!;
+    if (child.type.name === 'latex_inline') {
+      const penalty = latexBreakPenalty(child.attrs.source);
+      if (penalty !== undefined) {
+        (segment.penalties ??= new Map()).set(segment.text.length, penalty);
+        return;
+      }
+    }
     const flow =
       child.type.name === 'hard_break'
         ? 'line-break'

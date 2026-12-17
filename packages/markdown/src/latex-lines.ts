@@ -16,12 +16,14 @@ export type LatexTextMetrics = Readonly<{
   expansion?: { stretch: number; shrink: number };
   /** Use TeX's forced breaks even when they leave a line wider than the measure. */
   allowOverfullLines?: boolean;
+  /** Explicit TeX penalties at offsets in the projected paragraph, before or within words. */
+  penalties?: ReadonlyMap<number, number>;
   gapAfter?(word: string): Glue;
   hyphenate?(word: string): readonly number[];
 }>;
 
-type Word = { from: number; to: number; advance: number };
-type Break = { word: number; offset: number; hyphen?: true };
+type Word = { from: number; to: number; advance: number; penalty?: number };
+type Break = { word: number; offset: number; penalty?: number; hyphen?: true };
 type Fitness = 0 | 1 | 2 | 3;
 type Path = {
   point: number;
@@ -44,10 +46,11 @@ function planLines(
 ) {
   const points: Break[] = [];
   const advances = [0];
-  const glue = [{ width: 0, stretch: 0, shrink: 0 }];
+  const glue = [{ width: 0, stretch: 0, shrink: 0, count: 0 }];
   for (const [index, word] of words.entries()) {
     const token = text.slice(word.from, word.to);
-    points.push({ word: index, offset: word.from });
+    if (index === 0 || (word.penalty ?? 0) < 10_000)
+      points.push({ word: index, offset: word.from, penalty: word.penalty });
     if (hyphenation) {
       const cuts = new Set(metrics.hyphenate?.(token));
       for (const offset of [...cuts].sort((a, b) => a - b)) {
@@ -56,9 +59,14 @@ function planLines(
       }
     }
     advances.push(advances[index]! + word.advance);
-    const gap = metrics.gapAfter?.(token) ?? { width: metrics.space, stretch: metrics.stretch, shrink: metrics.shrink };
     const prior = glue[index]!;
-    glue.push({ width: prior.width + gap.width, stretch: prior.stretch + gap.stretch, shrink: prior.shrink + gap.shrink });
+    // An explicit break inside a word creates a boundary without an interword space.
+    if (word.to === words[index + 1]?.from) {
+      glue.push(prior);
+      continue;
+    }
+    const gap = metrics.gapAfter?.(token) ?? { width: metrics.space, stretch: metrics.stretch, shrink: metrics.shrink };
+    glue.push({ count: prior.count + 1, width: prior.width + gap.width, stretch: prior.stretch + gap.stretch, shrink: prior.shrink + gap.shrink });
   }
   points.push({ word: words.length, offset: text.length });
 
@@ -66,6 +74,8 @@ function planLines(
   let active: Path[] = [{ point: 0, fitness: decent, cost: 0 }];
   for (let end = 1; end <= terminal && active.length; end++) {
     const last = points[end]!;
+    const penalty = last.penalty ?? 0;
+    const mandatory = penalty <= -10_000;
     const finalWord = last.hyphen ? last.word : last.word - 1;
     const finalOffset = last.hyphen ? last.offset : words[finalWord]!.to;
     const finalAdvance = last.hyphen
@@ -76,16 +86,16 @@ function planLines(
     for (const [index, previous] of active.entries()) {
       const first = points[previous.point]!;
       const word = words[first.word]!;
-      const gaps = finalWord - first.word;
       const beginGlue = glue[first.word]!;
       const endGlue = glue[finalWord]!;
+      const gaps = endGlue.count - beginGlue.count;
       const gapWidth = endGlue.width - beginGlue.width;
       const shrink = endGlue.shrink - beginGlue.shrink;
       const stretch = endGlue.stretch - beginGlue.stretch;
       const firstWidth = first.hyphen
         ? metrics.word(text.slice(first.offset, word.to), first.offset, word.to)
         : word.advance;
-      const advance = gaps
+      const advance = finalWord > first.word
         ? firstWidth + advances[finalWord]! - advances[first.word + 1]! + gapWidth + finalAdvance
         : last.hyphen
           ? metrics.word(text.slice(first.offset, finalOffset) + '-', first.offset, finalOffset)
@@ -96,13 +106,13 @@ function planLines(
         (remaining < 0 ? metrics.expansion?.shrink ?? 0 : metrics.expansion?.stretch ?? 0);
       const capacity = (remaining < 0 ? shrink : stretch) + expansion;
       const overfull = remaining < 0 && -remaining > capacity + 1e-6;
-      if (!overfull && end !== terminal) surviving.push(previous);
+      if (!mandatory && !overfull && end !== terminal) surviving.push(previous);
       const ratio = remaining === 0 ? 0 : capacity > 0 ? Math.abs(remaining) / capacity : Infinity;
       const scaledRatio = Math.floor(297 * ratio);
       const badness = end === terminal && remaining >= 0 ? 0
         : overfull ? 10_001 : Math.min(10_000, Math.floor((scaledRatio ** 3 + 131_072) / 262_144));
       // The final pass forces a break if this candidate would exhaust all active paths.
-      const forced = finalPass && (overfull || end === terminal) && index === active.length - 1 &&
+      const forced = finalPass && (mandatory || overfull || end === terminal) && index === active.length - 1 &&
         !surviving.length && !choices.some(Boolean) && badness > tolerance;
       if (badness > tolerance && !forced) continue;
       const fitness: Fitness = badness <= 12 ? decent : remaining < 0 ? 0 : badness <= 99 ? 2 : 3;
@@ -111,7 +121,7 @@ function planLines(
       const demerits = forced ? 0 :
         Math.min(10_000, 10 + badness) ** 2 + (last.hyphen ? 50 ** 2 : 0) + hyphenDemerits +
         (Math.abs(previous.fitness - fitness) > 1 ? 10_000 : 0);
-      const cost = previous.cost + demerits;
+      const cost = previous.cost + demerits + (mandatory || forced ? 0 : penalty * Math.abs(penalty));
       if (cost > (choices[fitness]?.cost ?? Infinity)) continue;
       const justify = end !== terminal || remaining < 0;
       const scaled = justify ? Math.sign(remaining) * Math.min(1, ratio) * expansion : 0;
@@ -152,11 +162,23 @@ export function composeLatexParagraph(
 ): LatexLine[] {
   if (!(width > 0)) return [];
   // NBSP and joined words stay inside a box. TeX collapses ordinary source whitespace.
-  const words: Word[] = Array.from(text.matchAll(/[^ \t\r\n\f]+/g), (match) => ({
-    from: match.index,
-    to: match.index + match[0].length,
-    advance: metrics.word(match[0], match.index, match.index + match[0].length),
-  }));
+  const words: Word[] = [];
+  const penalties = [...(metrics.penalties ?? [])].sort(([a], [b]) => a - b);
+  let next = 0;
+  for (const match of text.matchAll(/[^ \t\r\n\f]+/g)) {
+    let from = match.index;
+    const end = from + match[0].length;
+    let penalty: number | undefined;
+    while (next < penalties.length && penalties[next]![0] < end) {
+      const [offset, value] = penalties[next++]!;
+      if (offset > from) {
+        words.push({ from, to: offset, advance: metrics.word(text.slice(from, offset), from, offset), penalty });
+        from = offset;
+      }
+      penalty = value;
+    }
+    words.push({ from, to: end, advance: metrics.word(text.slice(from, end), from, end), penalty });
+  }
   if (!words.length || words.some(({ advance }) => !Number.isFinite(advance))) return [];
   // TeX tries the unhyphenated paragraph first and keeps the first successful pass.
   const allowHyphens = metrics.hyphenate !== undefined;
