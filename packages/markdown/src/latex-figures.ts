@@ -131,20 +131,36 @@ export function readLatexFigure(source: string) {
   const environment = /^\s*\\begin\s*\{(figure\*?)\}/.exec(source);
   if (!environment) return;
   const graphic = outsidePanels(source, 'includegraphics');
+  const caption = readLatexCaption(source);
+  const panels = readLatexSubfigures(source);
+  const tikz = graphic ? undefined : figureTikzPicture(source, environment[0].length);
+  // Use the first rendered object, not the figure opener or a subfigure caption.
+  let first = panels[0]?.from ?? graphic?.start;
+  if (caption && first === undefined) {
+    for (const { name, start, end } of latexCommands(source)) {
+      if (name !== 'begin') continue;
+      const group = groupAt(source, whitespaceEnd(source, end));
+      if (group && ['picture', 'tikzpicture'].includes(source.slice(group.from, group.to))) {
+        first = start;
+        break;
+      }
+    }
+  }
   const picture = graphic && latexGraphicOptions(graphic);
   const width = /^([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth)$/.exec(picture?.width ?? '');
   return {
     graphic,
     alignment: graphic && figureAlignment(source.slice(environment[0].length, graphic.start)),
     wide: environment[1] === 'figure*',
-    panels: readLatexSubfigures(source),
+    panels,
     picture,
     path: picture?.path,
     page: picture?.page ?? 1,
-    tikz: graphic ? undefined : figureTikzPicture(source, environment[0].length),
+    tikz,
     /** Undefined when the width is not a share of the line, such as `5cm`. */
     width: width ? Number(width[1] || 1) : graphic?.option ? undefined : 1,
-    caption: readLatexCaption(source),
+    caption,
+    captionAbove: !!caption && first !== undefined && caption.start < first,
   };
 }
 
