@@ -43,6 +43,7 @@ export type LatexBlockFlow =
       kind: 'content';
       before?: LatexBreak;
       wideFloat?: true;
+      floatPlacement?: import('./latex-float-queue').FloatPlacement;
       after?: LatexBreak;
     } & FolioEffect);
 

@@ -1,3 +1,4 @@
+import { latexFloatQueue } from './latex-float-queue';
 import { latexLineSpacing } from './latex-format';
 import type { LatexBlockFlow, LatexBreak } from './latex-flow';
 import { latexBaseClass, latexBaseSize, readLatexClass } from './latex-class';
@@ -446,9 +447,8 @@ export function paginateLatex(
   const rectoBlanks = new Set<number>();
   const footnotes: number[] = [];
   const footHeights: number[] = [0];
-  const wideFloats: LatexWideFloat[] = [];
-  const floatSpans = new Map<number, number>();
-  const deferred: PageLine[] = [];
+  const { waiting: deferred, placed: wideFloats, tops: floatSpans, bottoms: bottomSpans, place: placeFloats } =
+    latexFloatQueue(bodyHeight, texPoint);
   type Glue = { position: number; edge: 'before' | 'after'; size: number };
   const shrinkages = new Map<number, { before: number; after: number }>();
   const stretches = new Map<number, number>();
@@ -459,7 +459,6 @@ export function paginateLatex(
   let trailing: Glue | undefined;
   let shrink = 0;
   let lastBottom = 0;
-  const floatGap = 20 * texPoint;
   let start = 0;
   let pages = 1;
   let folio = initialFolio;
@@ -474,33 +473,14 @@ export function paginateLatex(
     return notes + extra + (notes ? 0 : noteGap);
   };
   const sheetOf = (slot: number) => Math.floor(slot / columns);
-  const currentSpan = () => floatSpans.get(sheetOf(pages - 1)) ??
-    (pages > 1 && pages <= columns ? firstSpanHeight : 0);
+  const currentSpan = () => (bottomSpans.get(sheetOf(pages - 1)) ?? 0) +
+    (floatSpans.get(sheetOf(pages - 1)) ?? (pages > 1 && pages <= columns ? firstSpanHeight : 0));
   const before = (line: PageLine) => line.top > start ? line.shrinkBefore ?? 0 : 0;
   const fits = (line: PageLine, elastic = true) => {
     const availableShrink = elastic ? shrink + (trailing?.size ?? 0) + before(line) : 0;
     return line.bottom - (line.depth ?? 0) - start - availableShrink + room(line) + (line.reserveAfter ?? 0) <= bodyHeight - currentSpan();
   };
 
-  function placeWide(sheet: number, floatPage = false) {
-    const startIndex = wideFloats.length;
-    let height = 0;
-    while (deferred.length) {
-      const figure = deferred[0]!;
-      const size = figure.bottom - figure.top;
-      const offset = height ? height + floatGap : 0;
-      if (offset && offset + size + (floatPage ? 0 : floatGap) > bodyHeight) break;
-      if (!floatPage && size + floatGap >= bodyHeight) break;
-      deferred.shift();
-      wideFloats.push({ position: figure.position, sheet, offset, height: size });
-      height = offset + size;
-    }
-    if (!height) return;
-    if (floatPage) {
-      const fill = Math.max(0, (bodyHeight - height) / 2);
-      for (const item of wideFloats.slice(startIndex)) item.offset += fill;
-    } else floatSpans.set(sheet, height + floatGap);
-  }
   function place(line: PageLine) {
     if (trailing) {
       glues.push(trailing);
@@ -559,7 +539,7 @@ export function paginateLatex(
     const advanceBy = next - (pages - 1);
     const previousSpan = columns === 1 ? floatSpans.get(sheetOf(pages - 1)) ?? 0 : 0;
     const adjustment = settle();
-    if (sheetOf(next) > sheetOf(pages - 1)) placeWide(sheetOf(next));
+    if (sheetOf(next) > sheetOf(pages - 1)) placeFloats(sheetOf(next), 0);
     const span = columns === 1 ? floatSpans.get(sheetOf(next)) ?? 0 : 0;
     breakSlots.push(next);
     const continuation = line.continuation;
@@ -586,7 +566,14 @@ export function paginateLatex(
         : undefined
     );
     if (flow?.kind === 'content' && flow.wideFloat) {
-      deferred.push(block);
+      deferred.push({ ...block, placement: flow.floatPlacement });
+      if (columns === 1 && flow.floatPlacement && !pending && deferred.length === 1) {
+        const sheet = pages - 1;
+        const previous = floatSpans.get(sheet) ?? 0;
+        placeFloats(sheet, Math.max(0, lastBottom - start) + notes);
+        const opening = breaks.at(-1);
+        if (opening) opening.height += (floatSpans.get(sheet) ?? 0) - previous;
+      }
       continue;
     }
     if (flow?.kind === 'omit') {
@@ -654,12 +641,12 @@ export function paginateLatex(
   settle();
   while (deferred.length) {
     const sheet = sheetOf(pages - 1) + 1;
-    placeWide(sheet, true);
+    placeFloats(sheet, 0, true);
     pages = sheet * columns + 1;
     folio = restartOnNextSheet ? 1 : folio + 1;
     restartOnNextSheet = false;
     while (footHeights.length < pages) footHeights.push(0);
   }
   return { breaks, breakSlots, folioLeadIns, rectoBlanks, pages, footnotes, footHeights, wideFloats,
-    floatSpans, shrinkages, stretches, discardedSpaces, nextFolio: restartOnNextSheet ? 1 : folio + 1 };
+    floatSpans, bottomSpans, shrinkages, stretches, discardedSpaces, nextFolio: restartOnNextSheet ? 1 : folio + 1 };
 }

@@ -1766,3 +1766,5 @@ export function latexSourceMap(document: Node) {
 export function latexBlockAtOffset(document: Node, offset: number) {
   return latexSourceMap(document).blockAt({ offset });
 }
+
+export { latexFloatPlacement } from './latex-float-queue';
