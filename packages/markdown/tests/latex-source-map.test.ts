@@ -33,9 +33,10 @@ test('an included chapter maps to and from its own file', () => {
   expect(map.sourceAt(position)).toEqual({ file, offset: 6 });
 });
 
-test('plain custom labels keep the list and its item bodies editable', () => {
+test('custom labels preserve their source independently of editable item bodies', () => {
   const source = String.raw`\begin{enumerate}
   \item[Optional] Read the introduction.
+  \item[\emph{Note} $x_i$] A rich label.
   \item Continue.
 \end{enumerate}`;
   const doc = parseLatex(source);
@@ -43,6 +44,8 @@ test('plain custom labels keep the list and its item bodies editable', () => {
   expect(list.type.name).toBe('ordered_list');
   expect(list.child(0).textContent).toBe('Read the introduction.');
   expect(serializeLatex(doc)).toBe(source);
+  expect(list.child(1).attrs.open).toBe(String.raw`\item[\emph{Note} $x_i$] `);
+  expect(list.child(1).textContent).toBe('A rich label.');
   const next = withLatexItemLabel(list.child(0).attrs.open, 'Suggested');
   expect(next).toBe('\\item[Suggested] ');
   expect(withLatexItemLabel(list.child(0).attrs.open, 'bad] value')).toBeUndefined();

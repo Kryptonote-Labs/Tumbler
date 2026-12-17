@@ -35,7 +35,7 @@ export { latexFillShares, latexVerticalSpace } from './latex-vertical-space';
 export { latexDeclarations, latexFontSize, latexSectionPresentation, latexPresentationColour, latexRunningFields, latexRunningStyles, latexTikzFragment, latexColumnAliasWidths } from './latex-presentation';
 export { readLatexColours } from './latex-colour';
 export { latexPageMarks } from './latex-running-marks';
-import { plainLatexItemLabel, readLatexEnumitem } from './latex-list';
+import { readLatexEnumitem } from './latex-list';
 import { readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { latexCustomTitlePage, readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { interpretLatexTitlePage, interpretLatexComposedPage } from './latex-title-page';
@@ -466,7 +466,7 @@ function sourceContext(prefix: string): SourceContext {
     proof: usesLatexPackage(prefix, 'amsthm'), boxes: usesLatexPackage(prefix, 'tcolorbox') };
 }
 
-function listItems(source: string, context: SourceContext, depth: number, description = false): { items: Node[]; tail: string } | undefined {
+function listItems(source: string, context: SourceContext, depth: number): { items: Node[]; tail: string } | undefined {
   let position = whitespaceEnd(source, 0);
   let before = source.slice(0, position);
   const items: Node[] = [];
@@ -476,7 +476,8 @@ function listItems(source: string, context: SourceContext, depth: number, descri
     if (source.slice(position, command) !== '\\item') return;
     const optionStart = whitespaceEnd(source, command);
     const option = groupAt(source, optionStart, '[', ']');
-    if (option && !description && !plainLatexItemLabel(source.slice(option.from, option.to))) return;
+    // Keep the entire optional argument in the item opener. Only the
+    // plain-text editing operation needs to restrict the replacement syntax.
     const start = whitespaceEnd(source, option?.end ?? command);
     let next = start;
     while (next < source.length) {
@@ -545,7 +546,7 @@ function environmentBlock(source: string, position: number, before: string, cont
         spec && (name === 'enumerate' || (!spec.label && spec.start === undefined))
     ));
     const bodyStart = option ? option.end : from;
-    const list = valid && listItems(source.slice(bodyStart, to), { ...context, colours: new Map(context.colours) }, depth, description);
+    const list = valid && listItems(source.slice(bodyStart, to), { ...context, colours: new Map(context.colours) }, depth);
     if (list) return {
       node: schema.nodes[name === 'enumerate' ? 'ordered_list' : 'bullet_list']!.create(
         { before, open: source.slice(position, bodyStart), close: list.tail + close, ...(spec && spec.start !== undefined ? {order: spec.start} : {}) },
