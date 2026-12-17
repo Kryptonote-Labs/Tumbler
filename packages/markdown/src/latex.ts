@@ -39,6 +39,7 @@ import { plainLatexItemLabel, readLatexEnumitem } from './latex-list';
 import { readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { latexCustomTitlePage, readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { interpretLatexTitlePage, interpretLatexComposedPage } from './latex-title-page';
+export { latexTitleAuthorClearance } from './latex-title-page-list';
 export type { LatexTitleItem, LatexTitleRun, LatexTitleStyle } from './latex-title-page';
 import { readLatexTitledEnvironments } from './latex-titled-environments';
 export { readLatexTitledEnvironments } from './latex-titled-environments';
