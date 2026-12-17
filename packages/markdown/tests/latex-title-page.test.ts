@@ -3,6 +3,7 @@ import {
   interpretLatexTitlePage,
   interpretLatexComposedPage,
   latexPageLayout,
+  latexTitleAuthorClearance,
   type LatexTitleItem,
   type LatexTitleRun,
 } from '../src/latex';
@@ -118,4 +119,19 @@ test('underlining a title group preserves nested formatting and editable source 
   expect(runs?.map(({ style, source: range }) => [
     range && source.slice(range.from, range.to), !!style.underline, style.bold,
   ])).toEqual([['trial', true, false], [' measurements', false, false], ['station', true, true]]);
+});
+
+test('a deep underlined title switches to the class lineskip above the author', () => {
+  const prefix = String.raw`\documentclass[12pt]{report}`;
+  const layout = latexPageLayout(prefix, { defaultPaper: 'a4paper' });
+  const clearance = (last: string) => {
+    const source = String.raw`\begin{titlepage}\large ${last}\end{titlepage}`;
+    const line = interpretLatexComposedPage(prefix, layout, source)?.items.at(-1);
+    if (line?.kind !== 'line') throw new Error('Expected a title line');
+    return latexTitleAuthorClearance(line.runs, layout.typography!.inlineTitle.author) / (96 / 72.27);
+  };
+  expect(clearance('velocity')).toBe(0);
+  expect(clearance(String.raw`\underline{level}`)).toBe(0);
+  // pdfLaTeX reports a depth of 5.67986pt, 10.57487pt lineskip and 5.40005pt strut depth.
+  expect(clearance(String.raw`\underline{velocity}`)).toBeCloseTo(10.855, 1);
 });
