@@ -48,3 +48,11 @@ export function latexBoxTitle(open: string) {
   const match = /^title\s*=\s*(?:\{([^{}]*)\}|([^{}]+))$/.exec(option ?? '');
   return match?.[1] ?? match?.[2];
 }
+
+/** Standard class quotations are unlabeled lists. Verse hangs continuation lines. */
+export function latexQuotationStyle(open: string, em: number) {
+  const name = latexEnvironmentName(open);
+  if (name !== 'quote' && name !== 'quotation' && name !== 'verse') return;
+  const indent = name === 'quote' ? 0 : (name === 'verse' ? -1.5 : 1.5) * em;
+  return { name, indent, hanging: Math.max(0, -indent), compact: name === 'quotation' } as const;
+}
