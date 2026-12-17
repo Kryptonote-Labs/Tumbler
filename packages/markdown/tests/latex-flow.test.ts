@@ -268,3 +268,17 @@ test('a heading fits with its opening lines only if their notes fit on the same 
   expect(exact.footHeights).toEqual([11]);
   expect(exact.shrinkages.get(1)?.after).toBe(5);
 });
+
+test('the footnote gap shares shrink once with the body and never shifts the next page', () => {
+  const before = { position: 1, top: 0, bottom: 50, shrinkAfter: 4 };
+  const text = { position: 2, top: 55, bottom: 81, notes: [6, 6], penaltyBefore: 0 };
+  const next = { position: 3, top: 90, bottom: 125 };
+  const gap = { gap: 10, shrink: 2 };
+  const plan = paginateLatex([before, text, next], 100, 20, gap);
+  expect(plan.breaks).toEqual([{ position: 3, height: 32 }]);
+  expect(plan.footnotes).toEqual([0, 0]);
+  expect(plan.shrinkages.get(1)?.after).toBe(2);
+  expect(paginateLatex([before, text], 97, 20, gap).pages).toBe(1);
+  expect(paginateLatex([before, text], 96, 20, gap).pages).toBe(2);
+  expect(paginateLatex([before, { ...text, notes: [] }], 76, 20, gap).pages).toBe(2);
+});
