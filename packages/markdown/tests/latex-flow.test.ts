@@ -270,3 +270,27 @@ test('only starred figures and tables span both columns and leave the text strea
   expect(wide('twocolumn')).toEqual(['table*', 'figure*']);
   expect(wide('onecolumn')).toEqual([]);
 });
+
+test('two-column figures require an eligible top after their source sheet', () => {
+  const place = (spec: string, afterBreak = false) => {
+    const doc = parseLatex(String.raw`\documentclass[twocolumn]{article}
+\begin{document}
+\begin{figure*}[${spec}]\rule{1cm}{1cm}\end{figure*}
+\end{document}`);
+    const flow = [...latexFlow(doc).values()].find(rule => rule.kind === 'content' && rule.wideFloat);
+    const callout = { position: afterBreak ? 4 : 3, top: 80, bottom: 100, flow };
+    const boundary = { position: afterBreak ? 3 : 4, top: 80, bottom: 80, force: true };
+    const result = paginateLatex([
+      { position: 0, top: 0, bottom: 60 },
+      { position: 1, top: 60, bottom: 60, force: true },
+      { position: 2, top: 60, bottom: 80 },
+      ...(afterBreak ? [boundary, callout] : [callout, boundary]),
+      { position: 5, top: 100, bottom: 120 },
+    ], 160, 20, 0, 2);
+    return result.wideFloats.map(({ sheet, offset }) => [sheet, offset]);
+  };
+  expect(place('t!')).toEqual([[1, 0]]);
+  expect(place('b!')).toEqual([[2, 70]]);
+  expect(place('p')).toEqual([[2, 70]]);
+  expect(place('t!', true)).toEqual([[2, 70]]);
+});

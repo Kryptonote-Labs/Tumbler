@@ -474,6 +474,9 @@ export function paginateLatex(
   const footHeights: number[] = [0];
   const { waiting: deferred, placed: wideFloats, tops: floatSpans, bottoms: bottomSpans, suppressedTops, place: placeFloats } =
     latexFloatQueue(bodyHeight, texPoint);
+  // A wide float after a pending column break belongs to the destination
+  // column. Its callout cannot reserve the top of the sheet it starts on.
+  const afterBreak: typeof deferred = [];
   type Glue = { position: number; edge: 'before' | 'after'; size: number; stretch: number };
   const shrinkages = new Map<number, { before: number; after: number }>();
   const stretches = new Map<number, number>();
@@ -577,6 +580,7 @@ export function paginateLatex(
     const previousSpan = columns === 1 ? floatSpans.get(sheetOf(pages - 1)) ?? 0 : 0;
     const adjustment = settle(justify);
     if (sheetOf(next) > sheetOf(pages - 1)) placeFloats(sheetOf(next), 0);
+    if (afterBreak.length) deferred.push(...afterBreak.splice(0));
     const span = columns === 1 ? floatSpans.get(sheetOf(next)) ?? 0 : 0;
     breakSlots.push(next);
     const continuation = line.continuation;
@@ -604,7 +608,8 @@ export function paginateLatex(
         : undefined
     );
     if (flow?.kind === 'content' && flow.wideFloat) {
-      deferred.push({ ...block, placement: flow.floatPlacement });
+      const queue = columns === 2 && pending ? afterBreak : deferred;
+      queue.push({ ...block, placement: flow.floatPlacement });
       if (columns === 1 && flow.floatPlacement && !pending && deferred.length === 1) {
         const sheet = pages - 1;
         const previous = floatSpans.get(sheet) ?? 0;
@@ -715,6 +720,7 @@ export function paginateLatex(
     }
   }
   settle();
+  deferred.push(...afterBreak);
   while (deferred.length) {
     const sheet = sheetOf(pages - 1) + 1;
     placeFloats(sheet, 0, true);
