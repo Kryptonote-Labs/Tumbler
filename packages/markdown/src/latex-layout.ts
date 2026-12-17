@@ -494,7 +494,7 @@ export function paginateLatex(
   const rectoBlanks = new Set<number>();
   const footnotes: number[] = [];
   const footHeights: number[] = [0];
-  const { waiting: deferred, placed: wideFloats, tops: floatSpans, bottoms: bottomSpans, suppressedTops, place: placeFloats } =
+  const { waiting: deferred, placed: wideFloats, tops: floatSpans, bottoms: bottomSpans, suppressedTops, place: placeFloats, placePage } =
     latexFloatQueue(bodyHeight, texPoint);
   // A wide float after a pending column break belongs to the destination
   // column. Its callout cannot reserve the top of the sheet it starts on.
@@ -601,6 +601,9 @@ export function paginateLatex(
       const sheets = sheetOf(slot) - sheetOf(pages - 1);
       return sheets > 0 && restartOnNextSheet ? sheets : folio + sheets;
     };
+    if (sheetOf(next) > sheetOf(pages - 1)) {
+      while (placePage(sheetOf(next), boundary !== 'column')) next += columns;
+    }
     if (boundary === 'recto' && numberAt(next) % 2 === 0) {
       rectoBlanks.add(sheetOf(next));
       next += columns;
@@ -639,7 +642,7 @@ export function paginateLatex(
         : undefined
     );
     if (flow?.kind === 'content' && flow.wideFloat) {
-      const queue = columns === 2 && pending ? afterBreak : deferred;
+      const queue = pending && (columns === 2 || pending !== 'column') ? afterBreak : deferred;
       queue.push({ ...block, placement: flow.floatPlacement });
       if (columns === 1 && flow.floatPlacement && !pending && deferred.length === 1) {
         const sheet = pages - 1;
@@ -757,7 +760,7 @@ export function paginateLatex(
   deferred.push(...afterBreak);
   while (deferred.length) {
     const sheet = sheetOf(pages - 1) + 1;
-    placeFloats(sheet, 0, true);
+    placePage(sheet, true);
     pages = sheet * columns + 1;
     folio = restartOnNextSheet ? 1 : folio + 1;
     restartOnNextSheet = false;

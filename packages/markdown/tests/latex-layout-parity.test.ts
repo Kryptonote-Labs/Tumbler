@@ -218,3 +218,18 @@ test('the final depth can exhaust shrink and leave an earlier break cheaper', ()
   expect(plan(2, 30).breaks.map(item => item.position)).toEqual([2]);
   expect(plan(2, 1).pages).toBe(1);
 });
+
+test('float pages precede cleared text and count towards recto parity', () => {
+  const plan = (boundary: 'column' | 'page' | 'recto', size: number) => paginateLatex([
+    { position: 0, top: 0, bottom: 20 },
+    { position: 1, top: 20, bottom: 20 + size,
+      flow: {kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure}[p]')!} },
+    { position: 2, top: 20, bottom: 20, flow: {kind: 'break', boundary} },
+    { position: 3, top: 20, bottom: 30 },
+  ], 100, 20);
+  expect(plan('page', 20).wideFloats[0]?.sheet).toBe(1);
+  expect(plan('page', 20).breakSlots).toEqual([2]);
+  expect(plan('recto', 20).rectoBlanks.size).toBe(0);
+  expect(plan('column', 20).breakSlots).toEqual([1]);
+  expect(plan('column', 60).breakSlots).toEqual([2]);
+});
