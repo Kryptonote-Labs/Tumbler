@@ -146,3 +146,15 @@ test('a formula shares justification with text but drops trailing operator glue'
   });
   expect(lines[0]).toMatchObject({from:0,to:3,spaceAdjustment:2,glueRatio:1});
 });
+
+test('small caps stay measurable without changing text case or source offsets', () => {
+  const source = String.raw`Before \textsc{Head loss} after.`;
+  const doc = parseLatex(source);
+  const paragraph = doc.child(0);
+  const line = latexParagraphText(paragraph)?.segments[0];
+  expect(line?.text).toBe('Before Head loss after.');
+  const caps = line!.runs.find(run => run.kind === 'text' && run.family === 'smallCaps')!;
+  expect(paragraph.nodeAt(caps.position)?.text).toBe('Head loss');
+  expect(line!.text.slice(caps.from, caps.to)).toBe('Head loss');
+  expect(serializeLatex(doc)).toBe(source);
+});
