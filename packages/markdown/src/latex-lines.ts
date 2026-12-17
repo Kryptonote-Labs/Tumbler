@@ -22,7 +22,7 @@ export type LatexTextMetrics = Readonly<{
   hyphenate?(word: string): readonly number[];
 }>;
 
-type Word = { from: number; to: number; advance: number; penalty?: number };
+type Word = { from: number; to: number; advance: number; penalty: number };
 type Break = { word: number; offset: number; penalty?: number; hyphen?: true };
 type Fitness = 0 | 1 | 2 | 3;
 type Path = {
@@ -49,7 +49,7 @@ function planLines(
   const glue = [{ width: 0, stretch: 0, shrink: 0, count: 0 }];
   for (const [index, word] of words.entries()) {
     const token = text.slice(word.from, word.to);
-    if (index === 0 || (word.penalty ?? 0) < 10_000)
+    if (index === 0 || word.penalty < 10_000)
       points.push({ word: index, offset: word.from, penalty: word.penalty });
     if (hyphenation) {
       const cuts = new Set(metrics.hyphenate?.(token));
@@ -168,7 +168,7 @@ export function composeLatexParagraph(
   for (const match of text.matchAll(/[^ \t\r\n\f]+/g)) {
     let from = match.index;
     const end = from + match[0].length;
-    let penalty: number | undefined;
+    let penalty = 0;
     while (next < penalties.length && penalties[next]![0] < end) {
       const [offset, value] = penalties[next++]!;
       if (offset > from) {
