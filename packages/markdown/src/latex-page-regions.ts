@@ -85,7 +85,7 @@ export function paginateLatexRegions(blocks: LatexRegionBlock[], portrait: Latex
       }),
       paper.height - paper.top - paper.bottom,
       paper.top + paper.bottom + paper.gap,
-      paper.leading,
+      paper.typography?.footnote.gap ?? paper.leading,
       paper.columns,
       pageOffset ? 0 : firstSpanHeight,
       nextFolio,
