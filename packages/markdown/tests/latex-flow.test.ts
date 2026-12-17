@@ -253,3 +253,18 @@ test('section depth follows the active preamble and begin-document hook', () => 
   const hook = String.raw`\AtBeginDocument{\setcounter{secnumdepth}{0}}`;
   expect(latexNumbering(parseLatex(hook + '\n' + source))?.headings.size).toBe(0);
 });
+
+test('a heading fits with its opening lines only if their notes fit on the same page', () => {
+  const intro = { position: 1, top: 0, bottom: 55, shrinkAfter: 5 };
+  const heading = { position: 2, top: 60, bottom: 70, reserveAfter: 25, reserveNotes: [6] };
+  const opening = { position: 3, top: 75, bottom: 95, notes: [6] };
+  const blocks = [intro, heading, opening];
+  const tight = paginateLatex(blocks, 100, 20, 5);
+  expect(tight.breaks.map(line => line.position)).toEqual([2]);
+  expect(tight.footHeights).toEqual([0, 11]);
+
+  const exact = paginateLatex(blocks, 101, 20, 5);
+  expect(exact.pages).toBe(1);
+  expect(exact.footHeights).toEqual([11]);
+  expect(exact.shrinkages.get(1)?.after).toBe(5);
+});

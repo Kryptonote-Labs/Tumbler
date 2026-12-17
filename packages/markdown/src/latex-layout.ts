@@ -436,6 +436,9 @@ export type PageBlock = PageLine & {
   forceFragments?: boolean;
   /** Prefer to break before a section and its opening lines over shrinking the previous page. */
   keepHeadingWithNext?: boolean;
+  /** Notes on the opening lines covered by a heading's reserveAfter. Test their fit
+   * without committing them until the lines themselves are placed. */
+  reserveNotes?: readonly number[];
   flow?: LatexBlockFlow;
   /** @deprecated Use a column break in `flow`. */
   force?: boolean;
@@ -492,8 +495,9 @@ export function paginateLatex(
   let pending: LatexBreak | undefined;
   // Spacers carry the page's unused body, including the room its footnotes take.
   let notes = 0;
-  const room = (line: PageLine) => {
-    const extra = (line.notes ?? []).reduce((sum, height) => sum + height, 0);
+  const room = (line: PageLine, reserved?: readonly number[]) => {
+    let extra = (line.notes ?? []).reduce((sum, height) => sum + height, 0);
+    if (reserved) for (const height of reserved) extra += height;
     if (!extra) return notes;
     return notes + extra + (notes ? 0 : noteGap);
   };
@@ -501,9 +505,9 @@ export function paginateLatex(
   const currentSpan = () => (bottomSpans.get(sheetOf(pages - 1)) ?? 0) +
     (floatSpans.get(sheetOf(pages - 1)) ?? (pages > 1 && pages <= columns ? firstSpanHeight : 0));
   const before = (line: PageLine) => line.top > start ? line.shrinkBefore ?? 0 : 0;
-  const fits = (line: PageLine, elastic = true) => {
+  const fits = (line: PageBlock, elastic = true) => {
     const availableShrink = elastic ? shrink + (trailing?.size ?? 0) + before(line) : 0;
-    return line.bottom - (line.depth ?? 0) - start - availableShrink + room(line) + (line.reserveAfter ?? 0) <= bodyHeight - currentSpan();
+    return line.bottom - (line.depth ?? 0) - start - availableShrink + room(line, line.reserveNotes) + (line.reserveAfter ?? 0) <= bodyHeight - currentSpan();
   };
 
   function place(line: PageLine) {
