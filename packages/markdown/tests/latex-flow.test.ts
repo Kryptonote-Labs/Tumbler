@@ -323,3 +323,15 @@ test('the footnote gap shares shrink once with the body and never shifts the nex
   expect(paginateLatex([before, text], 96, 20, gap).pages).toBe(2);
   expect(paginateLatex([before, { ...text, notes: [] }], 76, 20, gap).pages).toBe(2);
 });
+
+test('one line can close its list while opening an item with a different margin owner', () => {
+  const layout = paginateLatex([
+    { position: 1, top: 0, bottom: 30 },
+    { position: 8, top: 40, bottom: 60, gluePosition: 7, glueAfterPosition: 2, shrinkBefore: 2, shrinkAfter: 6 },
+    { position: 11, top: 70, bottom: 104 },
+  ], 100, 20);
+  expect([...layout.shrinkages]).toEqual([
+    [7, { before: 1, after: 0 }],
+    [2, { before: 0, after: 3 }],
+  ]);
+});
