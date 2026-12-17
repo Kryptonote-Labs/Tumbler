@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  latexMathBreaks,
   composeLatexParagraph,
   hyphenateLatexEnglish,
   latexPageLayout,
@@ -126,4 +127,22 @@ test('inline control words consume separators without swallowing bracketed prose
   expect(paragraph.noIndent).toBe(true);
   expect(paragraph.segments.map(part => part.text)).toEqual(['[A] First', '[B] Second [C] Third[D]']);
   expect(serializeLatex(doc)).toBe(source);
+});
+
+test('math operator penalties preserve one editable atom and subsequent authored breaks', () => {
+  const doc = parseLatex(String.raw`\documentclass{article}\begin{document}A $q=x+y$ plus\allowbreak{}more\end{document}`);
+  const segment = latexParagraphText(doc.firstChild!)!.segments[0]!;
+  const split = latexMathBreaks(segment, new Map([[2, ['relation','binary']]]));
+  expect(split.runs.filter(run => run.kind === 'math').map(run => run.position)).toEqual([2,2,2]);
+  expect([...split.penalties!]).toEqual([[3,500],[5,700],[12,0]]);
+  expect(segment.text).toBe('A \ufffc plusmore');
+});
+
+test('a formula shares justification with text but drops trailing operator glue', () => {
+  const lines = composeLatexParagraph('A B C', 32, 0, {
+    word: () => 10, space: 4, stretch: 2, shrink: 1,
+    penalties: new Map([[3,-10000]]),
+    inlineGlue: new Map([[2,{stretch:6,shrink:0}],[3,{stretch:10,shrink:0}]]),
+  });
+  expect(lines[0]).toMatchObject({from:0,to:3,spaceAdjustment:2,glueRatio:1});
 });

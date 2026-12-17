@@ -85,7 +85,7 @@ export { isLatexHeading } from './latex-spec';
 export { latexEnvironmentName, latexEnvironmentOption } from './latex-environments';
 export { latexItemLabel, latexListOptions, withLatexItemLabel } from './latex-list';
 export { composeLatexParagraph, latexInterwordGlue, type LatexLine, type LatexTextMetrics } from './latex-lines';
-export { latexBreakPenalty, latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphText, type LatexParagraphSegment } from './latex-paragraph';
+export { latexMathBreaks, latexBreakPenalty, latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphText, type LatexParagraphSegment } from './latex-paragraph';
 export { latexRomanGlue, measureLatexRoman, type LatexRomanFont } from './latex-font-metrics';
 export { layoutLatexDrawing, readLatexDrawing } from './latex-drawings';
 export { readLatexCodeBlock } from './latex-code';
