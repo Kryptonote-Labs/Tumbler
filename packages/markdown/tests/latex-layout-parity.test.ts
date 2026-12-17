@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  latexFloatPlacement,
   latexListOptions,
   latexMathMacros,
   latexNumbering,
@@ -133,4 +134,30 @@ test('theorem declarations retain the active standard amsthm style', () => {
     { title: 'Remark 2.', kind: 'theorem', style: 'remark' },
     { title: 'Definition 3.', kind: 'theorem', style: 'definition' },
   ]);
+});
+
+test('bottom floats reserve room for the callout and its notes without moving the text origin', () => {
+  const flow = { kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure}[b!]')! } as const;
+  const plan = paginateLatex([
+    { position: 0, top: 0, bottom: 40, notes: [10] },
+    { position: 1, top: 40, bottom: 60, flow },
+    { position: 2, top: 40, bottom: 70 },
+    { position: 3, top: 70, bottom: 90 },
+  ], 120, 20);
+  expect(plan.wideFloats).toEqual([{position: 1, sheet: 0, offset: 100, height: 20}]);
+  expect(plan.floatSpans.size).toBe(0);
+  expect(plan.bottomSpans.get(0)).toBeCloseTo(20 + 20 * 96 / 72.27);
+  expect(plan.breaks).toEqual([{position: 2, height: 100}]);
+  expect(plan.footnotes).toEqual([0]);
+});
+
+test('a late top float waits for the next text page and a page-only float waits for the float page', () => {
+  const float = (position: number, spec: string) => ({position, top: 90, bottom: 115,
+    flow: {kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{table}[' + spec + ']')!} as const});
+  const result = paginateLatex([
+    {position: 0, top: 0, bottom: 90}, float(1, 't'), float(2, 'p'),
+    {position: 3, top: 90, bottom: 130},
+  ],120,20);
+  expect(result.wideFloats.map(f => [f.sheet, f.offset])).toEqual([[1,0],[2,47.5]]);
+  expect(result.pages).toBe(3);
 });
