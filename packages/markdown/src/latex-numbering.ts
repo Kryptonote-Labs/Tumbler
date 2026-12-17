@@ -131,17 +131,16 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
   // A literal preamble declaration resets the equation counter whenever its parent advances.
   // Leave opaque counter changes to TeX, including changes nested in a macro or condition.
   const equationParentCommand = /\\(?:numberwithin|counterwithin)\s*\{equation\}\s*\{(chapter|section|subsection|subsubsection)\}/y;
-  let equationParent = documentClass === 'article' || !documentClass ? undefined : 'chapter';
+  let declaredParent: string | undefined;
   let remainingPrefix = prefix;
   if (![...latexCommands(prefix)].some(({ name }) => /^if[A-Za-z@]*$/.test(name))) {
-    let declaredParent: string | undefined;
     for (const command of [...latexCommands(prefix)].reverse()) {
       equationParentCommand.lastIndex = command.start;
       const relation = equationParentCommand.exec(prefix);
       if (!relation) continue;
       const parent = relation[1]!;
       if (declaredParent && declaredParent !== parent) return;
-      declaredParent = equationParent = parent;
+      declaredParent = parent;
       remainingPrefix = remainingPrefix.slice(0, command.start) + remainingPrefix.slice(command.start + relation[0].length);
     }
   }
@@ -185,6 +184,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
   }
   if (changesTheoremNumber(prefix)) return;
   const chapters = documentClass === 'report' || documentClass === 'book';
+  const equationParent = declaredParent ?? (chapters ? 'chapter' : undefined);
   let depth = chapters ? 2 : 3;
   for (const literal of sectionDepthAssignments(prefix)) {
     if (!literal || !/^[+-]?\d+$/.test(literal)) return;
@@ -226,7 +226,9 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     const parent = levels[levels.indexOf(name) - 1]!;
     return value(parent) + '.' + count;
   };
-  const within = (count: number) => (chapters ? value('chapter') + '.' + count : String(count));
+  // Standard book and report formats guard the chapter prefix with \ifnum\c@chapter>0.
+  const chapterNumber = (count: number) =>
+    chapters && (counters.get('chapter') ?? 0) > 0 ? value('chapter') + '.' + count : String(count);
   const recordLabel = (source: string, end: number, text: string, kind: string) => {
     const key = argument(source, end)?.value;
     if (!key) return;
@@ -337,7 +339,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         }
         if (!environment?.numbered || commands.some(({ name }) => name === 'nonumber' || name === 'notag')) return null;
         equation++;
-        return equationParent ? value(equationParent) + '.' + equation : String(equation);
+        return declaredParent ? value(declaredParent) + '.' + equation : chapterNumber(equation);
       });
       if (environment?.numbered || numbers.some((number) => number !== null))
         result.equations.set(position, numbers);
@@ -384,7 +386,8 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       if (type === 'latex_raw' && /^\\begin\s*\{(?:lstlisting|verbatim\*?)\}/.test(source)) {
         const code = readLatexCodeBlock(source);
         if (code?.caption) {
-          const number = within(++listing);
+          listing++;
+          const number = chapters ? value('chapter') + '.' + listing : String(listing);
           result.listings.set(position, number);
           if (code.label) {
             result.labels.set(code.label, number);
@@ -421,7 +424,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
             continue;
           }
           if (command.name !== 'caption' || body[whitespaceEnd(body, command.end)] === '*') continue;
-          const number = within(++floatCount[kind]);
+          const number = chapterNumber(++floatCount[kind]);
           captions.push({ scope: command.scope, number });
           if (!result.floats.has(position)) {
             result.floats.set(position, { kind, number });
