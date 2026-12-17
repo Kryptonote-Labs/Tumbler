@@ -192,3 +192,15 @@ test('standard title pages reserve the two null boxes around the centered fields
   expect((depth + page.after) / pt).toBeCloseTo(25.6, 2);
   expect((depth + page.emptyDateAfter) / pt).toBeCloseTo(30.025, 2);
 });
+
+test('flush-left math follows the class inset and explicit mathindent assignments', () => {
+  const centered = String.raw`\documentclass{article}`;
+  expect(latexPageLayout(centered).mathIndent).toBeUndefined();
+  const single = latexPageLayout(String.raw`\documentclass[fleqn]{article}`);
+  const double = latexPageLayout(String.raw`\documentclass[twocolumn,fleqn]{report}`);
+  expect(single.mathIndent).toBeCloseTo(2.5 * single.fontSize);
+  expect(double.mathIndent).toBeCloseTo(2 * double.fontSize);
+  const ams = centered + String.raw`\usepackage[fleqn]{amsmath}\setlength{\mathindent}{0pt}`;
+  expect(latexPageLayout(ams).mathIndent).toBe(0);
+  expect(latexPageLayout(ams + String.raw`\addtolength{\mathindent}{3pt}`).mathIndent).toBeCloseTo(3 * 96 / 72.27);
+});

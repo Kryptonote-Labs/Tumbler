@@ -5,7 +5,7 @@ import type { LatexBlockFlow, LatexBreak } from './latex-flow';
 import { latexBaseClass, latexBaseSize, readLatexClass } from './latex-class';
 import { latexTypography, texPoint, type LatexTypography } from './latex-typography';
 import { latexLength } from './latex-lengths';
-import { latexDriverUsesClassPaper } from './latex-preamble';
+import { latexDriverUsesClassPaper, readLatexPackages } from './latex-preamble';
 import { argument, commandEnd, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
 import { geometryOption, geometrySides, hasExplicitMargins, latexPaperSizes as paperSizes, readGeometry, writeLatexGeometry, type GeometryChange, type LatexLayoutChange } from './latex-geometry';
 import { geometryValues, marginValue, physicalGeometry } from './latex-geometry-layout';
@@ -27,6 +27,8 @@ export type LatexPageLayout = {
   leading: number;
   typography?: LatexTypography;
   firstBaseline: number;
+  /** Left display inset in layout pixels. Omitted for centered equations. */
+  mathIndent?: number;
   footerBaseline: number;
   paragraphIndent: number;
   paragraphSpacing: number;
@@ -352,6 +354,20 @@ function resolvePageLayout(
     bottom += outputDimensions.height - height;
     height = outputDimensions.height;
   }
+  const flushLeft = classOptions.includes('fleqn') || readLatexPackages(prefix).some(
+    ({ name, options }) => (name === 'amsmath' || name === 'mathtools') && options.includes('fleqn'),
+  );
+  // The standard classes initialize mathindent from leftmargini.
+  let mathIndent = (classColumns ? 2 : 2.5) * quad;
+  if (flushLeft) {
+    for (const command of latexCommands(prefix)) {
+      if (command.name !== 'setlength' && command.name !== 'addtolength') continue;
+      const register = argument(prefix, command.end);
+      if (register?.value !== '\\mathindent') continue;
+      const amount = latexLength(argument(prefix, register.end)?.value, quad, xHeight);
+      if (amount !== undefined) mathIndent = (command.name === 'setlength' ? 0 : mathIndent) + amount;
+    }
+  }
   let columnGap = sizes.get('columnsep');
   if (!region) {
     for (const command of latexCommands(prefix)) {
@@ -375,6 +391,7 @@ function resolvePageLayout(
     bottom: slide ? 0 : bottom,
     gap: 24,
     fontSize: font,
+    ...(flushLeft && { mathIndent }),
     leading,
     ...(['article', 'report', 'book', 'letter'].includes(documentClass) && { typography: region?.current.typography ?? typography }),
     firstBaseline: slide ? leading / 2 + font * 0.4 : topskip,
