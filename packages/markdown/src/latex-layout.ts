@@ -516,6 +516,9 @@ export function paginateLatex(
   let restartOnNextSheet = false;
   let occupied = false;
   let pending: LatexBreak | undefined;
+  // A clear ships floats immediately. Its spacer can only be attached once
+  // there is a following text block, possibly after several more clears.
+  let clearedThrough = -1;
   // Spacers carry the page's unused body, including the room its footnotes take.
   let notes = 0;
   const room = (line: PageLine, reserved?: readonly number[]) => {
@@ -597,6 +600,7 @@ export function paginateLatex(
     const needed = Math.max(1, Math.floor((distance + notes) / stride) + 1);
     const slot = pages - 1 + needed;
     let next = boundary === 'column' ? slot : Math.ceil(slot / columns) * columns;
+    next = Math.max(next, (clearedThrough + 1) * columns);
     const numberAt = (slot: number) => {
       const sheets = sheetOf(slot) - sheetOf(pages - 1);
       return sheets > 0 && restartOnNextSheet ? sheets : folio + sheets;
@@ -660,7 +664,14 @@ export function paginateLatex(
       continue;
     }
     if (flow?.kind === 'break') {
-      if (occupied || flow.boundary === 'recto') pending = strongerBreak(pending, flow.boundary);
+      if (flow.boundary !== 'column') {
+        deferred.push(...afterBreak.splice(0));
+        const current = sheetOf(pages - 1);
+        if (occupied || currentSpan()) clearedThrough = Math.max(clearedThrough, current);
+        while (placePage(clearedThrough + 1, true)) clearedThrough++;
+      }
+      if (occupied || clearedThrough >= sheetOf(pages - 1) || flow.boundary === 'recto')
+        pending = strongerBreak(pending, flow.boundary);
       continue;
     }
     const reset = flow?.startAt ?? (flow?.numbering ? 1 : undefined);
@@ -674,7 +685,7 @@ export function paginateLatex(
       discardedSpaces.add(block.position);
       continue;
     }
-    if (occupied && before) advance(block, before);
+    if (before && (occupied || clearedThrough >= sheetOf(pages - 1))) advance(block, before);
     else if (before === 'recto' && folio % 2 === 0 && (reset === undefined || pending === 'recto')) {
       // A region can start on an empty even sheet after an earlier layout change.
       rectoBlanks.add(sheetOf(pages - 1));
@@ -758,10 +769,10 @@ export function paginateLatex(
   }
   settle();
   deferred.push(...afterBreak);
-  while (deferred.length) {
-    const sheet = sheetOf(pages - 1) + 1;
-    placePage(sheet, true);
-    pages = sheet * columns + 1;
+  let finalSheet = Math.max(clearedThrough, sheetOf(pages - 1));
+  while (placePage(finalSheet + 1, true)) finalSheet++;
+  while (sheetOf(pages - 1) < finalSheet) {
+    pages = (sheetOf(pages - 1) + 1) * columns + 1;
     folio = restartOnNextSheet ? 1 : folio + 1;
     restartOnNextSheet = false;
     while (footHeights.length < pages) footHeights.push(0);

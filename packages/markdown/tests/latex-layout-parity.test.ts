@@ -233,3 +233,24 @@ test('float pages precede cleared text and count towards recto parity', () => {
   expect(plan('column', 20).breakSlots).toEqual([1]);
   expect(plan('column', 60).breakSlots).toEqual([2]);
 });
+
+test('a clear ships floats even without intervening text in either column', () => {
+  const figure = { position: 1, top: 0, bottom: 20,
+    flow: { kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure*}[p]')! } as const };
+  const clear = { position: 2, top: 0, bottom: 0, flow: { kind: 'break', boundary: 'page' } as const };
+  const text = { position: 3, top: 0, bottom: 10 };
+  for (const columns of [1, 2]) {
+    const first = paginateLatex([figure, clear, text], 100, 20, 0, columns);
+    expect(first.wideFloats.map(float => float.sheet)).toEqual([0]);
+    expect(first.breakSlots).toEqual([columns]);
+    const recto = paginateLatex([figure, { ...clear, flow: {kind: 'break', boundary: 'recto'} }, text], 100, 20, 0, columns);
+    expect([...recto.rectoBlanks]).toEqual([1]);
+    expect(recto.breakSlots).toEqual([2 * columns]);
+    const repeated = paginateLatex([text, clear, figure, clear, text], 100, 20, 0, columns);
+    expect(repeated.wideFloats.map(float => float.sheet)).toEqual([1]);
+    expect(repeated.breakSlots).toEqual([2 * columns]);
+    const end = paginateLatex([figure, clear, figure, clear], 100, 20, 0, columns);
+    expect(end.wideFloats.map(float => float.sheet)).toEqual([0, 1]);
+    expect(end.pages).toBe(columns + 1);
+  }
+});
