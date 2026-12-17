@@ -26,6 +26,7 @@ import { isLatexTitlePage, latexBlockDeclaration, latexMinipageWidth, latexTextE
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexInlineFlow } from './latex-paragraph';
 import { latexVerticalSpace } from './latex-vertical-space';
 export { latexFillShares, latexVerticalSpace } from './latex-vertical-space';
 export { latexDeclarations, latexFontSize, latexSectionPresentation, latexPresentationColour, latexRunningFields, latexRunningStyles, latexTikzFragment, latexColumnAliasWidths } from './latex-presentation';
@@ -79,7 +80,7 @@ export { latexDocumentFont, latexDocumentFonts, setLatexDocumentFont, type Latex
 export { withoutLatexPackage } from './latex-preamble';
 export { latexDocumentClassName, setLatexDocumentClass, latexLineSpacing, setLatexLineSpacing, latexRomanFamily, setLatexRomanFamily } from './latex-format';
 export { isLatexHeading } from './latex-spec';
-export { latexEnvironmentName, latexEnvironmentOption } from './latex-environments';
+export { latexEnvironmentName, latexEnvironmentOption, latexQuotationStyle } from './latex-environments';
 export { latexItemLabel, latexListOptions, withLatexItemLabel } from './latex-list';
 export { composeLatexParagraph, latexInterwordGlue, type LatexLine, type LatexTextMetrics } from './latex-lines';
 export { latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphText, type LatexParagraphSegment } from './latex-paragraph';
@@ -174,7 +175,7 @@ const displayEnvironments = new Set([
   'gather',
   'gather*',
 ]);
-const textEnvironments = new Set(['quote', 'quotation', 'abstract', 'landscape']);
+const textEnvironments = new Set(['quote', 'quotation', 'verse', 'abstract', 'landscape']);
 const escaped = new Map([
   ['\\%', '%'],
   ['\\$', '$'],
@@ -296,6 +297,9 @@ function inline(
           }
         }
         if (command === '\\quad' || command === '\\qquad') end = whitespaceEnd(source, end);
+        // A source newline after an authored line break does not indent the next line.
+        if (command === '\\\\' && latexInlineFlow(source.slice(position, end)) === 'line-break')
+          end = whitespaceEnd(source, end);
         const raw = source.slice(position, end);
         nodes.push(
           schema.nodes.latex_inline!.create(

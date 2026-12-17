@@ -220,3 +220,23 @@ test('a standalone heading label takes no paragraph space, without hiding text b
   ]);
   expect(serializeLatex(state.doc)).toBe(source);
 });
+
+test('verse exposes editable lines while preserving breaks, stanzas and surrounding numbering', () => {
+  const source = String.raw`\section{Reading}
+\begin{verse}
+First $x$\\[2pt]
+Second
+
+Third
+\end{verse}
+\begin{equation}y=1\end{equation}`;
+  const doc = parseLatex(source);
+  const verse = doc.child(1);
+  expect(verse.type.name).toBe('blockquote');
+  expect(verse.childCount).toBe(2);
+  expect([...latexNumbering(doc)!.equations.values()]).toEqual([['1']]);
+  const state = noteState('', 0, 'verse', doc);
+  const start = doc.child(0).nodeSize + 2;
+  const edited = state.tr.insertText('Next', start, start + 5).doc;
+  expect(serializeLatex(edited)).toBe(source.replace('First', 'Next'));
+});
