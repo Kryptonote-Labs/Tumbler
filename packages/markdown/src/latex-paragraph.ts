@@ -73,7 +73,7 @@ export function latexInlineRule(source: string, em = 10 * 96 / 72.27) {
 type RunRange = { from: number; to: number; position: number };
 type TextRun = RunRange & { kind: 'text'; bold: boolean; italic: boolean; family?: 'sans' | 'mono' };
 type FixedSpace = RunRange & { kind: 'space'; length: HorizontalLength; discardable: boolean };
-type InlineBox = RunRange & { kind: 'math' };
+type InlineBox = RunRange & { kind: 'math'; part?: number };
 
 export type LatexParagraphSegment = { text: string; runs: (TextRun | InlineBox | FixedSpace)[]; penalties?: Map<number, number> };
 
@@ -161,4 +161,37 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
     segment.runs.push({ kind: 'text', from, to: segment.text.length, position, bold, italic, family });
   });
   if (supported) return { segments, noIndent };
+}
+
+/** Top-level math lists split after relations and binary operators. Each piece still
+ * addresses the same editable atom. The following muskip disappears at a break. */
+export function latexMathBreaks(
+  segment: LatexParagraphSegment,
+  operators: ReadonlyMap<number, readonly ('relation' | 'binary')[]>,
+): LatexParagraphSegment {
+  if (!operators.size) return segment;
+  const runs: LatexParagraphSegment['runs'] = [];
+  const penalties = new Map<number, number>();
+  let text = '';
+  for (const run of segment.runs) {
+    const from = text.length;
+    const breaks = run.kind === 'math' && operators.get(run.position);
+    if (breaks && breaks.length) {
+      for (let part = 0; part <= breaks.length; part++) {
+        if (part) {
+          // Plain TeX's relpenalty and binoppenalty.
+          penalties.set(text.length, breaks[part - 1] === 'relation' ? 500 : 700);
+          text += ' ';
+        }
+        runs.push({kind: 'math', position: run.position, from: text.length, to: text.length + 1, part});
+        text += '\ufffc';
+      }
+    } else {
+      text += segment.text.slice(run.from, run.to);
+      runs.push({ ...run, from, to: text.length });
+    }
+    for (const [offset, penalty] of segment.penalties ?? [])
+      if (offset >= run.from && offset < run.to) penalties.set(from + offset - run.from, penalty);
+  }
+  return {text, runs, penalties};
 }

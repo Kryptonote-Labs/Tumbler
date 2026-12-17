@@ -4,6 +4,8 @@ export type LatexLine = Readonly<{
   spaceAdjustment: number;
   letterSpacing?: number;
   hyphen?: true;
+  /** Signed ratio applied to flexible glue inside a word or formula. */
+  glueRatio?: number;
 }>;
 
 type Glue = { width: number; stretch: number; shrink: number };
@@ -20,6 +22,8 @@ export type LatexTextMetrics = Readonly<{
   penalties?: ReadonlyMap<number, number>;
   /** Rigid glue at whitespace offsets. It disappears when the line breaks there. */
   fixedSpaces?: ReadonlyMap<number, number>;
+  /** Extra glue capacity at projected offsets, including discardable operator skips. */
+  inlineGlue?: ReadonlyMap<number, Pick<Glue, 'stretch' | 'shrink'>>;
   gapAfter?(word: string): Glue;
   hyphenate?(word: string): readonly number[];
 }>;
@@ -92,6 +96,26 @@ function planLines(
   }
   points.push({ word: words.length, offset: text.length });
 
+  // Prefix sums at break candidates keep each trial O(1), including a break
+  // inside a formula. The capacity after the last word is discarded with its skip.
+  const capacities = new Map<number, { stretch: number; shrink: number }>();
+  if (metrics.inlineGlue?.size) {
+    let stretch = 0, shrink = 0, cursor = 0;
+    for (const point of points) {
+      const previous = words[point.word - 1];
+      const end = point.hyphen ? point.offset : previous?.to ?? 0;
+      for (const offset of [end, point.offset]) {
+        while (cursor < offset) {
+          const glue = metrics.inlineGlue.get(cursor++);
+          if (glue) {
+            stretch += glue.stretch;
+            shrink += glue.shrink;
+          }
+        }
+        capacities.set(offset, { stretch, shrink });
+      }
+    }
+  }
   const terminal = points.length - 1;
   let active: Path[] = [{ point: 0, fitness: decent, cost: 0 }];
   for (let end = 1; end <= terminal && active.length; end++) {
@@ -113,8 +137,12 @@ function planLines(
       const gaps = endGlue.count - beginGlue.count;
       const fixed = endGlue.fixed - beginGlue.fixed;
       const gapWidth = endGlue.width - beginGlue.width;
-      const shrink = endGlue.shrink - beginGlue.shrink;
-      const stretch = endGlue.stretch - beginGlue.stretch;
+      const left = capacities.get(first.offset);
+      const right = capacities.get(finalOffset);
+      const inlineShrink = (right?.shrink ?? 0) - (left?.shrink ?? 0);
+      const inlineStretch = (right?.stretch ?? 0) - (left?.stretch ?? 0);
+      const shrink = endGlue.shrink - beginGlue.shrink + inlineShrink;
+      const stretch = endGlue.stretch - beginGlue.stretch + inlineStretch;
       const firstWidth = first.hyphen
         ? metrics.word(text.slice(first.offset, word.to), first.offset, word.to)
         : word.advance;
@@ -150,10 +178,14 @@ function planLines(
       const scaled = justify ? Math.sign(remaining) * Math.min(1, ratio) * expansion : 0;
       const characters = scaled ? text.slice(first.offset, finalOffset).replace(/[ \t\r\n\f]+/g, ' ').length + Number(!!last.hyphen) : 0;
       const adjustedGlue = justify ? Math.max(-shrink, remaining - scaled) : 0;
+      const flexible = adjustedGlue < 0 ? shrink : stretch;
+      const glueRatio = flexible ? adjustedGlue / flexible : 0;
+      const inline = glueRatio * (glueRatio < 0 ? inlineShrink : inlineStretch);
       const line = {
         from: first.offset,
         to: finalOffset,
-        spaceAdjustment: gaps ? (gapWidth - gaps * metrics.space + adjustedGlue) / gaps : 0,
+        spaceAdjustment: gaps ? (gapWidth - gaps * metrics.space + adjustedGlue - inline) / gaps : 0,
+        ...(inline && { glueRatio }),
         ...(characters && { letterSpacing: scaled / characters }),
         ...(last.hyphen && { hyphen: last.hyphen }),
       };
