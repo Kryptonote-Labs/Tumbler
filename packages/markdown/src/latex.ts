@@ -27,6 +27,8 @@ import { isLatexTitlePage, latexBlockDeclaration, latexMinipageWidth, latexTextE
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexHorizontalSpace } from './latex-horizontal-space';
+export { latexHorizontalSpace, latexHorizontalWidth } from './latex-horizontal-space';
 import { latexVerticalSpace } from './latex-vertical-space';
 export { latexFillShares, latexVerticalSpace } from './latex-vertical-space';
 export { latexDeclarations, latexFontSize, latexSectionPresentation, latexPresentationColour, latexRunningFields, latexRunningStyles, latexTikzFragment, latexColumnAliasWidths } from './latex-presentation';
@@ -278,7 +280,7 @@ function inline(
         else if (command === '\\verb') end = verbatimEnd(source, end);
         else if (character === '{') end = groupAt(source, position)?.end ?? source.length;
         else if (character === '\\' && !escaped.has(command)) {
-          const space = latexVerticalSpace(source, position);
+          const space = latexVerticalSpace(source, position) ?? latexHorizontalSpace(source, position);
           if (space) end = space.end;
           else {
             if (source[end] === '*') end++;
@@ -290,8 +292,7 @@ function inline(
             }
           }
         }
-        if (command === '\\quad' || command === '\\qquad' ||
-            (end === position + command.length && /^\\(?:allowbreak|(?:no)?linebreak)$/.test(command)))
+        if (end === position + command.length && /^\\(?:allowbreak|(?:no)?linebreak)$/.test(command))
           end = whitespaceEnd(source, end);
         const raw = source.slice(position, end);
         nodes.push(

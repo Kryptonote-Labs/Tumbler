@@ -3,6 +3,7 @@ import {
   composeLatexParagraph,
   hyphenateLatexEnglish,
   latexPageLayout,
+  latexHorizontalWidth,
   latexParagraphText,
   measureLatexRoman,
   parseLatex,
@@ -98,4 +99,21 @@ test('authored penalties choose breaks without adding a glyph, space or hyphen',
   expect(lines('aa bb cc dd ee ff gg', 8)[0]).toBe('aa bb cc');
   expect(lines('aa bb\\linebreak[3] cc dd ee ff gg', 8)[0]).toBe('aa bb');
   expect(lines('aa bb\\linebreak[1] cc', 12)).toEqual(['aa bb cc']);
+});
+
+test('fixed horizontal glue uses its local measure and drops out at a line break', () => {
+  const source = String.raw`abc\hspace{.2em}def\hspace*{.25\linewidth}g\hspace{-1pt}h`;
+  const doc = parseLatex(source);
+  expect(serializeLatex(doc)).toBe(source);
+  const segment = latexParagraphText(doc.firstChild!)!.segments[0]!;
+  const spaces = segment.runs.filter(run => run.kind === 'space');
+  expect(spaces.map(run => run.discardable)).toEqual([true, false, true]);
+  const widths = spaces.map(run => latexHorizontalWidth(run.length, 10, 100));
+  expect(widths[0]).toBe(2);
+  expect(widths[1]).toBe(25);
+  expect(widths[2]).toBeCloseTo(-96 / 72.27);
+  const text = segment.text.slice(0, 7);
+  const metrics = { ...simpleMetrics, fixedSpaces: new Map([[spaces[0]!.from, widths[0]!]]) };
+  expect(composeLatexParagraph(text, 8, 0, metrics)).toEqual([{ from: 0, to: 7, spaceAdjustment: 0 }]);
+  expect(composeLatexParagraph(text, 7, 0, metrics).map(line => text.slice(line.from, line.to))).toEqual(['abc', 'def']);
 });

@@ -18,6 +18,8 @@ export type LatexTextMetrics = Readonly<{
   allowOverfullLines?: boolean;
   /** Explicit TeX penalties at offsets in the projected paragraph, before or within words. */
   penalties?: ReadonlyMap<number, number>;
+  /** Rigid glue at whitespace offsets. It disappears when the line breaks there. */
+  fixedSpaces?: ReadonlyMap<number, number>;
   gapAfter?(word: string): Glue;
   hyphenate?(word: string): readonly number[];
 }>;
@@ -46,7 +48,7 @@ function planLines(
 ) {
   const points: Break[] = [];
   const advances = [0];
-  const glue = [{ width: 0, stretch: 0, shrink: 0, count: 0 }];
+  const glue = [{ width: 0, stretch: 0, shrink: 0, count: 0, fixed: 0 }];
   for (const [index, word] of words.entries()) {
     const token = text.slice(word.from, word.to);
     if (index === 0 || word.penalty < 10_000)
@@ -65,8 +67,28 @@ function planLines(
       glue.push(prior);
       continue;
     }
+    const next = words[index + 1]?.from ?? word.to;
+    let fixed = 0;
+    let count = 0;
+    let ordinary = false;
+    for (let at = word.to; at < next; at++) {
+      const width = metrics.fixedSpaces?.get(at);
+      if (width === undefined) {
+        if (!ordinary) count++;
+        ordinary = true;
+      } else {
+        fixed += width;
+        ordinary = false;
+      }
+    }
     const gap = metrics.gapAfter?.(token) ?? { width: metrics.space, stretch: metrics.stretch, shrink: metrics.shrink };
-    glue.push({ count: prior.count + 1, width: prior.width + gap.width, stretch: prior.stretch + gap.stretch, shrink: prior.shrink + gap.shrink });
+    glue.push({
+      count: prior.count + count,
+      fixed: prior.fixed + fixed,
+      width: prior.width + gap.width * count,
+      stretch: prior.stretch + gap.stretch * count,
+      shrink: prior.shrink + gap.shrink * count,
+    });
   }
   points.push({ word: words.length, offset: text.length });
 
@@ -89,6 +111,7 @@ function planLines(
       const beginGlue = glue[first.word]!;
       const endGlue = glue[finalWord]!;
       const gaps = endGlue.count - beginGlue.count;
+      const fixed = endGlue.fixed - beginGlue.fixed;
       const gapWidth = endGlue.width - beginGlue.width;
       const shrink = endGlue.shrink - beginGlue.shrink;
       const stretch = endGlue.stretch - beginGlue.stretch;
@@ -96,13 +119,13 @@ function planLines(
         ? metrics.word(text.slice(first.offset, word.to), first.offset, word.to)
         : word.advance;
       const advance = finalWord > first.word
-        ? firstWidth + advances[finalWord]! - advances[first.word + 1]! + gapWidth + finalAdvance
+        ? firstWidth + advances[finalWord]! - advances[first.word + 1]! + gapWidth + fixed + finalAdvance
         : last.hyphen
           ? metrics.word(text.slice(first.offset, finalOffset) + '-', first.offset, finalOffset)
           : firstWidth;
       const available = previous.point === 0 ? width - indent : width;
       const remaining = available - advance;
-      const expansion = (advance - gapWidth) *
+      const expansion = (advance - gapWidth - fixed) *
         (remaining < 0 ? metrics.expansion?.shrink ?? 0 : metrics.expansion?.stretch ?? 0);
       const capacity = (remaining < 0 ? shrink : stretch) + expansion;
       const overfull = remaining < 0 && -remaining > capacity + 1e-6;
