@@ -220,3 +220,22 @@ test('a standalone heading label takes no paragraph space, without hiding text b
   ]);
   expect(serializeLatex(state.doc)).toBe(source);
 });
+
+test('multline has a single label and counter across rows and keeps surrounding counters intact', () => {
+  const source = String.raw`\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\begin{multline}a+b\\=c\label{sum}\end{multline}
+\begin{multline*}x\\+y\end{multline*}
+\begin{multline}a\\+b\notag\end{multline}
+\begin{multline*}c\\+d\tag{N}\label{named}\end{multline*}
+\begin{equation}x=2\label{next}\end{equation}
+Note\footnote{Example}
+\end{document}`;
+  const doc = parseLatex(source);
+  expect(serializeLatex(doc)).toBe(source);
+  expect(doc.content.content.filter(node => node.type.name === 'latex_display_math')).toHaveLength(5);
+  const numbers = latexNumbering(doc)!;
+  expect(Object.fromEntries(numbers.labels)).toEqual({ sum: '1', named: 'N', next: '2' });
+  expect([...numbers.footnotes.values()]).toEqual(['1']);
+});
