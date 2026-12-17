@@ -116,6 +116,10 @@ function planLines(
       }
     }
   }
+  // Width need not increase monotonically across a negative horizontal skip.
+  const minFixed = glue.map(gap => gap.fixed);
+  for (let i = minFixed.length - 2; i >= 0; i--)
+    minFixed[i] = Math.min(minFixed[i]!, minFixed[i + 1]!);
   const terminal = points.length - 1;
   let active: Path[] = [{ point: 0, fitness: decent, cost: 0 }];
   for (let end = 1; end <= terminal && active.length; end++) {
@@ -157,7 +161,9 @@ function planLines(
         (remaining < 0 ? metrics.expansion?.shrink ?? 0 : metrics.expansion?.stretch ?? 0);
       const capacity = (remaining < 0 ? shrink : stretch) + expansion;
       const overfull = remaining < 0 && -remaining > capacity + 1e-6;
-      if (!mandatory && !overfull && end !== terminal) surviving.push(previous);
+      const recoverable = endGlue.fixed - minFixed[finalWord]!;
+      if (!mandatory && end !== terminal && -remaining <= capacity + recoverable + 1e-6)
+        surviving.push(previous);
       const ratio = remaining === 0 ? 0 : capacity > 0 ? Math.abs(remaining) / capacity : Infinity;
       const scaledRatio = Math.floor(297 * ratio);
       const badness = end === terminal && remaining >= 0 ? 0

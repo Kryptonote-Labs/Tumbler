@@ -113,6 +113,8 @@ test('fixed horizontal glue uses its local measure and drops out at a line break
   expect(widths[0]).toBe(2);
   expect(widths[1]).toBe(25);
   expect(widths[2]).toBeCloseTo(-96 / 72.27);
+  const kern = { ...simpleMetrics, fixedSpaces: new Map([[11, -5]]) };
+  expect(composeLatexParagraph('abcdefghijk xyz', 10, 0, kern)).toEqual([{ from: 0, to: 15, spaceAdjustment: 0 }]);
   const text = segment.text.slice(0, 7);
   const metrics = { ...simpleMetrics, fixedSpaces: new Map([[spaces[0]!.from, widths[0]!]]) };
   expect(composeLatexParagraph(text, 8, 0, metrics)).toEqual([{ from: 0, to: 7, spaceAdjustment: 0 }]);
