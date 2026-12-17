@@ -287,3 +287,22 @@ test('a paragraph token after an assignment leaves the next group active', () =>
 \end{figure}`);
   expect(Object.fromEntries(latexNumbering(parseLatex(source))!.labels)).toEqual({ inside: '1', outside: '2' });
 });
+
+test('standard chapter counters omit zero before the first chapter unless numbering is explicit', () => {
+  for (const name of ['report', 'book']) {
+    const source = String.raw`\documentclass{${name}}
+\usepackage{amsmath}
+\begin{document}
+\begin{equation}Q=Av\label{eq}\end{equation}
+\begin{figure}\caption{Channel width}\label{fig}\end{figure}
+\begin{table}\caption{Depth}\label{tab}\end{table}
+\chapter{Flow}
+\begin{equation}Q=Av\label{again}\end{equation}
+\end{document}`;
+    const numbers = (tex: string) => Object.fromEntries(latexNumbering(parseLatex(tex))!.labels);
+    const expected = { eq: '1', fig: '1', tab: '1', again: '1.1' };
+    expect(numbers(source)).toEqual(expected);
+    const explicit = source.replace('\\begin{document}', '\\numberwithin{equation}{chapter}\n\\begin{document}');
+    expect(numbers(explicit)).toEqual({ ...expected, eq: '0.1' });
+  }
+});
