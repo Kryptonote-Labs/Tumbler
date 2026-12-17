@@ -91,3 +91,14 @@ test('a cell edit keeps an unexpanded column specification byte for byte', () =>
   expect(setLatexTableCell(source, 0, 0, 'New & old', false))
     .toBe(source.replace(' A &', String.raw` New \& old &`));
 });
+
+test('caption position follows the first figure object and ignores commented graphics', () => {
+  const picture = String.raw`\begin{picture}(20,10)\end{picture}`;
+  const source = String.raw`\begin{figure}
+% \includegraphics{unused.pdf}
+\caption{Above}
+${picture}
+\end{figure}`;
+  expect(readLatexFigure(source)?.captionAbove).toBe(true);
+  expect(readLatexFigure(String.raw`\begin{figure}${picture}\caption{Below}\end{figure}`)?.captionAbove).toBe(false);
+});
