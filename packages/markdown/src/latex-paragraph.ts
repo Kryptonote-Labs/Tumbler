@@ -17,11 +17,21 @@ export function latexBreakPenalty(source: string) {
   return match[1] || !value ? value : -value;
 }
 
+/** Control words consume separating whitespace. Only linebreak and nolinebreak take a strength. */
+export function latexInlineControlEnd(source: string, command: string, after: number) {
+  const strength = command === '\\linebreak' || command === '\\nolinebreak';
+  if (!strength && command !== '\\noindent' && command !== '\\newline' && command !== '\\allowbreak') return;
+  const at = whitespaceEnd(source, after);
+  const option = strength ? groupAt(source, at, '[', ']') : undefined;
+  const end = option?.end ?? at;
+  return source.startsWith('{}', end) ? end + 2 : end;
+}
+
 export type LatexInlineFlow = 'no-indent' | 'line-break';
 
 export function latexInlineFlow(source: string): LatexInlineFlow | undefined {
   if (latexLineBreakSkip(source) !== undefined) return 'line-break';
-  switch (source.trim()) {
+  switch (source.trim().replace(/\s*\{\}$/, '')) {
     case '\\noindent':
       return 'no-indent';
     case '\\\\':

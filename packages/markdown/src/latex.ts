@@ -26,6 +26,7 @@ import { isLatexTitlePage, latexBlockDeclaration, latexMinipageWidth, latexTextE
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexInlineControlEnd } from './latex-paragraph';
 import { latexHorizontalSpace } from './latex-horizontal-space';
 export { latexHorizontalSpace, latexHorizontalWidth } from './latex-horizontal-space';
 import { latexVerticalSpace } from './latex-vertical-space';
@@ -286,7 +287,8 @@ function inline(
         else if (character === '{') end = groupAt(source, position)?.end ?? source.length;
         else if (character === '\\' && !escaped.has(command)) {
           const space = latexVerticalSpace(source, position) ?? latexHorizontalSpace(source, position);
-          if (space) end = space.end;
+          const flowEnd = space?.end ?? latexInlineControlEnd(source, command, end);
+          if (flowEnd !== undefined) end = flowEnd;
           else {
             if (source[end] === '*') end++;
             for (;;) {
@@ -297,8 +299,6 @@ function inline(
             }
           }
         }
-        if (end === position + command.length && /^\\(?:allowbreak|(?:no)?linebreak)$/.test(command))
-          end = whitespaceEnd(source, end);
         const raw = source.slice(position, end);
         nodes.push(
           schema.nodes.latex_inline!.create(

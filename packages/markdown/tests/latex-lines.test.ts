@@ -117,3 +117,13 @@ test('fixed horizontal glue uses its local measure and drops out at a line break
   expect(composeLatexParagraph(text, 8, 0, metrics)).toEqual([{ from: 0, to: 7, spaceAdjustment: 0 }]);
   expect(composeLatexParagraph(text, 7, 0, metrics).map(line => text.slice(line.from, line.to))).toEqual(['abc', 'def']);
 });
+
+test('inline control words consume separators without swallowing bracketed prose', () => {
+  const source = String.raw`\noindent [A] First\newline
+   [B] Second\linebreak[1] [C] Third\allowbreak{}[D]`;
+  const doc = parseLatex(source);
+  const paragraph = latexParagraphText(doc.firstChild!)!;
+  expect(paragraph.noIndent).toBe(true);
+  expect(paragraph.segments.map(part => part.text)).toEqual(['[A] First', '[B] Second [C] Third[D]']);
+  expect(serializeLatex(doc)).toBe(source);
+});
