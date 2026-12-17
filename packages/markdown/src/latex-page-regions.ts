@@ -90,6 +90,7 @@ export function paginateLatexRegions(blocks: LatexRegionBlock[], portrait: Latex
       paper.columns,
       pageOffset ? 0 : firstSpanHeight,
       nextFolio,
+      paper.flushBottom,
     );
     nextFolio = plan.nextFolio;
     breaks.push(...plan.breaks);

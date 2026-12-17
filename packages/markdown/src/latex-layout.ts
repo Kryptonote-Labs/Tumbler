@@ -1,3 +1,4 @@
+import { paragraphCut } from './latex-page-cost';
 import { latexFloatQueue } from './latex-float-queue';
 import { latexLineSpacing } from './latex-format';
 import type { LatexBlockFlow, LatexBreak } from './latex-flow';
@@ -30,6 +31,8 @@ export type LatexPageLayout = {
   paragraphIndent: number;
   paragraphSpacing: number;
   paragraphShrink: number;
+  paragraphStretch?: number;
+  flushBottom?: boolean;
   numbered: boolean;
   twoSided?: true;
   columns: 1 | 2;
@@ -130,7 +133,9 @@ function packageOptions(source: string, position: number, name: string) {
 }
 
 function paragraphLengths(source: string, quad: number, xHeight: number, defaultIndent: number, leading: number, defaultSkip = 0) {
-  const lengths = { parindent: defaultIndent, parskip: defaultSkip, shrink: 0 };
+  const lengths = { parindent: defaultIndent, parskip: defaultSkip, shrink: 0, stretch: texPoint };
+  const stretchOf = (value: string | undefined) =>
+    length(/\bplus\s+(.+)$/.exec(value?.trim() ?? '')?.[1], quad, leading, xHeight) ?? 0;
   const shrinkOf = (value: string | undefined) =>
     length(/\bminus\s+(.+)$/.exec(value?.trim() ?? '')?.[1], quad, leading, xHeight) ?? 0;
   // Apply literal TeX registers, LaTeX length commands and the parskip package in source order.
@@ -156,6 +161,7 @@ function paragraphLengths(source: string, quad: number, xHeight: number, default
       );
       lengths.parskip = length(options.get('skip'), quad, leading, xHeight) ?? leading / 2;
       lengths.shrink = shrinkOf(options.get('skip'));
+      lengths.stretch = options.has('skip') ? stretchOf(options.get('skip')) : 2 * texPoint;
       lengths.parindent = options.has('indent')
         ? (length(options.get('indent'), quad, leading, xHeight) ?? quad)
         : 0;
@@ -169,11 +175,18 @@ function paragraphLengths(source: string, quad: number, xHeight: number, default
     const [, operation, grouped, bare, argument, register, literal] = assignment;
     const name = grouped ?? bare ?? register;
     if (name !== 'parindent' && name !== 'parskip') continue;
-    const value = length(argument ?? literal, quad, leading, xHeight);
+    const suffix = literal && name === 'parskip'
+      ? /^(?:\s+(?:plus|minus)\s+[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:in|cm|mm|pt|bp|pc|sp|dd|cc|em|ex)\b){1,2}/.exec(source.slice(position))?.[0]
+      : undefined;
+    const specification = argument ?? literal + (suffix ?? '');
+    if (suffix) position += suffix.length;
+    const value = length(specification, quad, leading, xHeight);
     if (value === undefined) continue;
     lengths[name] = operation === 'addtolength' ? lengths[name] + value : value;
     if (name === 'parskip') {
-      const shrink = shrinkOf(argument ?? literal);
+      const stretch = stretchOf(specification);
+      lengths.stretch = operation === 'addtolength' ? lengths.stretch + stretch : stretch;
+      const shrink = shrinkOf(specification);
       lengths.shrink = operation === 'addtolength' ? lengths.shrink + shrink : shrink;
     }
   }
@@ -349,6 +362,11 @@ function resolvePageLayout(
       if (register?.value === '\\columnsep') columnGap = argument(prefix, register.end)?.value;
     }
   }
+  let flushBottom = twoColumns || twoSided;
+  for (const command of latexCommands(source)) {
+    if (command.name === 'flushbottom' || command.name === 'raggedbottom')
+      flushBottom = command.name === 'flushbottom';
+  }
   const layout: LatexPageLayout = {
     width,
     height,
@@ -365,6 +383,8 @@ function resolvePageLayout(
     footerBaseline: height - bottom + footSkip,
     paragraphIndent: region?.current.paragraphIndent ?? paragraphs.parindent,
     paragraphSpacing: region?.current.paragraphSpacing ?? paragraphs.parskip,
+    paragraphStretch: region?.current.paragraphStretch ?? Math.max(0, paragraphs.stretch),
+    flushBottom,
     paragraphShrink: region?.current.paragraphShrink ?? Math.max(0, paragraphs.shrink),
     columns: twoColumns ? 2 : 1,
     columnGap: length(columnGap, quad, leading) ?? region?.initial.columnGap ?? 10 * texPoint,
@@ -397,6 +417,10 @@ export type PageLine = {
   /** Descender depth or trailing glue that can extend beyond TeX's page goal. */
   depth?: number;
   /** Glue before the line can shrink with it. Glue after it belongs to the next line on this page. */
+  penaltyBefore?: number;
+  stretchBefore?: number;
+  stretchAfter?: number;
+  gluePosition?: number;
   shrinkBefore?: number;
   shrinkAfter?: number;
   /** Infinite glue appended with this line, keyed by its editable source node. */
@@ -440,6 +464,7 @@ export function paginateLatex(
   columns = 1,
   firstSpanHeight = 0,
   initialFolio = 1,
+  flushBottom = false,
 ) {
   const breaks: PageBreak[] = [];
   const breakSlots: number[] = [];
@@ -449,7 +474,7 @@ export function paginateLatex(
   const footHeights: number[] = [0];
   const { waiting: deferred, placed: wideFloats, tops: floatSpans, bottoms: bottomSpans, place: placeFloats } =
     latexFloatQueue(bodyHeight, texPoint);
-  type Glue = { position: number; edge: 'before' | 'after'; size: number };
+  type Glue = { position: number; edge: 'before' | 'after'; size: number; stretch: number };
   const shrinkages = new Map<number, { before: number; after: number }>();
   const stretches = new Map<number, number>();
   const discardedSpaces = new Set<number>();
@@ -457,7 +482,7 @@ export function paginateLatex(
   let fills: NonNullable<PageLine['fills']>[number][] = [];
   let glues: Glue[] = [];
   let trailing: Glue | undefined;
-  let shrink = 0;
+  let shrink = 0, stretch = 0;
   let lastBottom = 0;
   let start = 0;
   let pages = 1;
@@ -485,25 +510,36 @@ export function paginateLatex(
     if (trailing) {
       glues.push(trailing);
       shrink += trailing.size;
+      stretch += trailing.stretch;
     }
     const size = before(line);
-    if (size > 0) {
-      glues.push({ position: line.position, edge: 'before', size });
+    const extra = line.top > start ? line.stretchBefore ?? 0 : 0;
+    const position = line.gluePosition ?? line.position;
+    if (size > 0 || extra > 0) {
+      glues.push({ position, edge: 'before', size, stretch: extra });
+      stretch += extra;
       shrink += size;
     }
-    trailing = line.shrinkAfter ? { position: line.position, edge: 'after', size: line.shrinkAfter } : undefined;
+    trailing = line.shrinkAfter || line.stretchAfter
+      ? { position, edge: 'after', size: line.shrinkAfter ?? 0, stretch: line.stretchAfter ?? 0 }
+      : undefined;
     if (line.fills) fills.push(...line.fills);
     lastBottom = line.bottom - (line.depth ?? 0);
     notes = room(line);
     for (const _ of line.notes ?? []) footnotes.push(pages - 1);
     footHeights[pages - 1] = notes;
   }
-  function settle() {
+  function settle(justify = false) {
     const span = currentSpan();
-    const reduction = Math.min(shrink, Math.max(0, lastBottom - start + notes + span - bodyHeight));
-    if (reduction > 0) {
-      const ratio = reduction / shrink;
-      for (const { position, edge, size } of glues) {
+    const excess = lastBottom - start + notes + span - bodyHeight;
+    const distribute = justify && flushBottom && stretch > 0 && !fills.length;
+    const reduction = Math.min(shrink, distribute ? excess : Math.max(0, excess));
+    if (reduction !== 0) {
+      const ratio = reduction / (reduction > 0 ? shrink : stretch);
+      for (const glue of glues) {
+        const { position, edge } = glue;
+        const size = reduction > 0 ? glue.size : glue.stretch;
+        if (!size) continue;
         const adjustment = shrinkages.get(position) ?? { before: 0, after: 0 };
         adjustment[edge] += size * ratio;
         shrinkages.set(position, adjustment);
@@ -511,7 +547,7 @@ export function paginateLatex(
     }
     glues = [];
     trailing = undefined;
-    shrink = 0;
+    shrink = stretch = 0;
     const remaining = Math.max(0, bodyHeight - (lastBottom - start + notes + span));
     const shares = remaining > 0 ? latexFillShares(fills) : [];
     for (const [index, share] of shares.entries())
@@ -519,7 +555,7 @@ export function paginateLatex(
     fills = [];
     return shares.some(Boolean) ? -remaining : reduction;
   }
-  function advance(line: PageLine, boundary: LatexBreak = 'column') {
+  function advance(line: PageLine, boundary: LatexBreak = 'column', justify = false) {
     // The next page has the same body capacity, even after a short previous page.
     const stride = bodyHeight + spacing;
     const distance = line.top - start;
@@ -538,7 +574,7 @@ export function paginateLatex(
     if (sheetOf(next) !== sheetOf(pages - 1)) restartOnNextSheet = false;
     const advanceBy = next - (pages - 1);
     const previousSpan = columns === 1 ? floatSpans.get(sheetOf(pages - 1)) ?? 0 : 0;
-    const adjustment = settle();
+    const adjustment = settle(justify);
     if (sheetOf(next) > sheetOf(pages - 1)) placeFloats(sheetOf(next), 0);
     const span = columns === 1 ? floatSpans.get(sheetOf(next)) ?? 0 : 0;
     breakSlots.push(next);
@@ -558,7 +594,8 @@ export function paginateLatex(
   function withoutDiscardedSpace<T extends PageLine>(line: T): T {
     return { ...line, top: line.top - discardedHeight, bottom: line.bottom - discardedHeight };
   }
-  for (const measured of blocks) {
+  for (let index = 0; index < blocks.length; index++) {
+    const measured = blocks[index]!;
     const block = discardedHeight ? withoutDiscardedSpace(measured) : measured;
     const flow = block.flow ?? (
       block.forcePage || block.force
@@ -615,6 +652,44 @@ export function paginateLatex(
       const lines = block.split?.();
       return discardedHeight ? lines?.map(withoutDiscardedSpace) : lines;
     };
+    // Consider consecutive prose together. Avoid reading line boxes at all
+    // when even the uncompressed paragraphs and their notes fit on this page.
+    if (block.penaltyBefore !== undefined && !block.flow) {
+      const run = [block];
+      while (index + 1 < blocks.length) {
+        const next = blocks[index + 1]!;
+        if (next.flow || next.penaltyBefore === undefined) break;
+        run.push(discardedHeight ? withoutDiscardedSpace(next) : next);
+        index++;
+      }
+      const last = run.at(-1)!;
+      const noteSizes = run.flatMap(item => item.notes ?? []);
+      if (!run.some(item => item.forceFragments) && fits({ ...last, notes: noteSizes }, false)) {
+        for (const paragraph of run) place(paragraph);
+        occupied = true;
+        continue;
+      }
+      const lines = run.flatMap(item => {
+        const parts = item.split?.();
+        if (!parts?.length) return [item];
+        return discardedHeight ? parts.map(withoutDiscardedSpace) : parts;
+      });
+      let from = 0;
+      while (from < lines.length) {
+        const cut = paragraphCut(lines, from, {
+          goal: start + bodyHeight - currentSpan(), bottom: lastBottom, occupied, notes, noteGap,
+          stretch: fills.length ? Infinity : stretch, shrink,
+          afterStretch: trailing?.stretch ?? 0, afterShrink: trailing?.size ?? 0,
+        });
+        for (; from < cut; from++) {
+          place(lines[from]!);
+          occupied = true;
+        }
+        const next = lines[from];
+        if (next) advance(next, next.before, !next.before);
+      }
+      continue;
+    }
     const internal = block.forceFragments ? split() : undefined;
     const forced = internal?.some(line => line.before);
     if (!forced && (fits(block, !block.preferFragments && !block.keepHeadingWithNext) || (!occupied && !block.split))) {
@@ -624,7 +699,7 @@ export function paginateLatex(
     }
     const lines = internal ?? split() ?? [];
     if (lines.length < 2) {
-      if (occupied) advance(block);
+      if (occupied) advance(block, undefined, true);
       occupied = true;
       place(block);
       continue;
@@ -633,7 +708,7 @@ export function paginateLatex(
       const next = lines[index + 1];
       const orphans = !block.preferFragments && index === 0 && next && !fits({ ...next, notes: [...(line.notes ?? []), ...(next.notes ?? [])] });
       if (occupied && (line.before || !fits(line, !block.preferFragments || index === 0) || orphans))
-        advance(line, line.before);
+        advance(line, line.before, !line.before);
       occupied = true;
       place(line);
     }
