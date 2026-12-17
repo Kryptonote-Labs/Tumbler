@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
   interpretLatexTitlePage,
+  interpretLatexComposedPage,
   latexPageLayout,
   type LatexTitleItem,
   type LatexTitleRun,
@@ -107,4 +108,14 @@ test('a class title page is set where pdfTeX sets it, with fields in their print
 test('a title page with TeX the interpreter does not model is left to the compiler', () => {
   const source = report.replace('Division of Applied Theory', '\\hfill Division of Applied Theory');
   expect(interpretLatexTitlePage(source, latexPageLayout(source), fields)).toBeUndefined();
+});
+
+test('underlining a title group preserves nested formatting and editable source ranges', () => {
+  const prefix = String.raw`\documentclass[11pt]{article}`;
+  const source = String.raw`\begin{titlepage}\centering\underline{trial} measurements\\[4pt]\normalsize \underline{\textbf{station}}\end{titlepage}`;
+  const page = interpretLatexComposedPage(prefix, latexPageLayout(prefix), source);
+  const runs = page?.items.flatMap(item => item.kind === 'line' ? item.runs : []);
+  expect(runs?.map(({ style, source: range }) => [
+    range && source.slice(range.from, range.to), !!style.underline, style.bold,
+  ])).toEqual([['trial', true, false], [' measurements', false, false], ['station', true, true]]);
 });

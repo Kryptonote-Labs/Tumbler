@@ -8,6 +8,7 @@ export type LatexTitleStyle = Readonly<{
   bold: boolean;
   italic: boolean;
   smallCaps: boolean;
+  underline?: true;
 }>;
 
 /**
