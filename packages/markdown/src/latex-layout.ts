@@ -456,19 +456,21 @@ function strongerBreak(left: LatexBreak | undefined, right: LatexBreak | undefin
 
 /**
  * Place spacers into the continuous editor while keeping page breaks out of document history.
- * Footnotes go on the page of their mark, in order, after a separator of `noteGap`. `footnotes`
+ * Footnotes go on the page of their mark, in order, after one fixed or flexible separator. `footnotes`
  * lists the page index for each footnote and `footHeights` the room the notes use on each page.
  */
 export function paginateLatex(
   blocks: PageBlock[],
   bodyHeight: number,
   spacing: number,
-  noteGap = 0,
+  separator: number | { gap: number; shrink: number } = 0,
   columns = 1,
   firstSpanHeight = 0,
   initialFolio = 1,
   flushBottom = false,
 ) {
+  const { gap: noteGap, shrink: noteShrink } = typeof separator === 'number'
+    ? { gap: separator, shrink: 0 } : separator;
   const breaks: PageBreak[] = [];
   const breakSlots: number[] = [];
   const folioLeadIns = new Set<number>();
@@ -509,8 +511,9 @@ export function paginateLatex(
     (floatSpans.get(sheetOf(pages - 1)) ?? (pages > 1 && pages <= columns ? firstSpanHeight : 0));
   const before = (line: PageLine) => line.top > start ? line.shrinkBefore ?? 0 : 0;
   const fits = (line: PageBlock, elastic = true) => {
-    const availableShrink = elastic ? shrink + (trailing?.size ?? 0) + before(line) : 0;
-    return line.bottom - (line.depth ?? 0) - start - availableShrink + room(line, line.reserveNotes) + (line.reserveAfter ?? 0) <= bodyHeight - currentSpan();
+    const foot = room(line, line.reserveNotes);
+    const availableShrink = elastic ? shrink + (trailing?.size ?? 0) + before(line) + (foot ? noteShrink : 0) : 0;
+    return line.bottom - (line.depth ?? 0) - start - availableShrink + foot + (line.reserveAfter ?? 0) <= bodyHeight - currentSpan();
   };
 
   function place(line: PageLine, flow?: LatexBlockFlow) {
@@ -541,7 +544,12 @@ export function paginateLatex(
     const span = currentSpan();
     const excess = lastBottom - start + notes + span - bodyHeight;
     const distribute = justify && flushBottom && stretch > 0 && !fills.length;
-    const reduction = Math.min(shrink, distribute ? excess : Math.max(0, excess));
+    // The note block is bottom-anchored. Its share closes the gap automatically.
+    // Only the body's share moves subsequent lines and changes the page spacer.
+    const capacity = shrink + (notes ? noteShrink : 0);
+    const reduction = excess > 0 && capacity > 0
+      ? shrink * Math.min(1, excess / capacity)
+      : distribute ? Math.min(0, excess) : 0;
     if (reduction !== 0) {
       const ratio = reduction / (reduction > 0 ? shrink : stretch);
       for (const glue of glues) {
@@ -687,7 +695,7 @@ export function paginateLatex(
       let from = 0;
       while (from < lines.length) {
         const cut = paragraphCut(lines, from, {
-          goal: start + bodyHeight - currentSpan(), bottom: lastBottom, occupied, notes, noteGap,
+          goal: start + bodyHeight - currentSpan(), bottom: lastBottom, occupied, notes, noteGap, noteShrink,
           stretch: fills.length ? Infinity : stretch, shrink,
           afterStretch: trailing?.stretch ?? 0, afterShrink: trailing?.size ?? 0,
         });
