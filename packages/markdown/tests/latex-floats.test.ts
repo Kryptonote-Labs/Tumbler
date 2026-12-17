@@ -5,6 +5,7 @@ import {
   insertLatexTableColumn,
   insertLatexTableRow,
   latexFigureSource,
+  latexTableCellSource,
   readLatexFigure,
   readLatexTabular,
   setLatexCaption,
@@ -90,4 +91,15 @@ test('a cell edit keeps an unexpanded column specification byte for byte', () =>
   const source = String.raw`\begin{tabular}{*{2}{ l }} A & B \\ \end{tabular}`;
   expect(setLatexTableCell(source, 0, 0, 'New & old', false))
     .toBe(source.replace(' A &', String.raw` New \& old &`));
+});
+
+test('editing formatted span content preserves the structural command exactly once', () => {
+  for (const wrapper of [String.raw`\multicolumn{2}{|c|}`, String.raw`\multirow[t]{2}{*}[1pt]`]) {
+    const source = String.raw`\begin{tabular}{cc}${wrapper}{\textbf{A}} \\ & B \end{tabular}`;
+    const cell = readLatexTabular(source)!.rows[0]!.cells[0]!;
+    const tex = latexTableCellSource(cell);
+    expect(tex).toBe(String.raw`\textbf{A}`);
+    expect(setLatexTableCell(source, 0, 0, tex.replace('A', 'Z'), true))
+      .toBe(source.replace('{A}', '{Z}'));
+  }
 });
