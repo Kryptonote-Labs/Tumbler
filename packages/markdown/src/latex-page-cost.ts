@@ -13,6 +13,7 @@ export function pageCost(remaining: number, stretch: number, shrink: number, pen
 }
 
 type PageState = {
+  final: boolean;
   goal: number;
   bottom: number;
   occupied: boolean;
@@ -51,5 +52,11 @@ export function paragraphCut(lines: PageLine[], from: number, state: PageState) 
     if (bottom + (line.reserveAfter ?? 0) + notes - shrink > state.goal && occupied)
       return Number.isFinite(cost) ? best : i;
   }
+  // At end of input TeX appends vertical glue after the final line.
+  // Its depth then enters the page total. If that overfills the page,
+  // compare the last baseline break with the earlier legal candidates.
+  const last = lines.at(-1)!;
+  if (state.final && last.bottom + notes - shrink > state.goal &&
+      cost < pageCost(state.goal - bottom - notes, stretch, shrink, 0)) return best;
   return lines.length;
 }
