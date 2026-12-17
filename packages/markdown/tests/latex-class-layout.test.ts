@@ -177,3 +177,18 @@ test('article title baselines follow the class author strut and the body after t
     expect((descent + title.paragraphAfter + ascent) / pt).toBeCloseTo(body, 2);
   }
 });
+
+test('standard title pages reserve the two null boxes around the centered fields', () => {
+  const pt = 96 / 72.27;
+  // Baselines and remaining height before stretch, from the 11pt report class.
+  const layout = latexPageLayout(String.raw`\documentclass[11pt]{report}`, { defaultPaper: 'a4paper' });
+  const { titlePage: page } = layout.typography!;
+  const ascent = page.text.leading / 2 + 0.4 * page.text.size;
+  const depth = page.author.leading / 2 - 0.4 * page.author.size;
+  expect((page.before + ascent) / pt).toBeCloseTo(93, 2);
+  expect((page.text.leading - ascent + page.authorGap + page.author.leading - depth) / pt)
+    .toBeCloseTo(46.85, 2);
+  expect((page.author.leading + page.dateGap) / pt).toBeCloseTo(30.425, 2);
+  expect((depth + page.after) / pt).toBeCloseTo(25.6, 2);
+  expect((depth + page.emptyDateAfter) / pt).toBeCloseTo(30.025, 2);
+});
