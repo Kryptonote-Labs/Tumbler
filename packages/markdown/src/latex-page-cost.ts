@@ -18,6 +18,7 @@ type PageState = {
   occupied: boolean;
   notes: number;
   noteGap: number;
+  noteShrink: number;
   stretch: number;
   shrink: number;
   afterStretch: number;
@@ -33,7 +34,7 @@ export function paragraphCut(lines: PageLine[], from: number, state: PageState) 
     const occupied = i > from || state.occupied;
     if (occupied) {
       if (line.before || (line.penaltyBefore ?? 0) <= -10000) return i;
-      const candidate = pageCost(state.goal - bottom - notes, stretch, shrink, line.penaltyBefore ?? 0);
+      const candidate = pageCost(state.goal - bottom - notes, stretch, shrink + (notes ? state.noteShrink : 0), line.penaltyBefore ?? 0);
       if (candidate <= cost && Number.isFinite(candidate)) {
         best = i;
         cost = candidate;
@@ -48,7 +49,7 @@ export function paragraphCut(lines: PageLine[], from: number, state: PageState) 
       for (const height of line.notes) notes += height;
     }
     bottom = line.bottom - (line.depth ?? 0);
-    if (bottom + (line.reserveAfter ?? 0) + notes - shrink > state.goal && occupied)
+    if (bottom + (line.reserveAfter ?? 0) + notes - shrink - (notes ? state.noteShrink : 0) > state.goal && occupied)
       return Number.isFinite(cost) ? best : i;
   }
   return lines.length;
