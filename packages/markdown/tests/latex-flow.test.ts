@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
   latexFlow,
+  latexEnvironmentName,
   latexNumbering,
   latexPageNumbers,
   paginateLatex,
@@ -252,4 +253,20 @@ test('section depth follows the active preamble and begin-document hook', () => 
   expect(latexNumbering(parseLatex(source))?.headings.size).toBe(1);
   const hook = String.raw`\AtBeginDocument{\setcounter{secnumdepth}{0}}`;
   expect(latexNumbering(parseLatex(hook + '\n' + source))?.headings.size).toBe(0);
+});
+
+test('only starred figures and tables span both columns and leave the text stream', () => {
+  const wide = (columns: string) => {
+    const doc = parseLatex(String.raw`\documentclass[${columns}]{article}
+\begin{document}
+\begin{table*}[htbp]\begin{tabular}{l}A\end{tabular}\end{table*}
+\begin{figure*}\rule{1cm}{1cm}\end{figure*}
+\begin{table}\begin{tabular}{l}B\end{tabular}\end{table}
+\end{document}`);
+    return [...latexFlow(doc)].flatMap(([position, rule]) =>
+      rule.kind === 'content' && rule.wideFloat ? [latexEnvironmentName(String(doc.nodeAt(position)?.attrs.source))] : [],
+    );
+  };
+  expect(wide('twocolumn')).toEqual(['table*', 'figure*']);
+  expect(wide('onecolumn')).toEqual([]);
 });
