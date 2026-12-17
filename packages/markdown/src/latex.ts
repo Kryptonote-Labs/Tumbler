@@ -297,8 +297,8 @@ function inline(
           }
         }
         if (command === '\\quad' || command === '\\qquad') end = whitespaceEnd(source, end);
-        // A source newline after an authored line break does not indent the next line.
-        if (command === '\\\\' && latexInlineFlow(source.slice(position, end)) === 'line-break')
+        // Verse uses \@centercr, which consumes whitespace following the optional skip.
+        if (context.verse && command === '\\\\' && latexInlineFlow(source.slice(position, end)) === 'line-break')
           end = whitespaceEnd(source, end);
         const raw = source.slice(position, end);
         nodes.push(
@@ -449,6 +449,7 @@ type SourceContext = {
   composedPages: boolean;
   twoColumns: boolean;
   boxed?: true;
+  verse?: boolean;
   colours: ReturnType<typeof readLatexColours>;
   theorems: ReturnType<typeof readLatexTheorems>;
   titled: ReturnType<typeof readLatexTitledEnvironments>;
@@ -608,7 +609,9 @@ function environmentBlock(source: string, position: number, before: string, cont
   if ((textEnvironments.has(name) || context.titled.has(name)) && depth < 64) {
     const entry = name === 'abstract' ? readLatexContentsEntry(source, whitespaceEnd(source, from)) : undefined;
     const bodyStart = entry?.list === 'toc' && entry.end <= to ? entry.end : from;
-    const quote = blocks(source.slice(bodyStart, to), { ...context, colours: new Map(context.colours) }, depth + 1);
+    const quote = blocks(source.slice(bodyStart, to), {
+      ...context, verse: name === 'verse', colours: new Map(context.colours),
+    }, depth + 1);
     if (!quote.nodes.length) quote.nodes.push(schema.nodes.paragraph!.create({ before: '' }));
     return {
       node: schema.nodes[name === 'landscape' ? 'latex_landscape' : 'blockquote']!.create(
