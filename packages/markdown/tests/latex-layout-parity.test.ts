@@ -207,3 +207,14 @@ Text.
   expect(offsets('t!')).toEqual([[0, 0]]);
   expect(offsets('t')).toEqual([[1, 0]]);
 });
+
+test('the final depth can exhaust shrink and leave an earlier break cheaper', () => {
+  const plan = (depth: number, stretch: number) => paginateLatex([
+    {position: 0, top: 0, bottom: 20, penaltyBefore: 0, stretchAfter: stretch},
+    {position: 1, top: 20, bottom: 80, penaltyBefore: 0, shrinkBefore: 5},
+    {position: 2, top: 80, bottom: 105 + depth, penaltyBefore: 0, depth},
+  ], 100, 20);
+  expect(plan(0, 30).pages).toBe(1);
+  expect(plan(2, 30).breaks.map(item => item.position)).toEqual([2]);
+  expect(plan(2, 1).pages).toBe(1);
+});

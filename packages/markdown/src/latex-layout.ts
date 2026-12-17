@@ -681,8 +681,9 @@ export function paginateLatex(
         index++;
       }
       const last = run.at(-1)!;
+      const final = index === blocks.length - 1;
       const noteSizes = run.flatMap(item => item.notes ?? []);
-      if (!run.some(item => item.forceFragments) && fits({ ...last, notes: noteSizes }, false)) {
+      if (!run.some(item => item.forceFragments) && fits({ ...last, ...(final && { depth: 0 }), notes: noteSizes }, false)) {
         for (const paragraph of run) place(paragraph);
         occupied = true;
         continue;
@@ -695,7 +696,7 @@ export function paginateLatex(
       let from = 0;
       while (from < lines.length) {
         const cut = paragraphCut(lines, from, {
-          goal: start + bodyHeight - currentSpan(), bottom: lastBottom, occupied, notes, noteGap, noteShrink,
+          final, goal: start + bodyHeight - currentSpan(), bottom: lastBottom, occupied, notes, noteGap, noteShrink,
           stretch: fills.length ? Infinity : stretch, shrink,
           afterStretch: trailing?.stretch ?? 0, afterShrink: trailing?.size ?? 0,
         });
