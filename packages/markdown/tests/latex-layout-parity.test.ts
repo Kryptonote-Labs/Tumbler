@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  latexPageLayout,
   latexFloatPlacement,
   latexListOptions,
   latexMathMacros,
@@ -160,4 +161,28 @@ test('a late top float waits for the next text page and a page-only float waits 
   ],120,20);
   expect(result.wideFloats.map(f => [f.sheet, f.offset])).toEqual([[1,0],[2,47.5]]);
   expect(result.pages).toBe(3);
+});
+
+test('a lower-cost paragraph boundary wins over stranding the final line and moves its note', () => {
+  const lines = [
+    {position: 0, top: 0, bottom: 65, penaltyBefore: 0, stretchAfter: 20},
+    {position: 1, top: 65, bottom: 84, penaltyBefore: 0, stretchAfter: 10},
+    {position: 2, top: 84, bottom: 97, penaltyBefore: 0, notes:[2]},
+    {position: 3, top: 97, bottom: 112, penaltyBefore: 150},
+  ];
+  const plan = paginateLatex(lines, 100, 20, 0, 1, 0, 1, true);
+  expect(plan.breaks).toEqual([{position:2,height:20}]);
+  expect(plan.footnotes).toEqual([1]);
+  expect(plan.shrinkages.get(0)?.after).toBeCloseTo(-16);
+  expect(plan.shrinkages.has(1)).toBe(false);
+});
+
+test('literal and additive paragraph glue keep independent stretch and shrink', () => {
+  const layout = latexPageLayout(String.raw`\documentclass{article}
+\parskip=3pt plus 4pt minus 1pt
+\addtolength{\parskip}{1pt plus 2pt}
+\flushbottom`);
+  expect(layout.paragraphStretch).toBeCloseTo(6 * 96 / 72.27);
+  expect(layout.paragraphShrink).toBeCloseTo(96 / 72.27);
+  expect(layout.flushBottom).toBe(true);
 });
