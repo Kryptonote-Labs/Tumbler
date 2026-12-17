@@ -1,3 +1,4 @@
+import { latexEquationEnvironment } from './latex-equation-environment';
 import { latexHeadings } from './latex-headings';
 import { latexBaseClass } from './latex-class';
 import { isLatexHeading } from './latex-spec';
@@ -39,7 +40,6 @@ const rawCounters =
 
 const floatEnvironment = /^\\begin\s*\{(figure|table|longtable)\*?\}/;
 const subfloats = /\\begin\s*\{(subfigure|subtable)\}[\s\S]*?\\end\s*\{\1\}/g;
-const numberedEquation = /^\\begin\s*\{(equation|align|gather)\}$/;
 const alph = (value: number) => (value > 0 && value <= 26 ? String.fromCharCode(64 + value) : '?');
 
 function numberingCommands(source: string) {
@@ -325,8 +325,8 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     if (type === 'latex_display_math') {
       const open = String(node.attrs.open ?? '');
       const source = String(node.attrs.source);
-      const environment = numberedEquation.exec(open)?.[1];
-      const rows = environment === 'equation' ? [source] : latexEquationRows(source);
+      const environment = latexEquationEnvironment(open);
+      const rows = environment?.perRow ? latexEquationRows(source) : [source];
       const numbers = rows.map((row) => {
         const commands = [...numberingCommands(row)];
         const tag = commands.find(({ name }) => name === 'tag');
@@ -335,11 +335,11 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
           const printed = argument(row, at + Number(row[at] === '*'));
           if (printed) return printed.value;
         }
-        if (!environment || commands.some(({ name }) => name === 'nonumber' || name === 'notag')) return null;
+        if (!environment?.numbered || commands.some(({ name }) => name === 'nonumber' || name === 'notag')) return null;
         equation++;
         return equationParent ? value(equationParent) + '.' + equation : String(equation);
       });
-      if (environment || numbers.some((number) => number !== null))
+      if (environment?.numbered || numbers.some((number) => number !== null))
         result.equations.set(position, numbers);
       rows.forEach((row, index) => {
         const number = numbers[index];

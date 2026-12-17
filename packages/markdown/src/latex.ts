@@ -1,3 +1,4 @@
+import { latexEquationEnvironment } from './latex-equation-environment';
 export { composeLatexPage, latexThesis, thesisTitle } from './latex-thesis';
 import { latexHeadingLevel, latexHeadings } from './latex-headings';
 export { createLatexHeading, latexHeadings, setLatexHeadingLevel, type LatexHeadingCommand } from './latex-headings';
@@ -166,14 +167,7 @@ export type { LatexTabular } from './latex-tables';
 
 export const blankLatex =
   '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage[a4paper,margin=1in]{geometry}\n\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.5\\baselineskip plus 2pt}\n\n\\begin{document}\n\n\\end{document}\n';
-const displayEnvironments = new Set([
-  'equation',
-  'equation*',
-  'align',
-  'align*',
-  'gather',
-  'gather*',
-]);
+export { latexEquationEnvironment };
 const textEnvironments = new Set(['quote', 'quotation', 'abstract', 'landscape']);
 const escaped = new Map([
   ['\\%', '%'],
@@ -527,7 +521,7 @@ function environmentBlock(source: string, position: number, before: string, cont
   const content = source.slice(from, to);
   const open = source.slice(position, from);
   const close = source.slice(to, end);
-  if (displayEnvironments.has(name))
+  if (latexEquationEnvironment(open))
     return {
       node: schema.nodes.latex_display_math!.create({ before, open, close, source: content }),
       end,
