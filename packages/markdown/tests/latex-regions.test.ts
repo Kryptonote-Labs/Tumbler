@@ -109,3 +109,17 @@ test('a TikZ automaton retains its named states and transition directions', () =
     ['unlocked', 'push', 'locked'],
   ]);
 });
+
+test('footnotes use the class size and share one insertion gap per column', () => {
+  const pt = 96 / 72.27;
+  for (const [points, size, leading, gap] of [[10, 8, 9.5, 9], [11, 9, 11, 10], [12, 10, 12, 10.8]] as const) {
+    const paper = latexPageLayout(`\\documentclass[${points}pt]{article}`);
+    const note = paper.typography!.footnote;
+    expect(note.size).toBeCloseTo(size * pt);
+    expect(note.leading).toBeCloseTo(leading * pt);
+    const plan = paginateLatexRegions([
+      { position: 1, top: 0, bottom: 100, notes: [note.leading, note.leading] },
+    ], paper);
+    expect(plan.footHeights[0]).toBeCloseTo((gap + 2 * leading) * pt);
+  }
+});
