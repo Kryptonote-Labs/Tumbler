@@ -164,3 +164,16 @@ test('PGFPlots reserves room for labels before sizing the axis', () => {
     expect(firstMark?.y).toBeCloseTo(frame.y + frame.height * 11 / 12, 5);
   }
 });
+
+test('article title baselines follow the class author strut and the body after the date', () => {
+  const pt = 96 / 72.27;
+  // Baseline distances in the standard classes from pdfLaTeX with a one-line author and date.
+  for (const [size, date, body] of [[10, 23.533, 37], [11, 24.55, 42.025], [12, 28.15, 45.125]] as const) {
+    const layout = latexPageLayout(String.raw`\documentclass[${size}pt]{article}`, { defaultPaper: 'a4paper' });
+    const { inlineTitle: title, text } = layout.typography!;
+    const descent = title.author.leading / 2 - 0.4 * title.author.size;
+    const ascent = text.leading / 2 + 0.4 * text.size;
+    expect((title.author.leading + title.dateGap) / pt).toBeCloseTo(date, 2);
+    expect((descent + title.paragraphAfter + ascent) / pt).toBeCloseTo(body, 2);
+  }
+});

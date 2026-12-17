@@ -261,9 +261,7 @@ function resolvePageLayout(
   const twoColumns = columnMode ? (columnMode[0] === 'twocolumn') === (columnMode[1] === 'true') : classColumns;
   const textPoints = fontSize;
   const typography = latexTypography(textPoints, source, twoColumns);
-  const { size: font, leading } = typography.text;
-  // Standard Computer Modern classes set lengths using the font's quad.
-  const quad = fontSize === 11 ? 10.95003 * texPoint : font * (fontSize >= 12 ? 11.74988 / 12 : 1);
+  const { size: font, leading, quad } = typography.text;
   const letter = documentClass === 'letter';
   const defaultIndent = classColumns
     ? quad

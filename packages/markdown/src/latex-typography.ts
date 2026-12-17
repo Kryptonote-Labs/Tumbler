@@ -12,7 +12,7 @@ type TextSize = Readonly<{ size: number; leading: number }>;
 type SectionSize = TextSize & { before: number; after: number };
 
 export type LatexTypography = Readonly<{
-  text: TextSize;
+  text: TextSize & { quad: number };
   inTextFloat: Readonly<{
     before: number;
     after: number;
@@ -61,6 +61,7 @@ export type LatexTypography = Readonly<{
     emptyAuthorGap: number;
     dateGap: number;
     emptyDateAfter: number;
+    paragraphAfter: number;
   }>;
 }>;
 
@@ -79,8 +80,6 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
     before: before * ex + (font.leading - text.leading) / 2 - 0.4 * (font.size - text.size),
     after: after * ex + (text.leading - font.leading) / 2 + 0.4 * (font.size - text.size),
   });
-  // The positive topsep of the center list is used at both edges of an inline \maketitle.
-  const topsep = (points === 12 ? 10 : 8) * texPoint;
   const babel = /\\usepackage\s*(?:\[([^\]]*)\]\s*)?\{([^}]*\bbabel\b[^}]*)\}/.exec(prefix);
   const languages = babel?.[1]?.split(',').map((language) => language.trim()) ?? [];
   const language =
@@ -136,8 +135,17 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
     itemSeparation: item! * texPoint,
     paragraphStartSeparation: (depth < 2 ? points === 10 ? 2 : 3 : 1) * texPoint,
   }));
+  // Class lengths in em use the font's quad, which differs from its point size.
+  const quad = points === 11 ? 10.95003 * texPoint : text.size * (points >= 12 ? 11.74988 / 12 : 1);
+  const centerSkip = list[0]!.topSeparation + list[0]!.paragraphStartSeparation;
+  // The author tabular ends with the depth of its strut. The date paragraph
+  // ends outside the large group and uses the body's baseline skip.
+  const dateExtent = 0.3 * author.leading + 0.69444 * author.size;
+  const dateAdvance = dateExtent > text.leading ? dateExtent + texPoint : text.leading;
+  const authorDescent = author.leading - authorAscent;
+  const afterTitle = centerSkip + 1.5 * quad + textDescent - authorDescent;
   return {
-    text,
+    text: { ...text, quad },
     list,
     inTextFloat: {
       before: inTextSep - textDescent,
@@ -188,13 +196,16 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
       text: title,
       author,
       // The null box receives \topskip, then the title advances by its full baselineskip.
-      before: (twoColumns ? 0 : points * texPoint) + 2 * text.size + title.leading - titleAscent,
-      authorGap: 1.5 * text.size + author.leading - titleDescent - authorAscent,
-      emptyAuthorGap: 1.5 * text.size + author.leading - titleDescent,
-      dateGap: text.size,
-      after: topsep + 1.5 * text.size,
+      before: (twoColumns ? 0 : points * texPoint) + 2 * quad + title.leading - titleAscent,
+      authorGap: 1.5 * quad + author.leading - titleDescent - authorAscent,
+      emptyAuthorGap: 1.5 * quad + author.leading - titleDescent,
+      dateGap: quad + dateAdvance - author.leading,
+      // A following text line uses the body baseline. Block environments
+      // apply their own interline glue and the two-column title is boxed.
+      paragraphAfter: afterTitle,
+      after: (points === 12 ? 10 : 8) * texPoint + 1.5 * quad,
       // The following line still receives its full baseline skip when the date box is absent.
-      emptyDateAfter: 2.5 * text.size + (twoColumns ? 0 : textDescent),
+      emptyDateAfter: 2.5 * quad + (twoColumns ? 0 : textDescent),
     },
   };
 }
