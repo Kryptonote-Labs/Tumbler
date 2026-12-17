@@ -71,7 +71,7 @@ export function latexInlineRule(source: string, em = 10 * 96 / 72.27) {
 }
 
 type RunRange = { from: number; to: number; position: number };
-type TextRun = RunRange & { kind: 'text'; bold: boolean; italic: boolean; family?: 'sans' | 'mono' };
+type TextRun = RunRange & { kind: 'text'; bold: boolean; italic: boolean; family?: 'sans' | 'mono' | 'smallCaps' };
 type FixedSpace = RunRange & { kind: 'space'; length: HorizontalLength; discardable: boolean };
 type InlineBox = RunRange & { kind: 'math'; part?: number };
 
@@ -88,7 +88,7 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
     // Browser line boxes account for inline boxes, scripts and font changes that the
     // plain-text line composer cannot currently measure.
     if (child.marks.some(mark => mark.type.name === 'latex_style' && (
-      ['smallCaps', 'superscript', 'subscript', 'size', 'highlight'].includes(mark.attrs.style) ||
+      ['superscript', 'subscript', 'size', 'highlight'].includes(mark.attrs.style) ||
       /^\\underline\b/.test(mark.attrs.open)
     ))) {
       supported = false;
@@ -157,7 +157,7 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
     const marks = normal < 0 ? child.marks : child.marks.slice(normal + 1);
     const bold = marks.some((mark) => mark.type.name === 'strong' || mark.attrs.style === 'strong');
     const italic = marks.some((mark) => mark.type.name === 'em' || mark.attrs.style === 'em');
-    const family = marks.findLast((mark) => mark.attrs.style === 'sans' || mark.attrs.style === 'mono')?.attrs.style;
+    const family = marks.findLast((mark) => mark.attrs.style === 'sans' || mark.attrs.style === 'mono' || mark.attrs.style === 'smallCaps')?.attrs.style;
     segment.runs.push({ kind: 'text', from, to: segment.text.length, position, bold, italic, family });
   });
   if (supported) return { segments, noIndent };
