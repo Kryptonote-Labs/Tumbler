@@ -46,6 +46,7 @@ export function paginateLatexRegions(blocks: LatexRegionBlock[], portrait: Latex
   const footHeights: number[] = [];
   const papers: LatexPageLayout[] = [];
   const wideFloats: Plan['wideFloats'] = [];
+  const bottomSpans = new Map<number, number>();
   const floatSpans: Plan['floatSpans'] = new Map();
   const shrinkages: Plan['shrinkages'] = new Map();
   const stretches: Plan['stretches'] = new Map();
@@ -85,10 +86,11 @@ export function paginateLatexRegions(blocks: LatexRegionBlock[], portrait: Latex
       }),
       paper.height - paper.top - paper.bottom,
       paper.top + paper.bottom + paper.gap,
-      paper.typography?.footnote.gap ?? paper.leading,
+      paper.typography?.footnote ?? paper.leading,
       paper.columns,
       pageOffset ? 0 : firstSpanHeight,
       nextFolio,
+      paper.flushBottom,
     );
     nextFolio = plan.nextFolio;
     breaks.push(...plan.breaks);
@@ -106,6 +108,7 @@ export function paginateLatexRegions(blocks: LatexRegionBlock[], portrait: Latex
     footnotes.push(...plan.footnotes.map(slot => slotOffset + slot));
     footHeights.push(...plan.footHeights);
     for (const item of plan.wideFloats) wideFloats.push({ ...item, sheet: pageOffset + item.sheet });
+    for (const [sheet, span] of plan.bottomSpans) bottomSpans.set(pageOffset + sheet, span);
     for (const [sheet, span] of plan.floatSpans) floatSpans.set(pageOffset + sheet, span);
     for (let slot = 0; slot < plan.pages; slot++)
       slots.push({ sheet: pageOffset + Math.floor(slot / paper.columns), column: slot % paper.columns });
@@ -116,6 +119,6 @@ export function paginateLatexRegions(blocks: LatexRegionBlock[], portrait: Latex
   }
   return {
     breaks, breakSlots, slots, folioLeadIns, rectoBlanks, footnotes, footHeights, pages: papers.length,
-    papers, wideFloats, shrinkages, stretches, discardedSpaces, floatSpans, nextFolio,
+    papers, wideFloats, shrinkages, stretches, discardedSpaces, floatSpans, bottomSpans, nextFolio,
   };
 }

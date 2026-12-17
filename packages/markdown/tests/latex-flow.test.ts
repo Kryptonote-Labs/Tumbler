@@ -270,3 +270,68 @@ test('only starred figures and tables span both columns and leave the text strea
   expect(wide('twocolumn')).toEqual(['table*', 'figure*']);
   expect(wide('onecolumn')).toEqual([]);
 });
+
+test('two-column figures require an eligible top after their source sheet', () => {
+  const place = (spec: string, afterBreak = false) => {
+    const doc = parseLatex(String.raw`\documentclass[twocolumn]{article}
+\begin{document}
+\begin{figure*}[${spec}]\rule{1cm}{1cm}\end{figure*}
+\end{document}`);
+    const flow = [...latexFlow(doc).values()].find(rule => rule.kind === 'content' && rule.wideFloat);
+    const callout = { position: afterBreak ? 4 : 3, top: 80, bottom: 100, flow };
+    const boundary = { position: afterBreak ? 3 : 4, top: 80, bottom: 80, force: true };
+    const result = paginateLatex([
+      { position: 0, top: 0, bottom: 60 },
+      { position: 1, top: 60, bottom: 60, force: true },
+      { position: 2, top: 60, bottom: 80 },
+      ...(afterBreak ? [boundary, callout] : [callout, boundary]),
+      { position: 5, top: 100, bottom: 120 },
+    ], 160, 20, 0, 2);
+    return result.wideFloats.map(({ sheet, offset }) => [sheet, offset]);
+  };
+  expect(place('t!')).toEqual([[1, 0]]);
+  expect(place('b!')).toEqual([[2, 70]]);
+  expect(place('p')).toEqual([[2, 70]]);
+  expect(place('t!', true)).toEqual([[2, 70]]);
+});
+
+test('a heading fits with its opening lines only if their notes fit on the same page', () => {
+  const intro = { position: 1, top: 0, bottom: 55, shrinkAfter: 5 };
+  const heading = { position: 2, top: 60, bottom: 70, reserveAfter: 25, reserveNotes: [6] };
+  const opening = { position: 3, top: 75, bottom: 95, notes: [6] };
+  const blocks = [intro, heading, opening];
+  const tight = paginateLatex(blocks, 100, 20, 5);
+  expect(tight.breaks.map(line => line.position)).toEqual([2]);
+  expect(tight.footHeights).toEqual([0, 11]);
+
+  const exact = paginateLatex(blocks, 101, 20, 5);
+  expect(exact.pages).toBe(1);
+  expect(exact.footHeights).toEqual([11]);
+  expect(exact.shrinkages.get(1)?.after).toBe(5);
+});
+
+test('the footnote gap shares shrink once with the body and never shifts the next page', () => {
+  const before = { position: 1, top: 0, bottom: 50, shrinkAfter: 4 };
+  const text = { position: 2, top: 55, bottom: 81, notes: [6, 6], penaltyBefore: 0 };
+  const next = { position: 3, top: 90, bottom: 125 };
+  const gap = { gap: 10, shrink: 2 };
+  const plan = paginateLatex([before, text, next], 100, 20, gap);
+  expect(plan.breaks).toEqual([{ position: 3, height: 32 }]);
+  expect(plan.footnotes).toEqual([0, 0]);
+  expect(plan.shrinkages.get(1)?.after).toBe(2);
+  expect(paginateLatex([before, text], 97, 20, gap).pages).toBe(1);
+  expect(paginateLatex([before, text], 96, 20, gap).pages).toBe(2);
+  expect(paginateLatex([before, { ...text, notes: [] }], 76, 20, gap).pages).toBe(2);
+});
+
+test('one line can close its list while opening an item with a different margin owner', () => {
+  const layout = paginateLatex([
+    { position: 1, top: 0, bottom: 30 },
+    { position: 8, top: 40, bottom: 60, gluePosition: 7, glueAfterPosition: 2, shrinkBefore: 2, shrinkAfter: 6 },
+    { position: 11, top: 70, bottom: 104 },
+  ], 100, 20);
+  expect([...layout.shrinkages]).toEqual([
+    [7, { before: 1, after: 0 }],
+    [2, { before: 0, after: 3 }],
+  ]);
+});

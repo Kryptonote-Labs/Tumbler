@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
 import {
+  latexPageLayout,
+  latexFloatPlacement,
+  latexFlow,
   latexListOptions,
   latexMathMacros,
   latexNumbering,
@@ -133,4 +136,121 @@ test('theorem declarations retain the active standard amsthm style', () => {
     { title: 'Remark 2.', kind: 'theorem', style: 'remark' },
     { title: 'Definition 3.', kind: 'theorem', style: 'definition' },
   ]);
+});
+
+test('bottom floats reserve room for the callout and its notes without moving the text origin', () => {
+  const flow = { kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure}[b!]')! } as const;
+  const plan = paginateLatex([
+    { position: 0, top: 0, bottom: 40, notes: [10] },
+    { position: 1, top: 40, bottom: 60, flow },
+    { position: 2, top: 40, bottom: 70 },
+    { position: 3, top: 70, bottom: 90 },
+  ], 120, 20);
+  expect(plan.wideFloats).toEqual([{position: 1, sheet: 0, offset: 100, height: 20}]);
+  expect(plan.floatSpans.size).toBe(0);
+  expect(plan.bottomSpans.get(0)).toBeCloseTo(20 + 20 * 96 / 72.27);
+  expect(plan.breaks).toEqual([{position: 2, height: 100}]);
+  expect(plan.footnotes).toEqual([0]);
+});
+
+test('a top float clears the depth of its callout and a page-only float waits for the float page', () => {
+  const float = (position: number, spec: string) => ({position, top: 70, bottom: 95,
+    flow: {kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{table}[' + spec + ']')!} as const});
+  const result = paginateLatex([
+    {position: 0, top: 0, bottom: 70, depth: 3}, float(1, 't'), float(2, 'p'),
+    {position: 3, top: 70, bottom: 130},
+  ],120,20);
+  expect(result.wideFloats.map(f => [f.sheet, f.offset])).toEqual([[1,0],[2,47.5]]);
+  expect(result.pages).toBe(3);
+});
+
+test('a lower-cost paragraph boundary wins over stranding the final line and moves its note', () => {
+  const lines = [
+    {position: 0, top: 0, bottom: 65, penaltyBefore: 0, stretchAfter: 20},
+    {position: 1, top: 65, bottom: 84, penaltyBefore: 0, stretchAfter: 10},
+    {position: 2, top: 84, bottom: 97, penaltyBefore: 0, notes:[2]},
+    {position: 3, top: 97, bottom: 112, penaltyBefore: 150},
+  ];
+  const plan = paginateLatex(lines, 100, 20, 0, 1, 0, 1, true);
+  expect(plan.breaks).toEqual([{position:2,height:20}]);
+  expect(plan.footnotes).toEqual([1]);
+  expect(plan.shrinkages.get(0)?.after).toBeCloseTo(-16);
+  expect(plan.shrinkages.has(1)).toBe(false);
+});
+
+test('literal and additive paragraph glue keep independent stretch and shrink', () => {
+  const layout = latexPageLayout(String.raw`\documentclass{article}
+\parskip=3pt plus 4pt minus 1pt
+\addtolength{\parskip}{1pt plus 2pt}
+\flushbottom`);
+  expect(layout.paragraphStretch).toBeCloseTo(6 * 96 / 72.27);
+  expect(layout.paragraphShrink).toBeCloseTo(96 / 72.27);
+  expect(layout.flushBottom).toBe(true);
+});
+
+test('a standard article title suppresses ordinary top floats for that sheet only', () => {
+  const doc = parseLatex(String.raw`\documentclass{article}
+\title{Observations}
+\begin{document}
+\maketitle
+Text.
+\end{document}`);
+  const title = { position: 0, top: 0, bottom: 30, flow: latexFlow(doc).get(0) };
+  const float = (spec: string) => ({
+    position: 1, top: 30, bottom: 50,
+    flow: { kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure}[' + spec + ']')! } as const,
+  });
+  const following = { position: 2, top: 30, bottom: 250 };
+  const offsets = (spec: string) => paginateLatex([title, float(spec), following], 200, 20)
+    .wideFloats.map(({ sheet, offset }) => [sheet, offset]);
+  expect(offsets('tbp')).toEqual([[0, 180]]);
+  expect(offsets('t!')).toEqual([[0, 0]]);
+  expect(offsets('t')).toEqual([[1, 0]]);
+});
+
+test('the final depth can exhaust shrink and leave an earlier break cheaper', () => {
+  const plan = (depth: number, stretch: number) => paginateLatex([
+    {position: 0, top: 0, bottom: 20, penaltyBefore: 0, stretchAfter: stretch},
+    {position: 1, top: 20, bottom: 80, penaltyBefore: 0, shrinkBefore: 5},
+    {position: 2, top: 80, bottom: 105 + depth, penaltyBefore: 0, depth},
+  ], 100, 20);
+  expect(plan(0, 30).pages).toBe(1);
+  expect(plan(2, 30).breaks.map(item => item.position)).toEqual([2]);
+  expect(plan(2, 1).pages).toBe(1);
+});
+
+test('float pages precede cleared text and count towards recto parity', () => {
+  const plan = (boundary: 'column' | 'page' | 'recto', size: number) => paginateLatex([
+    { position: 0, top: 0, bottom: 20 },
+    { position: 1, top: 20, bottom: 20 + size,
+      flow: {kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure}[p]')!} },
+    { position: 2, top: 20, bottom: 20, flow: {kind: 'break', boundary} },
+    { position: 3, top: 20, bottom: 30 },
+  ], 100, 20);
+  expect(plan('page', 20).wideFloats[0]?.sheet).toBe(1);
+  expect(plan('page', 20).breakSlots).toEqual([2]);
+  expect(plan('recto', 20).rectoBlanks.size).toBe(0);
+  expect(plan('column', 20).breakSlots).toEqual([1]);
+  expect(plan('column', 60).breakSlots).toEqual([2]);
+});
+
+test('a clear ships floats even without intervening text in either column', () => {
+  const figure = { position: 1, top: 0, bottom: 20,
+    flow: { kind: 'content', wideFloat: true, floatPlacement: latexFloatPlacement('\\begin{figure*}[p]')! } as const };
+  const clear = { position: 2, top: 0, bottom: 0, flow: { kind: 'break', boundary: 'page' } as const };
+  const text = { position: 3, top: 0, bottom: 10 };
+  for (const columns of [1, 2]) {
+    const first = paginateLatex([figure, clear, text], 100, 20, 0, columns);
+    expect(first.wideFloats.map(float => float.sheet)).toEqual([0]);
+    expect(first.breakSlots).toEqual([columns]);
+    const recto = paginateLatex([figure, { ...clear, flow: {kind: 'break', boundary: 'recto'} }, text], 100, 20, 0, columns);
+    expect([...recto.rectoBlanks]).toEqual([1]);
+    expect(recto.breakSlots).toEqual([2 * columns]);
+    const repeated = paginateLatex([text, clear, figure, clear, text], 100, 20, 0, columns);
+    expect(repeated.wideFloats.map(float => float.sheet)).toEqual([1]);
+    expect(repeated.breakSlots).toEqual([2 * columns]);
+    const end = paginateLatex([figure, clear, figure, clear], 100, 20, 0, columns);
+    expect(end.wideFloats.map(float => float.sheet)).toEqual([0, 1]);
+    expect(end.pages).toBe(columns + 1);
+  }
 });

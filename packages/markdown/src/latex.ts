@@ -27,6 +27,9 @@ import { isLatexTitlePage, latexBlockDeclaration, latexMinipageWidth, latexTextE
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexInlineControlEnd, latexInlineFlow } from './latex-paragraph';
+import { latexHorizontalSpace } from './latex-horizontal-space';
+export { latexHorizontalSpace, latexHorizontalWidth } from './latex-horizontal-space';
 import { latexVerticalSpace } from './latex-vertical-space';
 export { latexFillShares, latexVerticalSpace } from './latex-vertical-space';
 export { latexDeclarations, latexFontSize, latexSectionPresentation, latexPresentationColour, latexRunningFields, latexRunningStyles, latexTikzFragment, latexColumnAliasWidths } from './latex-presentation';
@@ -36,6 +39,7 @@ import { readLatexEnumitem } from './latex-list';
 import { readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { latexCustomTitlePage, readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { interpretLatexTitlePage, interpretLatexComposedPage } from './latex-title-page';
+export { latexTitleAuthorClearance } from './latex-title-page-list';
 export type { LatexTitleItem, LatexTitleRun, LatexTitleStyle } from './latex-title-page';
 import { readLatexTitledEnvironments } from './latex-titled-environments';
 export { readLatexTitledEnvironments } from './latex-titled-environments';
@@ -80,10 +84,10 @@ export { latexDocumentFont, latexDocumentFonts, setLatexDocumentFont, type Latex
 export { withoutLatexPackage } from './latex-preamble';
 export { latexDocumentClassName, setLatexDocumentClass, latexLineSpacing, setLatexLineSpacing, latexRomanFamily, setLatexRomanFamily } from './latex-format';
 export { isLatexHeading } from './latex-spec';
-export { latexEnvironmentName, latexEnvironmentOption } from './latex-environments';
+export { latexEnvironmentName, latexEnvironmentOption, latexQuotationStyle } from './latex-environments';
 export { latexItemLabel, latexListOptions, withLatexItemLabel } from './latex-list';
 export { composeLatexParagraph, latexInterwordGlue, type LatexLine, type LatexTextMetrics } from './latex-lines';
-export { latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphText, type LatexParagraphSegment } from './latex-paragraph';
+export { latexMathBreaks, latexBreakPenalty, latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphText, type LatexParagraphSegment } from './latex-paragraph';
 export { latexRomanGlue, measureLatexRoman, type LatexRomanFont } from './latex-font-metrics';
 export { layoutLatexDrawing, readLatexDrawing } from './latex-drawings';
 export { readLatexCodeBlock } from './latex-code';
@@ -169,7 +173,7 @@ export type { LatexTabular } from './latex-tables';
 export const blankLatex =
   '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage[a4paper,margin=1in]{geometry}\n\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.5\\baselineskip plus 2pt}\n\n\\begin{document}\n\n\\end{document}\n';
 export { latexEquationEnvironment };
-const textEnvironments = new Set(['quote', 'quotation', 'abstract', 'landscape']);
+const textEnvironments = new Set(['quote', 'quotation', 'verse', 'abstract', 'landscape']);
 const escaped = new Map([
   ['\\%', '%'],
   ['\\$', '$'],
@@ -278,8 +282,9 @@ function inline(
         else if (command === '\\verb') end = verbatimEnd(source, end);
         else if (character === '{') end = groupAt(source, position)?.end ?? source.length;
         else if (character === '\\' && !escaped.has(command)) {
-          const space = latexVerticalSpace(source, position);
-          if (space) end = space.end;
+          const space = latexVerticalSpace(source, position) ?? latexHorizontalSpace(source, position);
+          const flowEnd = space?.end ?? latexInlineControlEnd(source, command, end);
+          if (flowEnd !== undefined) end = flowEnd;
           else {
             if (source[end] === '*') end++;
             for (;;) {
@@ -290,7 +295,9 @@ function inline(
             }
           }
         }
-        if (command === '\\quad' || command === '\\qquad') end = whitespaceEnd(source, end);
+        // Verse uses \@centercr, which consumes whitespace following the optional skip.
+        if (context.verse && command === '\\\\' && latexInlineFlow(source.slice(position, end)) === 'line-break')
+          end = whitespaceEnd(source, end);
         const raw = source.slice(position, end);
         nodes.push(
           schema.nodes.latex_inline!.create(
@@ -440,6 +447,7 @@ type SourceContext = {
   composedPages: boolean;
   twoColumns: boolean;
   boxed?: true;
+  verse?: boolean;
   colours: ReturnType<typeof readLatexColours>;
   theorems: ReturnType<typeof readLatexTheorems>;
   titled: ReturnType<typeof readLatexTitledEnvironments>;
@@ -600,7 +608,9 @@ function environmentBlock(source: string, position: number, before: string, cont
   if ((textEnvironments.has(name) || context.titled.has(name)) && depth < 64) {
     const entry = name === 'abstract' ? readLatexContentsEntry(source, whitespaceEnd(source, from)) : undefined;
     const bodyStart = entry?.list === 'toc' && entry.end <= to ? entry.end : from;
-    const quote = blocks(source.slice(bodyStart, to), { ...context, colours: new Map(context.colours) }, depth + 1);
+    const quote = blocks(source.slice(bodyStart, to), {
+      ...context, verse: name === 'verse', colours: new Map(context.colours),
+    }, depth + 1);
     if (!quote.nodes.length) quote.nodes.push(schema.nodes.paragraph!.create({ before: '' }));
     return {
       node: schema.nodes[name === 'landscape' ? 'latex_landscape' : 'blockquote']!.create(
@@ -1762,3 +1772,5 @@ export function latexSourceMap(document: Node) {
 export function latexBlockAtOffset(document: Node, offset: number) {
   return latexSourceMap(document).blockAt({ offset });
 }
+
+export { latexFloatPlacement } from './latex-float-queue';

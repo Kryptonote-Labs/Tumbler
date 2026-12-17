@@ -1,3 +1,4 @@
+import { latexHorizontalSpace, type HorizontalLength } from './latex-horizontal-space';
 import { readLatexForcedPageBreak, readLatexPageDirective } from './latex-flow';
 import { latexLength } from './latex-lengths';
 import { commandEnd, groupAt, whitespaceEnd } from './latex-syntax';
@@ -5,11 +6,32 @@ import { latexMeasureFraction } from './latex-text-layout';
 import { latexVerticalSpace } from './latex-vertical-space';
 import type { Node } from 'prosemirror-model';
 
+// Standard classes define the three intermediate penalties used by LaTeX's \@getpen.
+const penalties = [0, 51, 151, 301, 10_000] as const;
+
+export function latexBreakPenalty(source: string) {
+  if (/^\\allowbreak\s*(?:\{\})?$/.test(source.trim())) return 0;
+  const match = /^\\(no)?linebreak(?:\s*\[\s*([0-4])\s*\])?(?:\s*\{\})?$/.exec(source.trim());
+  if (!match) return;
+  const value = penalties[Number(match[2] ?? 4)]!;
+  return match[1] || !value ? value : -value;
+}
+
+/** Control words consume separating whitespace. Only linebreak and nolinebreak take a strength. */
+export function latexInlineControlEnd(source: string, command: string, after: number) {
+  const strength = command === '\\linebreak' || command === '\\nolinebreak';
+  if (!strength && command !== '\\noindent' && command !== '\\newline' && command !== '\\allowbreak') return;
+  const at = whitespaceEnd(source, after);
+  const option = strength ? groupAt(source, at, '[', ']') : undefined;
+  const end = option?.end ?? at;
+  return source.startsWith('{}', end) ? end + 2 : end;
+}
+
 export type LatexInlineFlow = 'no-indent' | 'line-break';
 
 export function latexInlineFlow(source: string): LatexInlineFlow | undefined {
   if (latexLineBreakSkip(source) !== undefined) return 'line-break';
-  switch (source.trim()) {
+  switch (source.trim().replace(/\s*\{\}$/, '')) {
     case '\\noindent':
       return 'no-indent';
     case '\\\\':
@@ -49,10 +71,11 @@ export function latexInlineRule(source: string, em = 10 * 96 / 72.27) {
 }
 
 type RunRange = { from: number; to: number; position: number };
-type TextRun = RunRange & { kind: 'text'; bold: boolean; italic: boolean; family?: 'sans' | 'mono' };
-type InlineBox = RunRange & { kind: 'math' };
+type TextRun = RunRange & { kind: 'text'; bold: boolean; italic: boolean; family?: 'sans' | 'mono' | 'smallCaps' };
+type FixedSpace = RunRange & { kind: 'space'; length: HorizontalLength; discardable: boolean };
+type InlineBox = RunRange & { kind: 'math'; part?: number };
 
-export type LatexParagraphSegment = { text: string; runs: (TextRun | InlineBox)[] };
+export type LatexParagraphSegment = { text: string; runs: (TextRun | InlineBox | FixedSpace)[]; penalties?: Map<number, number> };
 
 /** Project native inline content to measured text, retaining offsets into the editable node. */
 export function latexParagraphText(node: Node, resolvedInline?: (source: string) => boolean) {
@@ -65,7 +88,7 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
     // Browser line boxes account for inline boxes, scripts and font changes that the
     // plain-text line composer cannot currently measure.
     if (child.marks.some(mark => mark.type.name === 'latex_style' && (
-      ['smallCaps', 'superscript', 'subscript', 'size', 'highlight'].includes(mark.attrs.style) ||
+      ['superscript', 'subscript', 'size', 'highlight'].includes(mark.attrs.style) ||
       /^\\underline\b/.test(mark.attrs.open)
     ))) {
       supported = false;
@@ -78,6 +101,21 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
           latexVerticalSpace(source)?.end === source.length) return;
     }
     const segment = segments.at(-1)!;
+    if (child.type.name === 'latex_inline') {
+      const space = latexHorizontalSpace(child.attrs.source);
+      if (space && space.end === child.attrs.source.length) {
+        const from = segment.text.length;
+        const discardable = !space.starred && from > 0;
+        segment.text += discardable ? ' ' : '\ufffc';
+        segment.runs.push({ kind: 'space', from, to: from + 1, position, length: space.length, discardable });
+        return;
+      }
+      const penalty = latexBreakPenalty(child.attrs.source);
+      if (penalty !== undefined) {
+        (segment.penalties ??= new Map()).set(segment.text.length, penalty);
+        return;
+      }
+    }
     const flow =
       child.type.name === 'hard_break'
         ? 'line-break'
@@ -119,8 +157,41 @@ export function latexParagraphText(node: Node, resolvedInline?: (source: string)
     const marks = normal < 0 ? child.marks : child.marks.slice(normal + 1);
     const bold = marks.some((mark) => mark.type.name === 'strong' || mark.attrs.style === 'strong');
     const italic = marks.some((mark) => mark.type.name === 'em' || mark.attrs.style === 'em');
-    const family = marks.findLast((mark) => mark.attrs.style === 'sans' || mark.attrs.style === 'mono')?.attrs.style;
+    const family = marks.findLast((mark) => mark.attrs.style === 'sans' || mark.attrs.style === 'mono' || mark.attrs.style === 'smallCaps')?.attrs.style;
     segment.runs.push({ kind: 'text', from, to: segment.text.length, position, bold, italic, family });
   });
   if (supported) return { segments, noIndent };
+}
+
+/** Top-level math lists split after relations and binary operators. Each piece still
+ * addresses the same editable atom. The following muskip disappears at a break. */
+export function latexMathBreaks(
+  segment: LatexParagraphSegment,
+  operators: ReadonlyMap<number, readonly ('relation' | 'binary')[]>,
+): LatexParagraphSegment {
+  if (!operators.size) return segment;
+  const runs: LatexParagraphSegment['runs'] = [];
+  const penalties = new Map<number, number>();
+  let text = '';
+  for (const run of segment.runs) {
+    const from = text.length;
+    const breaks = run.kind === 'math' && operators.get(run.position);
+    if (breaks && breaks.length) {
+      for (let part = 0; part <= breaks.length; part++) {
+        if (part) {
+          // Plain TeX's relpenalty and binoppenalty.
+          penalties.set(text.length, breaks[part - 1] === 'relation' ? 500 : 700);
+          text += ' ';
+        }
+        runs.push({kind: 'math', position: run.position, from: text.length, to: text.length + 1, part});
+        text += '\ufffc';
+      }
+    } else {
+      text += segment.text.slice(run.from, run.to);
+      runs.push({ ...run, from, to: text.length });
+    }
+    for (const [offset, penalty] of segment.penalties ?? [])
+      if (offset >= run.from && offset < run.to) penalties.set(from + offset - run.from, penalty);
+  }
+  return {text, runs, penalties};
 }

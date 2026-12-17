@@ -8,6 +8,7 @@ export type LatexTitleStyle = Readonly<{
   bold: boolean;
   italic: boolean;
   smallCaps: boolean;
+  underline?: true;
 }>;
 
 /**
@@ -68,9 +69,23 @@ function extent(runs: readonly LatexTitleRun[]) {
     for (const character of run.text) {
       const [above, below] = glyph(character);
       height = Math.max(height, above * run.style.size);
-      depth = Math.max(depth, below * run.style.size);
+      // TeX's underline box extends five rule thicknesses below the
+      // enclosed material. Computer Modern's default rule is 0.04 em.
+      const ruleDepth = run.style.underline ? 5 * 0.04 : 0;
+      depth = Math.max(depth, (below + ruleDepth) * run.style.size);
     }
   return { height, depth };
+}
+
+/** Extra distance to the author tabular when the title and strut would overlap. */
+export function latexTitleAuthorClearance(
+  lastLine: readonly LatexTitleRun[],
+  author: { leading: number; size: number },
+) {
+  const excess = extent(lastLine).depth - 0.3 * author.leading;
+  if (excess <= 0) return 0;
+  // The standard classes set lineskip to .75em in the large author font (cmr12).
+  return excess + 0.75 * author.size * (11.74988 / 12);
 }
 
 const lineskip = 1 * texPoint;

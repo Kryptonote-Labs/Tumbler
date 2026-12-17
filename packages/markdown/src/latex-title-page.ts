@@ -29,6 +29,7 @@ import { latexVerticalLength } from './latex-vertical-space';
 export type { LatexTitleItem, LatexTitleRun, LatexTitleStyle } from './latex-title-page-list';
 
 type State = {
+  underline?: true;
   style: LatexTitleStyle;
   baseline: number;
   stretch: number;
@@ -180,6 +181,8 @@ function interpretPage(
       if (list.length && itemMarker === undefined) list.push({ kind: 'glue', size: state.parskip, order: 0, shrink: state.parskipShrink });
       lines = [[]];
     }
+    // A rule surrounds the whole group, including font changes within it.
+    if (state.underline) piece.style = { ...piece.style, underline: true };
     lines.at(-1)!.push(piece);
   };
   const glue = (entry: Glue) => {
@@ -318,6 +321,12 @@ function interpretPage(
     } else if (command === 'em') {
       state = { ...state, style: { ...state.style, italic: !state.style.italic } };
       position = after;
+    } else if (command === 'underline') {
+      const group = argument();
+      if (!group) return;
+      open();
+      state = { ...state, underline: true };
+      position = group.from;
     } else if (textCommands.has(command)) {
       const group = argument();
       if (!group) return;
@@ -497,6 +506,7 @@ function sameStyle(left: LatexTitleStyle, right: LatexTitleStyle) {
     left.family === right.family &&
     left.bold === right.bold &&
     left.italic === right.italic &&
-    left.smallCaps === right.smallCaps
+    left.smallCaps === right.smallCaps &&
+    left.underline === right.underline
   );
 }

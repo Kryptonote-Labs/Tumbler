@@ -11,9 +11,20 @@ export { texPoint } from './latex-size-table';
 type TextSize = Readonly<{ size: number; leading: number }>;
 type SectionSize = TextSize & { before: number; after: number };
 
-export type LatexTypography = Readonly<{
+type TitleMetrics = Readonly<{
   text: TextSize;
-  footnote: TextSize & { gap: number; romanFont?: 'cmr9' | 'cmr10' };
+  author: TextSize;
+  before: number;
+  after: number;
+  authorGap: number;
+  emptyAuthorGap: number;
+  dateGap: number;
+  emptyDateAfter: number;
+}>;
+
+export type LatexTypography = Readonly<{
+  text: TextSize & { quad: number };
+  footnote: TextSize & { gap: number; shrink: number; romanFont?: 'cmr9' | 'cmr10' };
   inTextFloat: Readonly<{
     before: number;
     after: number;
@@ -53,16 +64,8 @@ export type LatexTypography = Readonly<{
   /** The browser family for a catalogue body font other than Computer or Latin Modern. */
   bodyFont?: Readonly<{ family: string; category: 'serif' | 'sans' }>;
   expansion?: { stretch: number; shrink: number };
-  inlineTitle: Readonly<{
-    text: TextSize;
-    author: TextSize;
-    before: number;
-    after: number;
-    authorGap: number;
-    emptyAuthorGap: number;
-    dateGap: number;
-    emptyDateAfter: number;
-  }>;
+  inlineTitle: TitleMetrics & { paragraphAfter: number };
+  titlePage: TitleMetrics;
 }>;
 
 /** Standard LaTeX size defaults and Computer Modern interword glue, in CSS pixels. */
@@ -81,8 +84,6 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
     before: before * ex + (font.leading - text.leading) / 2 - 0.4 * (font.size - text.size),
     after: after * ex + (text.leading - font.leading) / 2 + 0.4 * (font.size - text.size),
   });
-  // The positive topsep of the center list is used at both edges of an inline \maketitle.
-  const topsep = (points === 12 ? 10 : 8) * texPoint;
   const babel = /\\usepackage\s*(?:\[([^\]]*)\]\s*)?\{([^}]*\bbabel\b[^}]*)\}/.exec(prefix);
   const languages = babel?.[1]?.split(',').map((language) => language.trim()) ?? [];
   const language =
@@ -138,13 +139,23 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
     itemSeparation: item! * texPoint,
     paragraphStartSeparation: (depth < 2 ? points === 10 ? 2 : 3 : 1) * texPoint,
   }));
+  // Class lengths in em use the font's quad, which differs from its point size.
+  const quad = points === 11 ? 10.95003 * texPoint : text.size * (points >= 12 ? 11.74988 / 12 : 1);
+  const centerSkip = list[0]!.topSeparation + list[0]!.paragraphStartSeparation;
+  // The author tabular ends with the depth of its strut. The date paragraph
+  // ends outside the large group and uses the body's baseline skip.
+  const dateExtent = 0.3 * author.leading + 0.69444 * author.size;
+  const dateAdvance = dateExtent > text.leading ? dateExtent + texPoint : text.leading;
+  const authorDescent = author.leading - authorAscent;
+  const afterTitle = centerSkip + 1.5 * quad + textDescent - authorDescent;
   return {
-    text,
+    text: { ...text, quad },
     footnote: {
       size: footnote.size,
       ...(usesClassicRoman ? { romanFont: points === 11 ? 'cmr9' : 'cmr10' } : {}),
       leading: footnote.leading * (packages.some(entry => entry.name === 'setspace') ? 1 : stretch),
       // The standard classes set \skip\footins independently of body line spacing.
+      shrink: points === 10 || points === 11 || points === 12 ? 2 * texPoint : 0,
       gap: points === 10 ? 9 * texPoint : points === 11 ? 10 * texPoint : points === 12 ? 10.8 * texPoint : text.leading,
     },
     list,
@@ -193,17 +204,32 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
     ...(usesClassicRoman ? { romanFont } : {}),
     ...(expansion ? { expansion } : {}),
     ...(english ? { hyphenation: 'english' } : {}),
+    // Standard title pages start with a null box and 60pt skip. The
+    // closing null box advances by one body baseline from the last field.
+    titlePage: {
+      text: title,
+      author,
+      before: (points + 60) * texPoint + title.leading - titleAscent,
+      authorGap: 3 * quad + author.leading - titleDescent - authorAscent,
+      emptyAuthorGap: 3 * quad + author.leading - titleDescent,
+      dateGap: 1.5 * quad,
+      after: centerSkip + text.leading - authorDescent,
+      emptyDateAfter: 1.5 * quad + text.leading - authorDescent,
+    },
     inlineTitle: {
       text: title,
       author,
       // The null box receives \topskip, then the title advances by its full baselineskip.
-      before: (twoColumns ? 0 : points * texPoint) + 2 * text.size + title.leading - titleAscent,
-      authorGap: 1.5 * text.size + author.leading - titleDescent - authorAscent,
-      emptyAuthorGap: 1.5 * text.size + author.leading - titleDescent,
-      dateGap: text.size,
-      after: topsep + 1.5 * text.size,
+      before: (twoColumns ? 0 : points * texPoint) + 2 * quad + title.leading - titleAscent,
+      authorGap: 1.5 * quad + author.leading - titleDescent - authorAscent,
+      emptyAuthorGap: 1.5 * quad + author.leading - titleDescent,
+      dateGap: quad + dateAdvance - author.leading,
+      // A following text line uses the body baseline. Block environments
+      // apply their own interline glue and the two-column title is boxed.
+      paragraphAfter: afterTitle,
+      after: (points === 12 ? 10 : 8) * texPoint + 1.5 * quad,
       // The following line still receives its full baseline skip when the date box is absent.
-      emptyDateAfter: 2.5 * text.size + (twoColumns ? 0 : textDescent),
+      emptyDateAfter: 2.5 * quad + (twoColumns ? 0 : textDescent),
     },
   };
 }

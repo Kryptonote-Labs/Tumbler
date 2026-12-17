@@ -165,6 +165,34 @@ test('PGFPlots reserves room for labels before sizing the axis', () => {
   }
 });
 
+test('article title baselines follow the class author strut and the body after the date', () => {
+  const pt = 96 / 72.27;
+  // Baseline distances in the standard classes from pdfLaTeX with a one-line author and date.
+  for (const [size, date, body] of [[10, 23.533, 37], [11, 24.55, 42.025], [12, 28.15, 45.125]] as const) {
+    const layout = latexPageLayout(String.raw`\documentclass[${size}pt]{article}`, { defaultPaper: 'a4paper' });
+    const { inlineTitle: title, text } = layout.typography!;
+    const descent = title.author.leading / 2 - 0.4 * title.author.size;
+    const ascent = text.leading / 2 + 0.4 * text.size;
+    expect((title.author.leading + title.dateGap) / pt).toBeCloseTo(date, 2);
+    expect((descent + title.paragraphAfter + ascent) / pt).toBeCloseTo(body, 2);
+  }
+});
+
+test('standard title pages reserve the two null boxes around the centered fields', () => {
+  const pt = 96 / 72.27;
+  // Baselines and remaining height before stretch, from the 11pt report class.
+  const layout = latexPageLayout(String.raw`\documentclass[11pt]{report}`, { defaultPaper: 'a4paper' });
+  const { titlePage: page } = layout.typography!;
+  const ascent = page.text.leading / 2 + 0.4 * page.text.size;
+  const depth = page.author.leading / 2 - 0.4 * page.author.size;
+  expect((page.before + ascent) / pt).toBeCloseTo(93, 2);
+  expect((page.text.leading - ascent + page.authorGap + page.author.leading - depth) / pt)
+    .toBeCloseTo(46.85, 2);
+  expect((page.author.leading + page.dateGap) / pt).toBeCloseTo(30.425, 2);
+  expect((depth + page.after) / pt).toBeCloseTo(25.6, 2);
+  expect((depth + page.emptyDateAfter) / pt).toBeCloseTo(30.025, 2);
+});
+
 test('flush-left math follows the class inset and explicit mathindent assignments', () => {
   const centered = String.raw`\documentclass{article}`;
   expect(latexPageLayout(centered).mathIndent).toBeUndefined();

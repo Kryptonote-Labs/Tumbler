@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import {
   interpretLatexTitlePage,
+  interpretLatexComposedPage,
   latexPageLayout,
+  latexTitleAuthorClearance,
   type LatexTitleItem,
   type LatexTitleRun,
 } from '../src/latex';
@@ -107,4 +109,29 @@ test('a class title page is set where pdfTeX sets it, with fields in their print
 test('a title page with TeX the interpreter does not model is left to the compiler', () => {
   const source = report.replace('Division of Applied Theory', '\\hfill Division of Applied Theory');
   expect(interpretLatexTitlePage(source, latexPageLayout(source), fields)).toBeUndefined();
+});
+
+test('underlining a title group preserves nested formatting and editable source ranges', () => {
+  const prefix = String.raw`\documentclass[11pt]{article}`;
+  const source = String.raw`\begin{titlepage}\centering\underline{trial} measurements\\[4pt]\normalsize \underline{\textbf{station}}\end{titlepage}`;
+  const page = interpretLatexComposedPage(prefix, latexPageLayout(prefix), source);
+  const runs = page?.items.flatMap(item => item.kind === 'line' ? item.runs : []);
+  expect(runs?.map(({ style, source: range }) => [
+    range && source.slice(range.from, range.to), !!style.underline, style.bold,
+  ])).toEqual([['trial', true, false], [' measurements', false, false], ['station', true, true]]);
+});
+
+test('a deep underlined title switches to the class lineskip above the author', () => {
+  const prefix = String.raw`\documentclass[12pt]{report}`;
+  const layout = latexPageLayout(prefix, { defaultPaper: 'a4paper' });
+  const clearance = (last: string) => {
+    const source = String.raw`\begin{titlepage}\large ${last}\end{titlepage}`;
+    const line = interpretLatexComposedPage(prefix, layout, source)?.items.at(-1);
+    if (line?.kind !== 'line') throw new Error('Expected a title line');
+    return latexTitleAuthorClearance(line.runs, layout.typography!.inlineTitle.author) / (96 / 72.27);
+  };
+  expect(clearance('velocity')).toBe(0);
+  expect(clearance(String.raw`\underline{level}`)).toBe(0);
+  // pdfLaTeX reports a depth of 5.67986pt, 10.57487pt lineskip and 5.40005pt strut depth.
+  expect(clearance(String.raw`\underline{velocity}`)).toBeCloseTo(10.855, 1);
 });

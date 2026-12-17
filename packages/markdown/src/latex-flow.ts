@@ -1,3 +1,4 @@
+import { latexFloatPlacement } from './latex-float-queue';
 import { readLatexClass } from './latex-class';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
 import { latexComposedPageAt } from './latex-page-composition';
@@ -43,6 +44,8 @@ export type LatexBlockFlow =
       kind: 'content';
       before?: LatexBreak;
       wideFloat?: true;
+      suppressTopFloats?: true;
+      floatPlacement?: import('./latex-float-queue').FloatPlacement;
       after?: LatexBreak;
     } & FolioEffect);
 
@@ -304,6 +307,8 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
     const explicitTitle = standard && isLatexTitlePage(node);
     const skip = latexVerticalSpace(source);
     const plainChapter = () => {
+      // Standard single-column title and chapter openings zero the top float count.
+      if (layout.columns === 1) effect({ suppressTopFloats: true });
       const rule = flow.get(position);
       if ((activeDocumentStyle && activeDocumentStyle !== 'plain') ||
           (rule?.kind === 'content' && rule.pageStyle)) effect({ pageStyle: 'plain' });
@@ -372,7 +377,13 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
         return;
       }
       if (layout.columns === 2 && /^\\begin\s*\{(?:figure|table)\*\}/.test(source)) {
-        effect({ wideFloat: true });
+        // The standard two-column output routine has a double-column top area
+        // and float pages, but no double-column bottom or in-text area.
+        const placement = latexFloatPlacement(source);
+        effect({
+          wideFloat: true,
+          ...(placement && { floatPlacement: { ...placement, bottom: false, here: false } }),
+        });
         return;
       }
       if (chapters && isLatexBibliographyBlock(source)) {
