@@ -124,10 +124,13 @@ export function mathToLatex(equation: MathEquation): string {
         return value.value === "−" ? "- " : char(value.value);
       case "fraction":
         return `\\frac${group(value.num)}${group(value.den)}`;
-      case "script":
-        return value.pre
-          ? `{}${scripts(value.sub, value.sup)}${row(value.base)}`
-          : `${value.base.length === 1 ? row(value.base) : group(value.base)}${scripts(value.sub, value.sup)}`;
+      case "script": {
+        if (value.pre) return `{}${scripts(value.sub, value.sup)}${row(value.base)}`;
+        // A single model node can still emit several TeX atoms or carry its own scripts.
+        const [base] = value.base;
+        const single = value.base.length === 1 && base && base.kind !== "script" && base.kind !== "function" && base.kind !== "nary";
+        return `${single ? row(value.base) : group(value.base)}${scripts(value.sub, value.sup)}`;
+      }
       case "radical":
         return `\\sqrt${value.degree ? `[${row(value.degree)}]` : ""}${group(value.body)}`;
       case "delimiter": {
