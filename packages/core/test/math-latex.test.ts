@@ -50,3 +50,20 @@ test("upright mathematical units and local roman subscripts survive editing", ()
   expect(read(String.raw`\rm x+y`)).toBeUndefined();
   expect(read(String.raw`\mathrm{\custom{a}}`)).toBeUndefined();
 });
+
+test("an outer script stays on the entire edited base", () => {
+  const read = (source: string) => latexToMath(source, { roman: true })!;
+  for (const [input, expected] of [
+    [String.raw`\mathrm{m^2}^2`, String.raw`{\mathrm{m}^{2}}^{2}`],
+    ["{x_i}_j", "{x_{i}}_{j}"],
+    ["{x_i}^2", "{x_{i}}^{2}"],
+    [String.raw`{\sin x}^2`, String.raw`{\sin x}^{2}`],
+    [String.raw`{\sum_i x}^2`, String.raw`{\sum_{i} x}^{2}`],
+    ["x_i^2", "x_{i}^{2}"],
+  ] as const) {
+    const edited = typeMathText(createMathEditor(read(input), "end"), "z").equation;
+    const output = mathToLatex(edited);
+    expect(output).toBe(expected + "z");
+    expect(read(output)).toEqual(edited);
+  }
+});
