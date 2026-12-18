@@ -1,7 +1,36 @@
 /* AMS Computer Modern outlines, converted by scripts/generate-latex-webfonts.py. */
 @font-face {
+  font-family: 'Tumbler TeX Roman 8';
+  src: url('./fonts/latex/tumblertexroman8-regular.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Tumbler TeX Roman 8';
+  src: url('./fonts/latex/tumblertexroman8-italic.woff2') format('woff2');
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Tumbler TeX Roman 8';
+  src: url('./fonts/latex/tumblertexroman8-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
   font-family: 'Tumbler TeX Roman 9';
   src: url('./fonts/latex/tumblertexroman9-regular.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Tumbler TeX Roman 9';
+  src: url('./fonts/latex/tumblertexroman9-italic.woff2') format('woff2');
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Tumbler TeX Roman 9';
+  src: url('./fonts/latex/tumblertexroman9-bold.woff2') format('woff2');
+  font-weight: 700;
   font-display: swap;
 }
 @font-face {
@@ -63,6 +92,12 @@
 @font-face {
   font-family: 'Tumbler TeX Sans 12';
   src: url('./fonts/latex/tumblertexsans12-regular.woff2') format('woff2');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Tumbler TeX Sans 17';
+  src: url('./fonts/latex/tumblertexsans17-regular.woff2') format('woff2');
   font-display: swap;
 }
 

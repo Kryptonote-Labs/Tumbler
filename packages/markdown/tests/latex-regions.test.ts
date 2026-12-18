@@ -115,6 +115,7 @@ test('footnotes use the class size and share one insertion gap per column', () =
   for (const [points, size, leading, gap] of [[10, 8, 9.5, 9], [11, 9, 11, 10], [12, 10, 12, 10.8]] as const) {
     const paper = latexPageLayout(`\\documentclass[${points}pt]{article}`);
     const note = paper.typography!.footnote;
+    expect(note.romanFont).toBe(`cmr${size}`);
     expect(note.size).toBeCloseTo(size * pt);
     expect(note.leading).toBeCloseTo(leading * pt);
     const plan = paginateLatexRegions([

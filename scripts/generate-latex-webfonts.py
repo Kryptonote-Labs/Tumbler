@@ -16,7 +16,12 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
 FACES = {
+    "cmr8": ("Tumbler TeX Roman 8", "Regular"),
+    "cmti8": ("Tumbler TeX Roman 8", "Italic"),
+    "cmbx8": ("Tumbler TeX Roman 8", "Bold"),
     "cmr9": ("Tumbler TeX Roman 9", "Regular"),
+    "cmti9": ("Tumbler TeX Roman 9", "Italic"),
+    "cmbx9": ("Tumbler TeX Roman 9", "Bold"),
     "cmr10": ("Tumbler TeX Roman", "Regular"),
     "cmbx10": ("Tumbler TeX Roman", "Bold"),
     "cmti10": ("Tumbler TeX Roman", "Italic"),
@@ -26,6 +31,7 @@ FACES = {
     "cmr17": ("Tumbler TeX Roman 17", "Regular"),
     "cmss10": ("Tumbler TeX Sans", "Regular"),
     "cmss12": ("Tumbler TeX Sans 12", "Regular"),
+    "cmss17": ("Tumbler TeX Sans 17", "Regular"),
     "cmssbx10": ("Tumbler TeX Sans", "Bold"),
     "cmcsc10": ("Tumbler TeX Small Caps", "Regular"),
     "cmtt10": ("Tumbler TeX Mono", "Regular"),

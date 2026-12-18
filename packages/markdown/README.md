@@ -37,6 +37,11 @@ part of the document tree. `replaceLatexSource(document, source)` produces Prose
 source editing, undo and collaboration. The browser host can supply equation and raw source views
 through `NoteEditorOptions.latexNodeViews`. Parsing never executes TeX.
 
+For a table cell or caption, pass its contents to `readLatexInlineField(document, source)`.
+It returns an editable paragraph when text, marks and inline equations can round-trip
+exactly. Preserve the original field if it returns undefined. After edits, pass
+`writeLatexInlineField(paragraph)` to the cell or caption setter with the TeX flag enabled.
+
 `parseLatexProject(entry, files)` expands literal `\input` and `\include` references.
 The LaTeX editor mirrors changes across editable references to the same path in one
 undoable edit. `serializeLatexProject(document)` writes the entry and each included
@@ -117,3 +122,52 @@ included SIL Open Font License.
 
 `latexListOptions` reads local `enumitem` counter labels, starting values, and compact spacing
 for supported lists. The list items remain normal editable document nodes.
+
+`latexSourceMap(doc).shipoutSources(entry)` maps editable blocks to their serialized
+file and line ranges. Pass those ranges and the matching uncompressed SyncTeX
+trace to `readLatexShipout` for zero-based pages and box coordinates in CSS pixels.
+For each editable paragraph (including nested paragraphs) and heading, collect
+`latexShipoutText(node)` by document position. `bindLatexShipout` combines
+these values, the source ranges, the parsed trace and glyphs from the same PDF.
+It returns box ownership, printed folio positions, footnote positions and line plans.
+Header and footer labels keep their printed coordinates. Running headers preserve
+individual glyphs and script baselines. `titleLines` groups the matching glyphs
+by title row. For recognised underlines, `underlines` gives the span,
+thickness and baseline offset of each rule, including nested rules. A matched
+line plan carries PDF font runs in `faces` and the printed widths of inline
+formulas in `formulas`. Both use UTF-16 offsets. Formulas split across lines
+use `continuations` for break prefixes and `fragments` for measured left edges and
+widths on each line, sharing one source offset. Heading text excludes the generated section number. A
+first-line indent can contain an empty list label, as in an article abstract.
+For a float, pass the caption's inline field to `latexShipoutText` at the
+float position. Matched multiline captions appear in `captions` with offsets
+relative to the field, excluding the generated label. Tabular geometry includes
+the caption baseline and the whole line enclosing a notes box, including
+alignment glue.
+When cell boundaries agree across rows, `table.columns` gives the printed
+column widths in CSS pixels, including intercolumn padding. Each entry in
+`table.rows` gives the top, baseline and bottom relative to the top of the
+tabular. The table height includes the outer rules.
+Matching delimiter boxes appear in `fences` on their line and on the
+corresponding complete inline formula. Their extent is the sum of height
+and depth. Check the pairs against the source before using these measurements.
+A list item starting with a display can have an empty first
+paragraph. Its printed marker anchors the item even across a column break.
+For nested displays, explicit math transitions or an unambiguous
+source line with a single printed baseline can establish an anchor.
+For alignments, the renderer can check the number of printed rows before
+using the first baseline. Where available, `mathLeft` gives the first cell's
+math origin and `radicals` gives the printed bounds of extensible square root
+signs. Split alignments keep their existing flow.
+To inspect font substitution, supply PDF font names on the glyphs and pass
+the set of block positions to inspect as the last argument. The returned
+font names omit PDF subset prefixes. An empty name means the font is unknown.
+`latexShipoutLines` resolves the UTF-16 offsets and word positions for one
+paragraph. An inline formula can span lines without splitting its document
+node. The host must verify each continuation against its rendered math.
+Ambiguous matches have no line plan.
+The host must check that the source, assets, PDF and trace share one revision.
+
+`latexProseParagraphs` groups editable prose across displays and floats, respecting blank
+lines, explicit paragraph ends and container boundaries. `latexProseCoverage` counts a group
+only when the host verifies all its parts. Unsupported prose stays in the denominator.

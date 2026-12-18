@@ -24,7 +24,7 @@ type TitleMetrics = Readonly<{
 
 export type LatexTypography = Readonly<{
   text: TextSize & { quad: number };
-  footnote: TextSize & { gap: number; shrink: number; romanFont?: 'cmr9' | 'cmr10' };
+  footnote: TextSize & { gap: number; shrink: number; romanFont?: 'cmr8' | 'cmr9' | 'cmr10' };
   inTextFloat: Readonly<{
     before: number;
     after: number;
@@ -152,7 +152,7 @@ export function latexTypography(points: LatexBaseSize, prefix: string, twoColumn
     text: { ...text, quad },
     footnote: {
       size: footnote.size,
-      ...(usesClassicRoman ? { romanFont: points === 11 ? 'cmr9' : 'cmr10' } : {}),
+      ...(usesClassicRoman ? { romanFont: points === 10 ? 'cmr8' : points === 11 ? 'cmr9' : 'cmr10' } : {}),
       leading: footnote.leading * (packages.some(entry => entry.name === 'setspace') ? 1 : stretch),
       // The standard classes set \skip\footins independently of body line spacing.
       shrink: points === 10 || points === 11 || points === 12 ? 2 * texPoint : 0,

@@ -16,6 +16,8 @@ import {
   latexFontSizes,
   latexSourceMap,
   parseLatex,
+  readLatexInlineField,
+  writeLatexInlineField,
   serializeLatex,
 } from '../src/latex';
 import { texPoint } from '../src/latex-typography';
@@ -185,4 +187,14 @@ test('size commands report the point sizes of the document body size', () => {
   expect(sizes(11).get('small')).toBe(10);
   expect(sizes(12).get('Large')).toBe(17.28);
   expect([...sizes(12).keys()]).toEqual([...latexFontSizes]);
+});
+
+test('inline fields preserve math, escapes and marks and decline unknown commands', () => {
+  const doc = parseLatex(wrap('Body'));
+  const field = String.raw`\textbf{Volume} \& flow ($Q_i$) `;
+  const line = readLatexInlineField(doc, field)!;
+  expect(writeLatexInlineField(line)).toBe(field);
+  const changed = line.copy(line.content.addToStart(doc.type.schema.text('50% ')));
+  expect(writeLatexInlineField(changed)).toBe('50\\% ' + field);
+  expect(readLatexInlineField(doc, String.raw`A \custom{value} and $x$`)).toBeUndefined();
 });
