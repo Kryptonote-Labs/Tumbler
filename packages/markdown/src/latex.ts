@@ -1420,6 +1420,29 @@ export function parseLatexFragment(document: Node, source: string) {
   }));
 }
 
+function inlineFieldContent(line: Node) {
+  return line.type.name === 'paragraph' && line.children.every(child =>
+    child.isText || child.type.name === 'latex_math' ||
+    (child.type.name === 'latex_inline' && child.attrs.label != null && !child.attrs.urlArgument),
+  );
+}
+
+/**
+ * A cell or caption owns its delimiters. Reuse the paragraph model for its contents
+ * only when all the syntax can be written back unchanged.
+ */
+export function readLatexInlineField(document: Node, source: string) {
+  if (/\n\s*\n/.test(source)) return;
+  const content = inline(source, sourceContext(latexEffectivePrefix(document)));
+  const line = schema.nodes.paragraph!.create(null, content);
+  return inlineFieldContent(line) && inlineSource(line) === source ? line : undefined;
+}
+
+export function writeLatexInlineField(line: Node) {
+  if (!inlineFieldContent(line)) throw new RangeError('Expected one inline LaTeX field.');
+  return inlineSource(line);
+}
+
 /** Promote supported structures stored as opaque blocks by an older editor. */
 export function materializeLatexStructures(document: Node): Transform {
   const transform = new Transform(document);
@@ -1735,6 +1758,54 @@ export function latexSourceMap(document: Node) {
 
   return {
     blockAt,
+    /** Outermost authored blocks in each file, in the compiler's source coordinates. */
+    shipoutSources(mainFile = 'document.tex') {
+      const projectFiles = serializeLatexProject(document)?.files;
+      return [...files].flatMap(([file, blocks]) => {
+        const text = file ? projectFiles?.get(file) : serializeLatex(document);
+        if (!text || !blocks.length) return [];
+        const depth = blocks[0]!.depth;
+        const starts = [0];
+        for (let i = 0; i < text.length; ++i) if (text[i] === '\n') starts.push(i + 1);
+        function lineAt(offset: number) {
+          let lo = 0;
+          let hi = starts.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (starts[mid]! <= offset) lo = mid + 1;
+            else hi = mid;
+          }
+          return lo;
+        }
+        function range({ position, offset, end }: SourceBlock) {
+          return { position, first: lineAt(offset), last: lineAt(Math.max(offset, end - 1)) };
+        }
+        // A list or quotation owns its outer box. Its editable paragraphs own
+        // individual lines within that box, even when a list marker shares a line.
+        return blocks.flatMap((block, index) => {
+          const { node } = block;
+          if (block.depth !== depth || node.type.name === 'latex_include') return [];
+          const paragraphs = [];
+          const displays = [];
+          for (let i = index + 1; i < blocks.length && blocks[i]!.depth > depth; ++i) {
+            const child = blocks[i]!;
+            if (child.node.type.name === 'paragraph') paragraphs.push(range(child));
+            if (child.node.type.name === 'latex_display_math') displays.push(range(child));
+          }
+          return [{
+            ...range(block),
+            ...(node.type.name === 'latex_display_math' && { display: true as const }),
+            file: file ?? mainFile,
+            float: node.type.name === 'latex_raw' && /^\\begin\s*\{(?:table|figure)\*?\}/.test(String(node.attrs.source)),
+            ...(node.type.name === 'latex_raw' && /^\\maketitle\b/.test(String(node.attrs.source)) && { title: true as const }),
+            ...(paragraphs.length && { paragraphs }),
+            ...(displays.length && { displays }),
+            ...(node.type.name === 'latex_container' && String(node.attrs.open).includes('{minipage}') && { minipage: true as const }),
+            ...(node.type.name === 'bullet_list' && String(node.attrs.open).includes('{description}') && { description: true as const }),
+          }];
+        });
+      });
+    },
     sourceAt(position: number): LatexSourcePoint | undefined {
       let match: SourceBlock | undefined;
       let file: string | undefined;
@@ -1774,3 +1845,7 @@ export function latexBlockAtOffset(document: Node, offset: number) {
 }
 
 export { latexFloatPlacement } from './latex-float-queue';
+export { bindLatexShipout } from './latex-shipout-plan';
+export { latexShipoutLines, latexShipoutText, type ShipoutText, type ShipoutCut, type PrintedGlyph } from './latex-shipout-lines';
+export { readLatexShipout, type ShipoutSource, type ShipoutBox } from './latex-shipout';
+export { latexParagraphBoundary, latexProseParagraphs, latexProseCoverage } from './latex-prose';

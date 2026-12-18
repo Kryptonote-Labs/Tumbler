@@ -13,6 +13,8 @@ export interface MathChar {
   readonly kind: "char";
   readonly value: string;
   readonly normal?: boolean;
+  /** An upright math letter retains math spacing and script style when written back. */
+  readonly roman?: true;
 }
 
 export interface MathFraction {
