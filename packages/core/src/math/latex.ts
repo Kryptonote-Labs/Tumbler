@@ -166,7 +166,16 @@ export function mathToLatex(equation: MathEquation): string {
   const row = (nodes: MathRow): string => {
     let latex = "";
     let text = "";
+    let roman = "";
     nodes.forEach((value, index) => {
+      if (value.kind === "char" && value.roman && value.normal && /^[A-Za-z]$/.test(value.value)) {
+        if (text) latex += '\\text{' + text + '}';
+        text = "";
+        roman += value.value;
+        return;
+      }
+      if (roman) latex += '\\mathrm{' + roman + '}';
+      roman = "";
       if (value.kind === "char" && value.normal && (value.value === " " || (!SYMBOL_COMMANDS.has(value.value) && value.value !== "−"))) {
         text += TEXT_ESCAPES[value.value] ?? value.value;
         return;
@@ -175,6 +184,7 @@ export function mathToLatex(equation: MathEquation): string {
       text = "";
       latex += node(value, nodes[index + 1]);
     });
+    if (roman) latex += '\\mathrm{' + roman + '}';
     return text ? `${latex}\\text{${text}}` : latex;
   };
   return row(equation.body).trim();
@@ -194,9 +204,9 @@ const fail = (): never => {
  * Reads LaTeX math into an equation. Returns undefined when the source uses anything the
  * equation model cannot hold exactly, so the source can be kept and edited as written.
  */
-export function latexToMath(source: string): MathEquation | undefined {
+export function latexToMath(source: string, options?: { roman?: boolean }): MathEquation | undefined {
   try {
-    const reader = new LatexReader(source);
+    const reader = new LatexReader(source, options?.roman === true);
     const body = reader.row();
     if (reader.peek().kind !== "end") return undefined;
     return { body };
@@ -206,9 +216,26 @@ export function latexToMath(source: string): MathEquation | undefined {
   }
 }
 
+// Only expose a font scope when every affected letter can carry the style.
+// Arbitrary commands, nested text and unsupported structures stay source-backed.
+function romanLetters(nodes: MathRow): MathNode[] {
+  return nodes.map((node): MathNode => {
+    if (node.kind === "script") return {
+      ...node,
+      base: romanLetters(node.base),
+      ...(node.sub && { sub: romanLetters(node.sub) }),
+      ...(node.sup && { sup: romanLetters(node.sup) }),
+    };
+    if (node.kind !== "char" || node.normal) return fail();
+    if (/^[A-Za-z]$/.test(node.value)) return { ...node, normal: true, roman: true };
+    if (/^[0-9−+./\s]$/.test(node.value)) return node;
+    return fail();
+  });
+}
+
 class LatexReader {
   #at = 0;
-  constructor(private readonly source: string) {}
+  constructor(private readonly source: string, private readonly roman: boolean) {}
 
   /** The next token without reading it. */
   peek(): Token {
@@ -317,9 +344,12 @@ class LatexReader {
   }
 
   group(): MathNode[] {
+    const first = this.peek();
+    const declaration = this.roman && first.kind === "command" && first.name === "rm";
+    if (declaration) this.next();
     const nodes = this.row();
     if (this.next().kind !== "close") fail();
-    return nodes;
+    return declaration ? romanLetters(nodes) : nodes;
   }
 
   /** An operator's or function's argument: a group, or what follows up to the next operator. */
@@ -370,6 +400,9 @@ class LatexReader {
         this.#at = at;
         return [{ kind: "radical", body: this.argument() }];
       }
+      case "mathrm":
+        if (!this.roman || this.next().kind !== "open") return fail();
+        return romanLetters(this.group());
       case "text": {
         const text = this.raw();
         if (/\\(?![{}%#&_$])/.test(text)) fail();

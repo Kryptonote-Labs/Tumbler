@@ -36,3 +36,17 @@ describe("reading LaTeX", () => {
     for (const equation of equations) expect(latexToMath(mathToLatex(equation))).toEqual(equation);
   });
 });
+
+test("upright mathematical units and local roman subscripts survive editing", () => {
+  const read = (source: string) => latexToMath(source, { roman: true });
+  const source = String.raw`p_{\rm hyd}=12\ \mathrm{kg\,m^{-3}}`;
+  const equation = read(source)!;
+  const edited = { body: [...equation.body, ...read("+x")!.body] };
+  const output = mathToLatex(edited);
+  expect(output).toContain(String.raw`p_{\mathrm{hyd}}`);
+  expect(output).toContain(String.raw`\mathrm{kg}\,\mathrm{m}`);
+  expect(read(output)).toEqual(edited);
+  expect(latexToMath(source)).toBeUndefined();
+  expect(read(String.raw`\rm x+y`)).toBeUndefined();
+  expect(read(String.raw`\mathrm{\custom{a}}`)).toBeUndefined();
+});
