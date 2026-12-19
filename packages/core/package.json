@@ -3,6 +3,7 @@
   "version": "0.1.0-alpha.28",
   "description": "Format-neutral document commands, transactions, selection, and history for Tumbler.",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
     "./math": "./src/math/index.ts"
