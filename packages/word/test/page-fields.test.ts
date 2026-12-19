@@ -65,3 +65,12 @@ test('page totals in table cells update across the ten-page boundary', () => {
 test('authored fields reject text that cannot represent a single field', () => {
   expect(() => createWordArtifact({ paragraphs: [{ runs: [{ text: '12', field: 'PAGE' }] }] })).toThrow('object replacement');
 });
+
+test('page fields open in Word without a prompt to update them', () => {
+  const doc = model();
+  doc.updateStory(target, footer);
+  const artifact = openWordArtifact(doc.artifact().bytes());
+  const xml = wordStoryArtifact(artifact, artifact.document.headerFooters[0]!.part.name.value).document.source.source;
+  expect(xml).toContain('w:instr="NUMPAGES"');
+  expect(xml).not.toContain('w:dirty');
+});

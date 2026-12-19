@@ -6,6 +6,8 @@ const LOCAL_FILE_HEADER_SIGNATURE = 0x04034b50;
 const CENTRAL_DIRECTORY_ENTRY_SIGNATURE = 0x02014b50;
 const END_OF_CENTRAL_DIRECTORY_SIGNATURE = 0x06054b50;
 const UTF8_NAME_FLAG = 1 << 11;
+/** 1 January 1980, the earliest date ZIP has. Fixed, so the same content always gives the same bytes. */
+const DOS_EPOCH_DATE = 0x0021;
 const UINT16_MAX = 0xffff;
 const UINT32_MAX = 0xffffffff;
 
@@ -181,6 +183,7 @@ export function writeZipArchiveChanges(
     view.setUint16(4, 20, true);
     view.setUint16(6, flags, true);
     view.setUint16(8, input.compressionMethod, true);
+    view.setUint16(12, DOS_EPOCH_DATE, true);
     view.setUint32(14, input.checksum, true);
     view.setUint32(18, input.compressed.byteLength, true);
     view.setUint32(22, input.uncompressedSize, true);
@@ -233,6 +236,7 @@ function buildCentralRecord(entry: WrittenEntry): Uint8Array {
   view.setUint16(6, 20, true);
   view.setUint16(8, entry.flags, true);
   view.setUint16(10, entry.compressionMethod, true);
+  view.setUint16(14, DOS_EPOCH_DATE, true);
   view.setUint32(16, entry.checksum, true);
   view.setUint32(20, entry.compressed.byteLength, true);
   view.setUint32(24, entry.uncompressedSize, true);

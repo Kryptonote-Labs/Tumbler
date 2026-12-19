@@ -61,6 +61,12 @@ test('inline images retain surrounding text and logical offsets through packagin
   expect(image).toMatchObject({ startOffset: 7, endOffset: 8, width: 20, height: 10 });
 });
 
+test('inline images state that they have no space around them', () => {
+  const artifact = createWordArtifact({ blocks: [{ kind: 'image', bytes: png, contentType: 'image/png', width: 20, height: 10 }] });
+  // LibreOffice adds its own space when these are left out.
+  expect(artifact.document.source.source).toContain('<wp:inline distT="0" distB="0" distL="0" distR="0">');
+});
+
 test('authored floating images retain positioning and do not displace text', async () => {
   const image = { bytes: png, contentType: 'image/png' as const, width: 80, height: 40 };
   const make = (moveWithText: boolean) => createWordArtifact({ blocks: [paragraph('Before'), { kind: 'paragraph', runs: [{ text: '\uFFFC', image: { ...image, layout: 'front', alignment: 'right', moveWithText, y: 30 } }, { text: 'Alongside' }] }] });

@@ -13,11 +13,11 @@ export function pageFieldInstruction(instruction: string): WordPageField | undef
   const field = match?.[1]?.toUpperCase();
   return isWordPageField(field) ? field : undefined;
 }
-/** Simple fields remain editable and recalculable in Word. */
+/** Simple fields remain editable and recalculable in Word. They aren't marked dirty, as Word would ask to update them when the file opens. */
 export function pageFieldXml(run: WordTextRun): string {
   if (!isWordPageField(run.field) || run.text !== WORD_FIELD_CHARACTER || run.image)
     throw new TypeError('Page fields use one object replacement character.');
-  return `<w:fldSimple w:instr="${run.field}" w:dirty="true"><w:r>${run.format ? `<w:rPr>${runProperties(run.format)}</w:rPr>` : ''}<w:t>1</w:t></w:r></w:fldSimple>`;
+  return `<w:fldSimple w:instr="${run.field}"><w:r>${run.format ? `<w:rPr>${runProperties(run.format)}</w:rPr>` : ''}<w:t>1</w:t></w:r></w:fldSimple>`;
 }
 export function hasPageFields(blocks: readonly WordBlock[], kind?: WordPageField): boolean {
   return blocks.some(block => block.kind === 'table'
