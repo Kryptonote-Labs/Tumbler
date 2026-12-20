@@ -58,6 +58,22 @@ export function bindLatexShipout(
     }
     return false;
   }
+  // Only claim a shared line if the paragraph matches the PDF glyphs in
+  // full. A title can include several rows of authors and a date.
+  let anchors = plan.blocks.size;
+  for (const [position, { paragraph, rows }] of plan.shared) {
+    const value = text.get(paragraph);
+    if (!value || !/[\p{L}\p{N}]/u.test(value.text)) continue;
+    const rest = rows.slice(1);
+    const split = accept(paragraph, rest) ? 1
+      : rest.length > 1 && accept(paragraph, [rows.at(-1)!]) ? rows.length - 1
+      : 0;
+    if (!split) continue;
+    const heading = rows.slice(0, split);
+    blocks.set(position, heading);
+    accept(position, heading);
+    anchors += 2;
+  }
   for (const [index, { position, paragraphs, description, displays = [] }] of sources.entries()) {
     const boxes = plan.blocks.get(position);
     if (!boxes) continue;
@@ -299,6 +315,6 @@ export function bindLatexShipout(
     numbers,
     fonts,
     titleLines,
-    anchors: plan.blocks.size,
+    anchors,
   };
 }

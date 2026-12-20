@@ -66,6 +66,9 @@ export type ShipoutSource = {
   position: number;
   float: boolean;
   title?: boolean;
+  heading?: boolean;
+  prose?: boolean;
+  titleMetadata?: boolean;
   display?: boolean;
   minipage?: boolean;
   description?: boolean;
@@ -259,6 +262,22 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
     files.set(file, lines);
     for (let line = source.first; line <= source.last; line++)
       lines.set(line, lines.has(line) ? null : source);
+  }
+  // A heading and the prose after it can share one SyncTeX line. Collect
+  // their rows together, but don't assign either block until glyph matching.
+  const pairs = new Map<number, number>();
+  for (const [i, source] of sources.entries()) {
+    if (!source.heading && !source.title) continue;
+    const next = sources[i + 1];
+    if (!next?.prose || next.file !== source.file || source.first !== source.last ||
+        next.first !== source.first || next.last !== source.first) continue;
+    const sameLine = (other?: ShipoutSource) =>
+      other && other.file === source.file && other.first <= source.first && other.last >= source.first;
+    let before = i - 1;
+    while (source.title && sources[before]?.titleMetadata && sameLine(sources[before])) before--;
+    if (sameLine(sources[before]) || sameLine(sources[i + 2])) continue;
+    files.get(path(source.file))!.set(source.first, source);
+    pairs.set(source.position, next.position);
   }
   const inputs = new Map<number, Map<number, ShipoutSource | null>>();
   const minipages = new Set(sources.filter((s) => s.minipage).map((s) => s.position));
@@ -635,5 +654,11 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
       });
     }
   }
-  return { pages, blocks, headers, headerBounds, footers };
+  const shared = new Map<number, { paragraph: number; rows: ShipoutBox[] }>();
+  for (const [position, paragraph] of pairs) {
+    const rows = blocks.get(position);
+    blocks.delete(position);
+    if (rows && rows.length > 1) shared.set(position, { paragraph, rows });
+  }
+  return { pages, blocks, headers, headerBounds, footers, shared };
 }

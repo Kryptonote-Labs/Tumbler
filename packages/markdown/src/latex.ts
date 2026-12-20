@@ -1794,6 +1794,9 @@ export function latexSourceMap(document: Node) {
           }
           return [{
             ...range(block),
+            ...(node.type.name === 'latex_heading' && { heading: true as const }),
+            ...(node.type.name === 'paragraph' && { prose: true as const }),
+            ...(node.type.name === 'latex_raw' && /^\\(?:title|author|date)\s*\{/.test(String(node.attrs.source)) && { titleMetadata: true as const }),
             ...(node.type.name === 'latex_display_math' && { display: true as const }),
             file: file ?? mainFile,
             float: node.type.name === 'latex_raw' && /^\\begin\s*\{(?:table|figure)\*?\}/.test(String(node.attrs.source)),
