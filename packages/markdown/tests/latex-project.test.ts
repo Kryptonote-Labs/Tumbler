@@ -6,7 +6,7 @@ import {
   latexEffectivePrefix, latexFlow, latexNumbering, latexPageLayout, layoutLatexDrawing,
   paginateLatex, parseLatexProject, readLatexDrawing, readLatexFigure, replaceLatexSource, serializeLatexProject,
   latexProjectFileUsage, setLatexCaption, interpretLatexText, readLatexTextMacros, latexTitleArguments,
-  materializeLatexStructures,
+  createLatexInclude, materializeLatexStructures,
 } from '../src/latex';
 
 test('unlinking a chapter in Visual retains the most recent chapter file and can be undone', () => {
@@ -259,4 +259,39 @@ test('a package read with \\input counts as a used project file', () => {
   );
   expect(latexProjectFileUsage(doc).get('lab.sty')).toBe(1);
   expect(latexEffectivePrefix(doc)).toContain('\\newcommand{\\lab}{Lab}');
+});
+
+test('independent source edits survive across two occurrences of a chapter', () => {
+  const doc = parseLatexProject('main.tex', new Map([
+    ['main.tex', String.raw`\begin{document}
+\input{intro}
+
+Interlude.
+
+\input{intro}
+\end{document}`],
+    ['intro.tex', 'Intro content.\n'],
+  ]));
+  const writer = latexState(doc, 0, 'writer');
+  const tr = writer.tr;
+  for (const step of replaceLatexSource(doc, 'New content.\n', 'intro.tex').steps) tr.step(step);
+  const local = writer.apply(tr.setMeta('latexSourceEdit', true));
+  const incoming = replaceLatexSource(doc, 'Intro text.\n', 'intro.tex').steps;
+  const result = local.apply(receiveTransaction(local, incoming, incoming.map(() => 'peer')));
+  expect(serializeLatexProject(result.doc)?.files.get('intro.tex')).toBe('New text.\n');
+  expect(result.doc.textContent.match(/New text\./g)).toHaveLength(2);
+});
+
+test('linking a detached chapter offline picks up its latest saved contents', () => {
+  const main = String.raw`\begin{document}Body.\end{document}`;
+  const doc = parseLatexProject('main.tex', new Map([
+    ['main.tex', main],
+    ['intro.tex', 'Original.\n'],
+  ]));
+  const writer = latexState(doc, 0, 'writer');
+  const insert = createLatexInclude(doc, 'intro', 0)!;
+  const local = writer.apply(writer.tr.insert(0, insert));
+  const incoming = replaceLatexSource(doc, 'Revised.\n', 'intro.tex').steps;
+  const result = local.apply(receiveTransaction(local, incoming, incoming.map(() => 'peer')));
+  expect(serializeLatexProject(result.doc)?.files.get('intro.tex')).toBe('Revised.\n');
 });

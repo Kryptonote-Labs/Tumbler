@@ -1597,6 +1597,30 @@ export function retainDetachedLatexFiles(transform: Transform, before: Node) {
 
 /** A replayed unlink must save the chapter as it was after receiving other editors' changes. */
 export function refreshRebasedLatexFiles(transform: Transform, rebased: Transform) {
+  // A component inserted offline carries a snapshot. Resolve it against the file
+  // the peer actually saved before the insertion replayed.
+  const projectFiles: LatexProject | null = transform.doc.attrs.latexProject;
+  if (projectFiles) {
+    const changed = new Set<string>();
+    rebased.steps.forEach((step, i) => {
+      if (step instanceof LatexProjectFileStep && rebased.mapping.getMirror(i) === undefined)
+        changed.add(step.path);
+    });
+    const doc = transform.doc;
+    doc.descendants((node, pos) => {
+      if (node.type.name !== 'latex_include') return !node.isTextblock;
+      const path: string = node.attrs.path;
+      if (!changed.has(path) || !Object.hasOwn(projectFiles.files, path)) return true;
+      const project = serializeLatexProject(doc)!;
+      project.files.set(path, projectFiles.files[path]!);
+      const latest = projectInclude(doc, project, node.attrs.open, pos, node.attrs.before);
+      if (latest && !latest.eq(node)) {
+        const at = transform.mapping.map(pos);
+        transform.replaceWith(at, at + node.nodeSize, latest);
+      }
+      return false;
+    });
+  }
   const snapshots = new Map<string, LatexProjectFileStep>();
   for (const step of rebased.steps) {
     if (!(step instanceof LatexProjectFileStep)) continue;
@@ -1618,6 +1642,44 @@ export function refreshRebasedLatexFiles(transform: Transform, rebased: Transfor
     if (project?.files[path] === snapshots.get(path)?.after)
       updateLatexProjectFile(transform, path, latexIncludeSource(node), true);
   }
+}
+
+/** Keep independent paragraphs and repeated includes separate during collaborative replay. */
+function sourceChanges(tr: Transform, before: Node, after: Node, start: number): boolean {
+  if (before.eq(after)) return true;
+  if (!before.sameMarkup(after) || before.isLeaf) return false;
+  if (before.isTextblock) {
+    if (before.textContent === after.textContent &&
+        before.children.every(node => node.isText) && after.children.every(node => node.isText)) {
+      // Formatting should follow concurrent typing without replacing any characters.
+      after.forEach((node, offset) => {
+        const from = start + offset;
+        const to = from + node.nodeSize;
+        tr.doc.nodesBetween(from, to, (old, pos) => {
+          if (!old.isText) return;
+          for (const mark of old.marks)
+            if (!mark.isInSet(node.marks))
+              tr.removeMark(Math.max(from, pos), Math.min(to, pos + old.nodeSize), mark);
+        });
+        for (const mark of node.marks) tr.addMark(from, to, mark);
+      });
+      return true;
+    }
+    const from = before.content.findDiffStart(after.content);
+    const end = before.content.findDiffEnd(after.content);
+    if (from === null || !end) return false;
+    const overlap = Math.max(0, from - Math.min(end.a, end.b));
+    tr.replace(start + from, start + end.a + overlap, after.slice(from, end.b + overlap));
+    return true;
+  }
+  if (before.childCount !== after.childCount) return false;
+  let offset = start + before.content.size;
+  for (let index = before.childCount - 1; index >= 0; index--) {
+    const child = before.child(index);
+    offset -= child.nodeSize;
+    if (!sourceChanges(tr, child, after.child(index), offset + 1)) return false;
+  }
+  return true;
 }
 
 /** Source mode and the hosted CLI turn source changes into normal, mappable editor steps. */
@@ -1662,6 +1724,11 @@ export function replaceLatexSource(document: Node, source: string, file?: string
       for (const step of sourceEdit.steps) transform.step(step);
       return transform;
     }
+  }
+  const separate = new Transform(previous);
+  if (sourceChanges(separate, previous, next, 0) && separate.doc.eq(next)) {
+    for (const step of separate.steps) transform.step(step);
+    return transform;
   }
   const end = previous.content.findDiffEnd(next.content)!;
   const overlap = from - Math.min(end.a, end.b);
