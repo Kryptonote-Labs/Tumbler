@@ -21,7 +21,13 @@ export function latexProjectEntry(files: ReadonlyMap<string, string>) {
   const roots = [...files].filter(([path, text]) => /\.tex$/i.test(path) && !!documentBody(text)).map(([path]) => path);
   if (roots.length === 1) return roots[0];
   const conventional = roots.filter(path => /(?:^|\/)main\.tex$/i.test(path));
-  if (conventional.length === 1) return conventional[0];
+  // A ZIP may wrap the project in a folder and contain nested backup copies.
+  const depth = (path: string) => path.split('/').length;
+  conventional.sort((a, b) => depth(a) - depth(b));
+  const [first, second] = conventional;
+  if (first && (!second || depth(first) < depth(second))) return first;
+  if (second)
+    throw new RangeError('This archive has multiple main.tex files at the same level. Upload just one project.');
   throw new RangeError(roots.length
     ? 'This archive has multiple main LaTeX files. Name the intended entry main.tex.'
     : 'This archive has no complete LaTeX document.');
