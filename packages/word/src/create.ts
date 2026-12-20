@@ -46,6 +46,19 @@ export interface CreateWordOptions {
   readonly page?: { readonly width: number; readonly height: number; readonly margin: number };
   readonly author?: string;
   readonly lastModifiedBy?: string;
+  /** Default header and footer of the final section, written with the body so the package is parsed once.
+   * They take text, hyperlinks, page fields and equations; pictures, charts, ink, shapes and lists need `createWordStory`. */
+  readonly header?: readonly WordContentBlock[];
+  readonly footer?: readonly WordContentBlock[];
+}
+
+type WordStoryContent = ReturnType<typeof authoredContent>;
+
+/** Stories here share no media, numbering or drawing ids with the body, so anything that needs them is refused. */
+function plainStory(kind: 'header' | 'footer', story: WordStoryContent): WordStoryContent {
+  if (story.parts.length || story.charts.length || story.content.includes('<w:drawing') || story.content.includes('<w:pict'))
+    throw new TypeError(`A created ${kind} takes text, hyperlinks, page fields and equations only.`);
+  return story;
 }
 
 /** Creates an editable DOCX, staging chart data and related parts with the shared chart engine. */
@@ -68,14 +81,28 @@ export function createWordArtifact(options: CreateWordOptions = {}): WordArtifac
     marginLeftTwips: Math.round(page.margin * 20), marginRightTwips: Math.round(page.margin * 20),
   }, options.themeColours);
   const content = authored.content;
+  const stories = (['header', 'footer'] as const).flatMap(kind => {
+    const blocks = options[kind];
+    return blocks === undefined ? [] : [{ kind, story: plainStory(kind, authoredContent(blocks, page.width - page.margin * 2, {}, options.themeColours)) }];
+  });
+  const storyTypes = stories.map(({ kind }) => `<Override PartName="/word/${kind}1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml"/>`).join('');
+  const storyRelationships = stories.map(({ kind }) => `<Relationship Id="${kind}" Type="${office}${kind}" Target="${kind}1.xml"/>`).join('');
+  const storyReferences = stories.map(({ kind }) => `<w:${kind}Reference w:type="default" r:id="${kind}"/>`).join('');
+  const storyParts = stories.flatMap(({ kind, story }) => {
+    const root = kind === 'header' ? 'hdr' : 'ftr';
+    const part: [string, string][] = [[`word/${kind}1.xml`, `<w:${root} xmlns:w="${namespace}" xmlns:r="${office.slice(0, -1)}">${story.content}</w:${root}>`]];
+    if (story.relationships) part.push([`word/_rels/${kind}1.xml.rels`, `<Relationships xmlns="${relationships}">${story.relationships}</Relationships>`]);
+    return part;
+  });
   const parts = [
     ['word/theme/theme1.xml', wordThemeXml(options.themeColours)],
-    ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${authored.contentTypes}</Types>`],
+    ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${authored.contentTypes}${storyTypes}</Types>`],
     ['_rels/.rels', `<Relationships xmlns="${relationships}"><Relationship Id="document" Type="${office}officeDocument" Target="word/document.xml"/><Relationship Id="properties" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`],
-    ['word/_rels/document.xml.rels', `<Relationships xmlns="${relationships}"><Relationship Id="styles" Type="${office}styles" Target="styles.xml"/><Relationship Id="settings" Type="${office}settings" Target="settings.xml"/><Relationship Id="theme" Type="${office}theme" Target="theme/theme1.xml"/>${authored.relationships}</Relationships>`],
-    ['word/document.xml', `<w:document xmlns:w="${namespace}" xmlns:r="${office.slice(0, -1)}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${content}<w:sectPr><w:pgSz w:w="${Math.round(page.width * 20)}" w:h="${Math.round(page.height * 20)}"/><w:pgMar w:top="${Math.round(page.margin * 20)}" w:right="${Math.round(page.margin * 20)}" w:bottom="${Math.round(page.margin * 20)}" w:left="${Math.round(page.margin * 20)}" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="${relationships}"><Relationship Id="styles" Type="${office}styles" Target="styles.xml"/><Relationship Id="settings" Type="${office}settings" Target="settings.xml"/><Relationship Id="theme" Type="${office}theme" Target="theme/theme1.xml"/>${authored.relationships}${storyRelationships}</Relationships>`],
+    ['word/document.xml', `<w:document xmlns:w="${namespace}" xmlns:r="${office.slice(0, -1)}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${content}<w:sectPr>${storyReferences}<w:pgSz w:w="${Math.round(page.width * 20)}" w:h="${Math.round(page.height * 20)}"/><w:pgMar w:top="${Math.round(page.margin * 20)}" w:right="${Math.round(page.margin * 20)}" w:bottom="${Math.round(page.margin * 20)}" w:left="${Math.round(page.margin * 20)}" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${namespace}"><w:docDefaults><w:rPrDefault><w:rPr>${runProperties(options.defaultFormat ?? { fontFamily: 'Aptos', fontSizePoints: 12 })}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>${paragraphDefaults}</w:pPr></w:pPrDefault></w:docDefaults>${WORD_BUILTIN_STYLES.map(builtinStyleXml).join('')}</w:styles>`],
     ['word/settings.xml', `<w:settings xmlns:w="${namespace}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`],
+    ...storyParts,
     ['docProps/core.xml', `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">${options.author === undefined ? '' : `<dc:creator>${xml(options.author)}</dc:creator>`}${options.lastModifiedBy === undefined ? '' : `<cp:lastModifiedBy>${xml(options.lastModifiedBy)}</cp:lastModifiedBy>`}</cp:coreProperties>`],
   ];
   const empty = new Uint8Array(22);
