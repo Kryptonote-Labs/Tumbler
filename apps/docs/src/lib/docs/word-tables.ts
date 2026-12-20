@@ -25,6 +25,8 @@ const bytes = model.artifact().bytes();` },
       { kind: 'table', headers: ['Property', 'Sets'], rows: [
         ['`columnWidths`', 'Each column\'s width in points, left to right.'],
         ['`rowFormats`', 'One entry per row. `heightTwips` is the height, and `heightRule` is `\'auto\'`, `\'atLeast\'` or `\'exact\'`.'],
+        ['`rowFormats[].cantSplit`', '`true` moves the whole row to the next page when it doesn\'t fit, instead of splitting it.'],
+        ['`rowFormats[].repeatHeader`', '`true` repeats the row on every page the table reaches. It works on the first row, and on the rows directly below it that also set it.'],
         ['`format.shading`', 'The cell\'s background colour.'],
         ['`format.borders`', 'Borders per side, each with a style, width in points and colour.'],
         ['`format.verticalAlignment`', '`\'top\'`, `\'center\'` or `\'bottom\'`.'],

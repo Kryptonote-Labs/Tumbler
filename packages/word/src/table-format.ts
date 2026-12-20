@@ -23,6 +23,10 @@ export interface WordCellFormat {
 export interface WordRowFormat {
   readonly heightTwips?: number;
   readonly heightRule?: 'auto' | 'atLeast' | 'exact';
+  /** Move the whole row to the next page when it does not fit. */
+  readonly cantSplit?: boolean;
+  /** Repeat the row at the top of every page the table reaches. Applies to leading rows only. */
+  readonly repeatHeader?: boolean;
 }
 const color = isWordColour;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -40,9 +44,10 @@ export function isWordCellFormat(value: unknown): value is WordCellFormat {
   return true;
 }
 export function isWordRowFormat(value: unknown): value is WordRowFormat {
-  return record(value) && Object.keys(value).every(k => ['heightTwips', 'heightRule'].includes(k)) &&
+  return record(value) && Object.keys(value).every(k => ['heightTwips', 'heightRule', 'cantSplit', 'repeatHeader'].includes(k)) &&
     (value.heightTwips === undefined || Number.isSafeInteger(value.heightTwips) && Number(value.heightTwips) >= 0 && Number(value.heightTwips) <= 31680) &&
-    (value.heightRule === undefined || ['auto', 'atLeast', 'exact'].includes(String(value.heightRule)));
+    (value.heightRule === undefined || ['auto', 'atLeast', 'exact'].includes(String(value.heightRule))) &&
+    [value.cantSplit, value.repeatHeader].every(flag => flag === undefined || typeof flag === 'boolean');
 }
 const attr = (e: LosslessXmlElement, ns: string, name: string) => e.attributes.find(a => a.namespaceUri === ns && a.localName === name)?.value;
 export const tableChild = (e: LosslessXmlElement | undefined, ns: string, name: string) => e?.children.find((n): n is LosslessXmlElement => n.kind === 'element' && n.namespaceUri === ns && n.localName === name);
@@ -77,9 +82,22 @@ export function borderXml(borders: WordTableBorders, strict = false): string {
   const output = orderedPropertyXml('tcBorders', values);
   return strict ? output.replace(/<w:(left|right)\b/g, (_, side: string) => `<w:${tableBorderName(side, true)}`) : output;
 }
-export function rowFormatXml(format: WordRowFormat): string {
+/** Only the properties the format sets, so a source row keeps the others. */
+export function rowFormatXml(format: WordRowFormat): Map<string, string> {
   if (!isWordRowFormat(format)) throw new TypeError('Invalid row formatting.');
-  return `<w:trHeight w:val="${format.heightTwips ?? 0}" w:hRule="${format.heightRule ?? 'atLeast'}"/>`;
+  const values = new Map<string, string>();
+  if (format.cantSplit !== undefined) values.set('cantSplit', `<w:cantSplit${format.cantSplit ? '' : ' w:val="0"'}/>`);
+  if (format.heightTwips !== undefined || format.heightRule !== undefined) values.set('trHeight', `<w:trHeight w:val="${format.heightTwips ?? 0}" w:hRule="${format.heightRule ?? 'atLeast'}"/>`);
+  if (format.repeatHeader !== undefined) values.set('tblHeader', `<w:tblHeader${format.repeatHeader ? '' : ' w:val="0"'}/>`);
+  return values;
+}
+
+/** CT_TrPr combines the grid offsets with the row's own format. */
+export function authoredRowPropertiesXml(grid: { readonly before: number; readonly after: number }, format: WordRowFormat | undefined): string {
+  const values = format ? rowFormatXml(format) : new Map<string, string>();
+  values.set('gridBefore', `<w:gridBefore w:val="${grid.before}"/>`);
+  values.set('gridAfter', `<w:gridAfter w:val="${grid.after}"/>`);
+  return orderedPropertyXml('trPr', values);
 }
 
 /** CT_TcPr combines structural and visual properties before ordering them. */

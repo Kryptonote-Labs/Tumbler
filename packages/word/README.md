@@ -749,8 +749,10 @@ context for the `fit-table` operation.
 
 Authored table cells accept `format` with `shading` (`#RRGGBB` or `transparent`),
 `borders` (`top`, `right`, `bottom`, `left`), `verticalAlignment` and `margins` in
-Twips. Tables accept `rowFormats`, parallel to `rows`, with `heightTwips` and
-`heightRule` (`auto`, `atLeast`, `exact`). Column widths remain in points.
+Twips. Tables accept `rowFormats`, parallel to `rows`, with `heightTwips`,
+`heightRule` (`auto`, `atLeast`, `exact`), `cantSplit` to keep a row on one page and
+`repeatHeader` to repeat leading rows on every page. Properties left out keep the
+source row's value. Column widths remain in points.
 
 ```ts
 const cell = {
@@ -768,7 +770,7 @@ use `wordTableBorderCss` from `@tumblerjs/svelte`.
 For collaborative documents, use a `table-format` change through
 `createWordCommands().wordTransaction`, with the same anchored target, table ID
 and cell ID as structural table edits. Its `patch` selects `cell`, `row`, `column`
-or `table` scope, and accepts `cell`, `row`, and `columnWidths` changes. Row height
+or `table` scope, and accepts `cell`, `row`, and `columnWidths` changes. Row formatting
 always applies to the target row, or all rows for table scope. The operation changes
 paragraph metadata without replacing cell text, preserving collaboration and undo.
 
