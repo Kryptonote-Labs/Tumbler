@@ -582,3 +582,36 @@ test('soft source newlines have the same printed word anchors as spaces', () => 
   const cuts = latexShipoutLines(latexShipoutText(doc.firstChild!), [row], glyphs);
   expect(cuts?.words).toContainEqual({ line: 0, offset: 6, x: 65 });
 });
+
+test('a heading and its paragraph on one input line require matching printed prose', () => {
+  const trace = `Input:1:main.tex
+{1
+(1,3:0,1000000:6000000,500000,0
+x1,3:3000000,1000000
+)
+(1,4:0,2000000:6000000,500000,0
+x1,3:3000000,2000000
+)
+}1`;
+  for (const command of [String.raw`\section{Short}`, String.raw`\title{Short}\author{A}\maketitle`]) {
+    const doc = parseLatex(String.raw`\documentclass{article}
+\begin{document}
+${command} Body.
+\end{document}`);
+    const sources = latexSourceMap(doc).shipoutSources('main.tex');
+    const heading = sources.at(-2)!.position;
+    const body = sources.at(-1)!.position;
+    const text = new Map([[body, latexShipoutText(doc.nodeAt(body)!)]]);
+    const plan = readLatexShipout(trace, sources)!;
+    expect(plan.blocks.size).toBe(0);
+    const rows = plan.shared.get(heading)!.rows;
+    const bind = (word: string) => bindLatexShipout(plan, sources, text,
+      rows.map(({ page, baseline }, i) => ({ page, baseline, x: 0, text: i ? word : 'Short' })),
+    );
+    expect(bind('Other').boxes.size).toBe(0);
+    const result = bind('Body.');
+    expect(result.boxes.get(heading)).toEqual([rows[0]!]);
+    expect(result.boxes.get(body)).toEqual([rows[1]!]);
+    expect(result.cuts.has(body)).toBe(true);
+  }
+});
