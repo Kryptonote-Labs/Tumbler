@@ -517,8 +517,8 @@ export class NativeWordDocument implements WordLayoutSource {
             elementId: allocate(),
             gridBefore: grid.rowGrids[rowIndex]!.before,
             gridAfter: grid.rowGrids[rowIndex]!.after,
-            cantSplit: compiled?.rows.get(source.rowSources?.[rowIndex]!)?.cantSplit ?? false,
-            repeatHeader: compiled?.rows.get(source.rowSources?.[rowIndex]!)?.repeatHeader ?? false,
+            cantSplit: source.rowFormats?.[rowIndex]?.cantSplit ?? compiled?.rows.get(source.rowSources?.[rowIndex]!)?.cantSplit ?? false,
+            repeatHeader: source.rowFormats?.[rowIndex]?.repeatHeader ?? compiled?.rows.get(source.rowSources?.[rowIndex]!)?.repeatHeader ?? false,
             heightTwips: source.rowFormats?.[rowIndex]?.heightTwips ?? compiled?.rows.get(source.rowSources?.[rowIndex]!)?.heightTwips,
             heightRule: source.rowFormats?.[rowIndex]?.heightRule ?? compiled?.rows.get(source.rowSources?.[rowIndex]!)?.heightRule ?? 'auto' as const,
             cells: row.map(({ cell, column, span, width: cellWidth }) => ({

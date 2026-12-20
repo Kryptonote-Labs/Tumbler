@@ -108,8 +108,8 @@ export function renderWordBlocks(
         const rowGrid = block.rowGrids?.[index];
         if (rowGrid || block.rowFormats?.[index]) {
           const props = markup.children(rowElement, 'trPr')[0];
-          const replacements = new Map<string, string>();
-          if (block.rowFormats?.[index]) replacements.set('trHeight', rowFormatXml(block.rowFormats[index]!));
+          const rowFormat = block.rowFormats?.[index];
+          const replacements = rowFormat ? rowFormatXml(rowFormat) : new Map<string, string>();
           for (const [name, value] of [
             ['gridBefore', rowGrid?.before ?? 0],
             ['gridAfter', rowGrid?.after ?? 0],

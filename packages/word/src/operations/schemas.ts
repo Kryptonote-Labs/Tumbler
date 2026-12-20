@@ -76,7 +76,7 @@ export const tableFormat = z
       .optional(),
     row: z
       .custom<import('../table-format.ts').WordRowFormat>(isWordRowFormat)
-      .describe('Optional heightTwips and heightRule auto|atLeast|exact. 20 twips per point.')
+      .describe('Optional heightTwips and heightRule auto|atLeast|exact, 20 twips per point; cantSplit and repeatHeader booleans. repeatHeader applies to leading rows only.')
       .optional(),
     columnWidths: z.array(z.number().positive()).optional(),
   })
