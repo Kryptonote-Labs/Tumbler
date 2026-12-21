@@ -76,3 +76,20 @@ test('recovery stays inside CMaps and retains malformed structure checks', () =>
     'complete UTF-16BE',
   );
 });
+
+test('MacRoman letters use the named Helvetica glyph metrics', () => {
+  const document = openPdfDocument(
+    pdfFixture([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 160] /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>',
+      pdfStream('BT /F 10 Tf 24 110 Td <418e> Tj ET'),
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>',
+    ]),
+  );
+  const scene = new PdfInterpreter(document).page(0);
+  expect(scene.text).toBe('Aé');
+  const { items } = pdfTextContent(scene);
+  expect(items[0]?.width).toBeCloseTo(0.667, 3);
+  expect(items[1]?.width).toBeCloseTo(0.556, 3);
+});

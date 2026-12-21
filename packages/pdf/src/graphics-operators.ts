@@ -27,6 +27,9 @@ import {
   deviceCMYK,
   type PdfColourSpace,
 } from "./colour.ts";
+// Only the opt-in mixed renderer consumes this paint. The interpreter
+// extracts its bounds before returning the vector scene.
+export const rasterPattern = "raster-pattern";
 export function createGraphicsOperators(
   context: Execution,
   source: PdfSource,
@@ -34,6 +37,7 @@ export function createGraphicsOperators(
   elements: PdfSceneElement[],
   base: () => { id: string; source: PdfSceneSource; state: PdfPaintState },
   resource: (category: string, key: string) => PdfValue,
+  allowRaster = false,
 ) {
   const pathPoint = (command: PdfPathCommand) =>
     context.path.push({ ...command, transform: context.state.transform });
@@ -46,6 +50,7 @@ export function createGraphicsOperators(
     if (operands.length !== 1)
       return unsupported("Uncoloured tiling patterns need their base colour components.");
     const pattern = dictionary(resource("Pattern", name(operands[0])));
+    if (allowRaster && integer(pattern.get("PatternType")) === 1) return rasterPattern;
     if (integer(pattern.get("PatternType")) !== 2)
       return unsupported("Tiling PDF patterns need a repeating pattern scene.");
     return {

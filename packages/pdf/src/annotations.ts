@@ -13,13 +13,26 @@ import {
 } from "./objects.ts";
 import { matrix } from "./matrix.ts";
 import { initialState, execution, type Execution } from "./graphics-state.ts";
-import type { PdfSceneElement } from "./scene.ts";
+import type { PdfSceneElement, PdfPageScene } from "./scene.ts";
 export function pdfTextString(value: PdfString) {
   if (value.bytes[0] === 254 && value.bytes[1] === 255)
     return new TextDecoder("utf-16be").decode(value.bytes.subarray(2));
   if (value.bytes[0] === 239 && value.bytes[1] === 187 && value.bytes[2] === 191)
     return new TextDecoder().decode(value.bytes.subarray(3));
   return new TextDecoder("windows-1252").decode(value.bytes);
+}
+
+// Hyperref emits a solid RGB link border without an appearance stream.
+// An explicit appearance, border style or zero width takes precedence.
+function linkBorder(source: PdfSource, annotation: PdfDictionary) {
+  if (annotation.has("AP") || annotation.has("BS")) return;
+  const border = source.resolve(annotation.get("Border"));
+  const color = source.resolve(annotation.get("C"));
+  if (!Array.isArray(border) || border.length !== 3 || border[0] !== 0 || border[1] !== 0 ||
+      typeof border[2] !== "number" || border[2] <= 0 ||
+      !Array.isArray(color) || color.length !== 3 ||
+      !color.every((v): v is number => typeof v === "number" && v >= 0 && v <= 1)) return;
+  return { width: border[2], color: "rgb(" + color.map(v => Math.round(v * 255)).join(",") + ")" };
 }
 
 export function interpretAnnotations(
@@ -34,11 +47,7 @@ export function interpretAnnotations(
     instance: string,
   ) => void,
 ) {
-  const annotations: {
-    subtype: string;
-    contents: string;
-    rect: readonly [number, number, number, number] | undefined;
-  }[] = [];
+  const annotations: PdfPageScene["annotations"][number][] = [];
   const rawAnnotations = source.resolve(page.dictionary.get("Annots"));
   if (Array.isArray(rawAnnotations))
     for (const [index, raw] of rawAnnotations.entries()) {
@@ -52,12 +61,15 @@ export function interpretAnnotations(
           ? rectValue.map((item) => number(item))
           : undefined;
       const typedRect = rect ? ([rect[0]!, rect[1]!, rect[2]!, rect[3]!] as const) : undefined;
+      const hidden = flags & (1 | 2 | 32);
+      const border = subtype === "Link" && !hidden ? linkBorder(source, annotation) : undefined;
       annotations.push({
+        ...(border && { border }),
         subtype,
         contents: contents instanceof PdfString ? pdfTextString(contents) : "",
         rect: typedRect,
       });
-      if (flags & 1 || flags & 2 || flags & 32) continue;
+      if (hidden) continue;
       const appearance = source.resolve(annotation.get("AP"));
       if (!(appearance instanceof Map) || !typedRect) continue;
       let normal = source.resolve(appearance.get("N"));

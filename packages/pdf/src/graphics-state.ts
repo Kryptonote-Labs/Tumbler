@@ -3,6 +3,7 @@ import type { PdfFont } from "./fonts.ts";
 import { deviceGray, type PdfColourSpace } from "./colour.ts";
 import { identity, type PdfMatrix } from "./matrix.ts";
 export type State = { -readonly [K in keyof PdfPaintState]: PdfPaintState[K] } & {
+  rasterMask?: boolean;
   fillSpace: PdfColourSpace;
   strokeSpace: PdfColourSpace;
   font: PdfFont | undefined;

@@ -29,8 +29,22 @@ function nativeJpegFilters(source: PdfSource, info: PdfDictionary, resources: Pd
     if (decode.some((value, index) => value !== index % 2))
       unsupported("JPEG sample Decode transformations need a component-aware JPEG decoder.");
   }
-  if (info.has("Mask") || info.has("SMask") || info.get("ImageMask") === true)
+  if (info.has("Mask") || info.get("ImageMask") === true)
     unsupported("JPEG image masks need component-aware decoding before composition.");
+  const soft = source.resolve(info.get("SMask"));
+  if (soft instanceof PdfStream) {
+    const mask = soft.dictionary;
+    if (mask.has("Matte") || mask.has("SMask") || mask.has("Mask") || mask.get("ImageMask") === true)
+      unsupported("JPEG composition requires a separate opacity plane.");
+    const gray = colourSpace(source, mask.get("ColorSpace"), resources);
+    if (gray.components !== 1 || gray.indexed)
+      unsupported("JPEG soft masks require grayscale samples.");
+    const filter = source.resolve(mask.get("Filter"));
+    if (["DCTDecode", "DCT"].includes(name(Array.isArray(filter) ? filter.at(-1) : filter ?? undefined)))
+      unsupported("Encoded JPEG opacity needs a component-aware decoder.");
+  } else if (soft !== null && name(soft) !== "None") {
+    invalid("Expected a PDF soft mask stream.");
+  }
   const params = source.resolve(info.get("DecodeParms"));
   const terminalParams = Array.isArray(params)
     ? source.resolve(params[params.length - 1])
@@ -74,6 +88,17 @@ export function decodePdfImage(
   if (![1, 2, 4, 8, 16].includes(bits)) return invalid("Invalid PDF image component depth.");
   const filters = nativeJpegFilters(source, info, resources);
   if (filters) {
+    // A separate grayscale soft mask needs no access to JPEG components.
+    // Keep the compressed colour data intact until the host decodes it.
+    const soft = source.resolve(info.get("SMask"));
+    let softMask: PdfImageData | undefined;
+    if (soft instanceof PdfStream) {
+      checkMaskResolution(source, info, width, height);
+      const mask = decodePdfImage(source, soft.dictionary, source.encodedStream(soft), resources, depth + 1);
+      if (!mask.rgba || mask.stencil) return unsupported("Expected sampled grayscale opacity.");
+      for (let i = 0; i < mask.rgba.length; i += 4) mask.rgba[i + 3] = mask.rgba[i]!;
+      softMask = mask;
+    }
     const prefix = new Map(info);
     prefix.set("Filter", filters.slice(0, -1));
     const parameters = source.resolve(info.get("DecodeParms"));
@@ -85,6 +110,7 @@ export function decodePdfImage(
       rgba: undefined,
       encoded: decodePdfStream(encoded, prefix, (value) => source.resolve(value)),
       mime: "image/jpeg",
+      ...(softMask && { softMask }),
       interpolate: info.get("Interpolate") === true,
       stencil: false,
     };
@@ -163,6 +189,7 @@ export function decodePdfImage(
     width,
     height,
     rgba,
+    ...(softMask instanceof PdfStream && { independentAlpha: true }),
     encoded: undefined,
     mime: undefined,
     interpolate: info.get("Interpolate") === true,

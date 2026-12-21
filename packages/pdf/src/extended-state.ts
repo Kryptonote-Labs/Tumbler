@@ -38,6 +38,7 @@ export function applyExtendedState(
   state: State,
   fonts: WeakMap<PdfDictionary, PdfFont>,
   resolveFont: (key: string) => PdfFont,
+  allowRaster = false,
 ) {
   for (const [key, value] of info) {
     if (key === "LW") state.lineWidth = number(value);
@@ -60,8 +61,11 @@ export function applyExtendedState(
       const mode = modes.map((mode) => blendModes[mode]).find(Boolean);
       if (!mode) unsupported("PDF blend mode has no supported canvas equivalent.");
       state.blend = mode;
-    } else if (key === "SMask" && !(value instanceof PdfName && value.value === "None"))
-      unsupported("PDF soft-mask graphics groups need an isolated compositing surface.");
+    } else if (key === "SMask") {
+      state.rasterMask = !(value instanceof PdfName && value.value === "None");
+      if (state.rasterMask && !allowRaster)
+        unsupported("PDF soft-mask graphics groups need an isolated compositing surface.");
+    }
     else if (key === "D") {
       const dash = array(source.resolve(value));
       state.dash = array(dash[0]).map((value) => number(value));

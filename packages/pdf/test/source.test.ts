@@ -127,3 +127,11 @@ test("Flate and PNG predictor decoding restores sample bytes exactly", () => {
   ]);
   expect(decodePdfStream(zlibSync(raw), info)).toEqual(Uint8Array.of(10, 20, 30, 15, 25, 35));
 });
+
+test("an explicit CJK font map takes precedence over pdfTeX's automatic map", () => {
+  const parse = (body: string) => new PdfSyntax(new TextEncoder().encode(body)).value();
+  const font = parse("<< /Type /Font /ToUnicode 10 0 R /ToUnicode 11 0 R >>");
+  expect(font instanceof Map && font.get("ToUnicode")).toEqual(new PdfReference(11, 0));
+  expect(() => parse("<< /Type /Font /Widths 10 0 R /Widths 11 0 R >>")).toThrow("Duplicate");
+  expect(() => parse("<< /ToUnicode 10 0 R /ToUnicode 11 0 R >>")).toThrow("Duplicate");
+});

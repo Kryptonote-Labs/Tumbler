@@ -43,6 +43,7 @@ import {
   type PdfImageElement,
   type PdfImageData,
 } from "./scene.ts";
+import { vectorLayer } from "./vector-layer.ts";
 import { PdfSyntax } from "./syntax.ts";
 
 const documentFonts = new WeakMap<PdfDocument, WeakMap<PdfDictionary, PdfFont>>();
@@ -56,7 +57,7 @@ export class PdfInterpreter {
   constructor(
     readonly document: PdfDocument,
     private limits: PdfExecutionLimits = {},
-    private options: { deferImages?: boolean; checkImageCompatibility?: boolean } = {},
+    private options: { deferImages?: boolean; checkImageCompatibility?: boolean; mixedRendering?: boolean } = {},
   ) {
     this.fonts = documentFonts.get(document) ?? new WeakMap<PdfDictionary, PdfFont>();
     documentFonts.set(document, this.fonts);
@@ -94,12 +95,13 @@ export class PdfInterpreter {
       .filter((element) => element.kind === "glyph")
       .map((element) => element.glyph.unicode)
       .join("");
+    const viewport = pageViewport(page);
     const scene: PdfPageScene = {
       page,
       width: page.width,
       height: page.height,
-      viewport: pageViewport(page),
-      elements,
+      viewport,
+      ...(this.options.mixedRendering ? vectorLayer(elements, viewport) : {elements}),
       text,
       annotations,
     };
@@ -184,6 +186,7 @@ export class PdfInterpreter {
       elements,
       base,
       (category, key) => this.resource(resources, category, key),
+      !!this.options.mixedRendering,
     );
     while (syntax.position < bytes.length) {
       this.budget.step();
@@ -215,6 +218,7 @@ export class PdfInterpreter {
             state,
             this.fonts,
             (key) => this.font(resources, key),
+            !!this.options.mixedRendering,
           );
           break;
         case "Do":

@@ -236,13 +236,16 @@ export class PdfFont {
         }
       } else {
         for (const [code, value] of winAnsi) this.simple.set(code, value);
-        if (encodingName === 'MacRomanEncoding')
-          for (let code = 0; code < 256; code++)
-            this.simple.set(code, {
-              unicode: new TextDecoder('macintosh').decode(Uint8Array.of(code)),
-              glyph: '',
-            });
-        else if (encodingName === 'StandardEncoding') {
+        if (encodingName === 'MacRomanEncoding') {
+          // Type 1 and CFF subsets address outlines by PostScript glyph name.
+          // Reuse the shared names by Unicode, since the byte codes differ.
+          const decoder = new TextDecoder('macintosh');
+          const names = new Map(Array.from(winAnsi.values(), entry => [entry.unicode, entry.glyph]));
+          for (let code = 0; code < 256; code++) {
+            const unicode = decoder.decode(Uint8Array.of(code));
+            this.simple.set(code, { unicode, glyph: names.get(unicode) ?? '' });
+          }
+        } else if (encodingName === 'StandardEncoding') {
           const extra: Record<number, string> = {
             39: 'quoteright',
             96: 'quoteleft',

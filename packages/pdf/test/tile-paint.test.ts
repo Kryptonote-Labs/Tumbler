@@ -1,3 +1,4 @@
+import { pdfFixture, pdfStream } from "./pdf-fixture.ts";
 import { expect, test } from "bun:test";
 import { createCanvas, Path2D, ImageData, type Canvas } from "@napi-rs/canvas";
 import {
@@ -99,3 +100,112 @@ for (const name of ["chromium-typography", "truetype-extraction", "positioned-te
       );
     }
   });
+
+test("thin rounded borders retain fractional coverage without clipping later ink", async () => {
+  const pdf = openPdfDocument(
+    pdfFixture([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Resources << >> /Contents 4 0 R >>",
+      pdfStream(
+        [
+          "0.6 w 0 G 1 g 6 26.6 m 26 26.6 l 28 26.6 29 25 29 24 c",
+          "29 8 l 29 6 28 5 26 5 c 6 5 l 4 5 3 6 3 8 c",
+          "3 24 l 3 25 4 26.6 6 26.6 c h B",
+          "0 g 0 0 2 2 re f",
+        ].join(" "),
+      ),
+    ]),
+  );
+  const canvas = host.surface(32, 32);
+  await paintPdfPage(canvas.context, new PdfInterpreter(pdf).page(0), pdf.source, host, {
+    scale: 1,
+  });
+  const pixel = (x: number, y: number) =>
+    canvas.image.getContext("2d").getImageData(x, y, 1, 1).data[0]!;
+  expect(pixel(16, 5)).toBeGreaterThan(75);
+  expect(pixel(16, 5)).toBeLessThan(110);
+  expect(pixel(16, 6)).toBe(255);
+  expect(pixel(1, 31)).toBe(0);
+});
+
+test("a fine dashed grid keeps its gaps and stays lighter than a solid rule", async () => {
+  const pdf = openPdfDocument(
+    pdfFixture([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Resources << >> /Contents 4 0 R >>",
+      pdfStream("0.3 w [4 3] 0 d 0 27.5 m 32 27.5 l S [] 0 d 0 21.5 m 32 21.5 l S"),
+    ]),
+  );
+  const canvas = host.surface(32, 32);
+  await paintPdfPage(canvas.context, new PdfInterpreter(pdf).page(0), pdf.source, host, {
+    scale: 1,
+  });
+  const pixel = (x: number, y: number) =>
+    canvas.image.getContext("2d").getImageData(x, y, 1, 1).data[0]!;
+  expect(pixel(2, 4)).toBeGreaterThan(pixel(2, 10));
+  expect(pixel(2, 4)).toBeLessThan(255);
+  expect(pixel(5, 4)).toBe(255);
+  expect(pixel(5, 10)).toBe(0);
+});
+
+test("scaled connectors and dotted axes keep ink without thickening adjacent plot paths", async () => {
+  const pdf = openPdfDocument(
+    pdfFixture([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 64 64] /Resources << >> /Contents 4 0 R >>",
+      pdfStream(
+        [
+          "0.1 0 0 0.1 0 0 cm",
+          "0.8 w 40 600 m 280 360 l S",
+          "2.4 w [5 15] 0 d 40 282 m 600 282 l S",
+          "[] 0 d 0.8 G 1 w 40 155 m 600 55 l S",
+          "0 G 1 w 360 600 m 480 480 l 600 600 l S",
+        ].join(" "),
+      ),
+    ]),
+  );
+  const canvas = host.surface(64, 64);
+  await paintPdfPage(canvas.context, new PdfInterpreter(pdf).page(0), pdf.source, host, { scale: 1 });
+  const pixel = (x: number, y: number) =>
+    canvas.image.getContext("2d").getImageData(x, y, 1, 1).data[0]!;
+  for (let x = 4; x < 28; x++) {
+    expect(pixel(x, x)).toBeLessThan(207);
+    expect(pixel(x, 35) < 207).toBe(x % 2 === 0);
+  }
+  expect(pixel(4, 48)).toBeGreaterThan(240);
+  expect(pixel(36, 4)).toBeGreaterThan(207);
+});
+
+test("a light grid rule preserves contrast on the pixel centre it covers", async () => {
+  const pdf = openPdfDocument(pdfFixture([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Resources << >> /Contents 4 0 R >>",
+    pdfStream("2 J 0.86 w 0.7 G 8.08 2 m 8.08 22 l S 2 14.92 m 22 14.92 l S"),
+  ]));
+  const canvas = host.surface(24, 24);
+  await paintPdfPage(canvas.context, new PdfInterpreter(pdf).page(0), pdf.source, host, { scale: 1 });
+  const pixel = (x: number, y: number) =>
+    canvas.image.getContext("2d").getImageData(x, y, 1, 1).data[0]!;
+  expect(pixel(8, 5)).toBeLessThan(210);
+  expect(pixel(5, 9)).toBeLessThan(210);
+  expect(pixel(7, 5)).toBeGreaterThan(220);
+  expect(pixel(5, 8)).toBeGreaterThan(220);
+});
+
+test("a masked icon reserves its page region without rasterizing nearby diagram borders", () => {
+  const pdf = openPdfDocument(pdfFixture([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 64 64] /Resources << /ExtGState << /Mask << /SMask << /S /Alpha /G 5 0 R >> >> >> >> /Contents 4 0 R >>",
+    pdfStream("0.6 w 6 26 m 26 26 l 28 26 29 25 29 24 c 29 8 l 29 6 28 5 26 5 c 6 5 l 4 5 3 6 3 8 c 3 24 l 3 25 4 26 6 26 c h S q 1 0 0 1 30 40 cm /Mask gs 2 3 8 9 re f Q 0 0 2 2 re f"),
+    pdfStream("0 0 16 16 re f"),
+  ]));
+  expect(() => new PdfInterpreter(pdf).page(0)).toThrow(/soft-mask/);
+  const page = new PdfInterpreter(pdf, {}, { mixedRendering: true }).page(0);
+  expect(page.rasterRegions).toEqual([[32,12,8,9]]);
+  expect(page.elements).toHaveLength(2);
+});
