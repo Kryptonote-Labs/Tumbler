@@ -64,7 +64,7 @@ import {
   latexEffectivePrefix, latexProjectFile, readLatexInclude, resolveLatexProjectPrefix, type LatexProject,
 } from './latex-project';
 export { updateLatexProjectFile } from './latex-project-step';
-export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexProjectPath } from './latex-project';
+export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexProjectPath, resolveLatexProjectPrefix } from './latex-project';
 import {
   argumentAt,
   commandEnd,

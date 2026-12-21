@@ -203,6 +203,31 @@ See \eqref{eq:x}, \ref{missing} and \ref{eq:x}.
   ]);
 });
 
+test('typing beside a reference preserves its target and removing a footnote renumbers the next one', () => {
+  const state = noteState('', 0, 'edit', parseLatex(String.raw`\documentclass{article}
+\begin{document}
+\section{Intro}\label{sec:first}
+See \ref{sec:first}. Here\footnote{one} and here\footnote{two}.
+\end{document}`));
+  function numbered(state: EditorState) {
+    const decorations = state.plugins.map(plugin => plugin.props.decorations?.call(plugin, state)).find(Boolean)!;
+    return decorations.find().flatMap(d => {
+      const spec = latexNumberSpec([d]);
+      return spec ? [{ from: d.from, to: d.to, source: state.doc.nodeAt(d.from)?.attrs.source, spec }] : [];
+    });
+  }
+  const [ref, first] = numbered(state);
+  const typed = state.apply(state.tr.insertText('also ', ref!.from));
+  const [moved, note] = numbered(typed);
+  expect(moved).toEqual({ ...ref!, from: ref!.from + 5, to: ref!.to + 5 });
+  expect(note!.source).toBe(first!.source);
+  const removed = typed.apply(typed.tr.delete(note!.from, note!.to));
+  expect(numbered(removed).map(({ source, spec }) => [source, spec])).toEqual([
+    ['\\ref{sec:first}', { latexReference: '1' }],
+    ['\\footnote{two}', { latexFootnote: '1' }],
+  ]);
+});
+
 test('a standalone heading label takes no paragraph space, without hiding text beside a label', () => {
   const source = String.raw`\documentclass{article}
 \begin{document}

@@ -137,3 +137,25 @@ test('Enter continues the current paragraph alignment', async () => {
     expect(serializeLatex(view.state.doc)).toBe('{\\centering One\\par}\n\n{\\centering Two\\par}');
   });
 });
+
+test('joining split paragraphs preserves source newlines in the second half', async () => {
+  const source = 'One two three.\nMore words.\nLast line.';
+  await withLatexEditor(source, (view) => {
+    const before = view.state.doc;
+    const press = (key: string) => {
+      const event = new window.KeyboardEvent('keydown', { key });
+      expect(view.someProp('handleKeyDown', (handle) => handle(view, event))).toBe(true);
+    };
+    for (const key of ['Backspace', 'Delete']) {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 5)));
+      press('Enter');
+      expect(view.state.doc.childCount).toBe(2);
+      if (key === 'Delete')
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 5)));
+      press(key);
+      expect(view.state.doc.eq(before)).toBe(true);
+      expect(serializeLatex(view.state.doc)).toBe(source);
+      expect(view.state.selection.head).toBe(5);
+    }
+  });
+});

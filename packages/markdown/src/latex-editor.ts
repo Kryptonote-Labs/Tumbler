@@ -357,6 +357,26 @@ function continueAfterLatexBlock(view: EditorView, event: MouseEvent) {
   return true;
 }
 
+// ProseMirror's generic join normalizes newlines in the second paragraph
+// to spaces. In TeX that can extend a comment over the following source line.
+// Remove only the block boundary, preserving the original inline content.
+function joinSourceParagraphs(backward: boolean): Command {
+  return (state, dispatch) => {
+    const { empty, $from } = state.selection;
+    if (!empty || $from.parent.type !== schema.nodes.paragraph ||
+        $from.parentOffset !== (backward ? 0 : $from.parent.content.size)) return false;
+    const boundary = backward ? $from.before() : $from.after();
+    const { nodeBefore, nodeAfter } = state.doc.resolve(boundary);
+    if (!nodeBefore || !nodeAfter || nodeBefore.type !== schema.nodes.paragraph ||
+        nodeAfter.type !== schema.nodes.paragraph || !/[\r\n]/.test(nodeAfter.textContent)) return false;
+    if (dispatch) {
+      const tr = state.tr.delete(boundary - 1, boundary + 1);
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, boundary - 1)).scrollIntoView());
+    }
+    return true;
+  };
+}
+
 export function latexState(
   document: Node,
   version: number,
@@ -402,7 +422,8 @@ export function latexState(
         'Mod-Shift-j': setLatexAlignment('justify'),
         'Mod-m': insertLatexMath(false),
         'Shift-Mod-m': insertLatexMath(true),
-        Backspace: undoInputRule,
+        Backspace: chainCommands(undoInputRule, joinSourceParagraphs(true)),
+        Delete: joinSourceParagraphs(false),
         Enter: continueParagraph,
         Tab: sinkListItem(schema.nodes.list_item!),
         'Shift-Tab': liftListItem(schema.nodes.list_item!),
