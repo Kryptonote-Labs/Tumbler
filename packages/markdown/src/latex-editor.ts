@@ -397,7 +397,23 @@ export function latexState(
   const split = splitBlockAs((node, atEnd) => ({
     type: isLatexHeading(node) && atEnd ? schema.nodes.paragraph! : node.type,
   }));
-  const enter = chainCommands(splitListItem(schema.nodes.list_item!), createParagraphNear, split);
+  // At a block's end, insert a sibling without replacing the closing token.
+  // This preserves the original block's layout, decorations and identity.
+  const appendParagraph: Command = (state, dispatch) => {
+    const { empty, $from } = state.selection;
+    const block = $from.parent;
+    if (!empty || $from.parentOffset !== block.content.size ||
+        !(isLatexHeading(block) || block.type === schema.nodes.paragraph)) return false;
+    const index = $from.indexAfter(-1);
+    if (!$from.node(-1).canReplaceWith(index, index, schema.nodes.paragraph!)) return false;
+    if (dispatch) {
+      const end = $from.after();
+      const tr = state.tr.insert(end, schema.nodes.paragraph!.create());
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView());
+    }
+    return true;
+  };
+  const enter = chainCommands(splitListItem(schema.nodes.list_item!), createParagraphNear, appendParagraph, split);
   const continueParagraph: Command = (state, dispatch, view) => enter(state, dispatch && (tr => {
     const { latexAlignment, open, close } = state.selection.$from.parent.attrs;
     const next = tr.selection.$from;

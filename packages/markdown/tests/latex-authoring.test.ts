@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { TextSelection, type EditorState } from 'prosemirror-state';
+import { TextSelection, EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { latexNumberSpec, noteState } from '../src/editor';
 import {
@@ -12,6 +12,7 @@ import {
   parseLatex,
   serializeLatex,
   setLatexPreambleCommand,
+  startLatexPageNumbers,
 } from '../src/latex';
 
 test('title fields round trip text, keep expert TeX and edit brace-bearing values', () => {
@@ -283,4 +284,30 @@ Third
   const start = doc.child(0).nodeSize + 2;
   const edited = state.tr.insertText('Next', start, start + 5).doc;
   expect(serializeLatex(edited)).toBe(source.replace('First', 'Next'));
+});
+
+test('moving the start removes only automatic breaks and keeps later section resets', () => {
+  const source = String.raw`\documentclass{article}
+\begin{document}
+Opening
+
+Body
+
+\clearpage
+\pagenumbering{Roman}
+Appendix
+\end{document}`;
+  const doc = parseLatex(source);
+  const tr = EditorState.create({ doc }).tr;
+  startLatexPageNumbers(tr, doc.firstChild!.nodeSize, { format: 'roman', startAt: 3 });
+  expect(serializeLatex(tr.doc)).toContain(
+    '\\clearpage\n\\pagenumbering{roman}\n\\setcounter{page}{3}',
+  );
+  const reopened = EditorState.create({ doc: parseLatex(serializeLatex(tr.doc)) }).tr;
+  startLatexPageNumbers(reopened, 0, { format: 'arabic', startAt: 1 });
+  const result = serializeLatex(reopened.doc);
+  expect(result.match(/\\clearpage/g)).toHaveLength(1);
+  expect(result).toContain('\\clearpage\n\\pagenumbering{Roman}\nAppendix');
+  expect(result).not.toContain('gobble');
+  expect(result).not.toContain('setcounter');
 });

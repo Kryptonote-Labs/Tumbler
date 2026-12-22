@@ -269,7 +269,7 @@ export function readLatexTabular(source: string): LatexTabular | undefined {
     }
   }
   // A tabular outside a float has no caption slot. A center wrapper is still editable.
-  const caption = /^\s*\\begin\s*\{table\*?\}/.test(source);
+  const caption = /^\s*\\begin\s*\{(?:table|figure)\*?\}/.test(source);
   const width = columns?.length;
   const grid =
     !continuing &&
@@ -309,6 +309,37 @@ export function readLatexTableBlock(source: string) {
     case 'table':
     case 'table*':
       return readLatexTabular(source);
+    case 'figure':
+    case 'figure*': {
+      // Keep the figure counter and wrapper. Only promote a single grid,
+      // never a composite figure with pictures or several tables.
+      const option = groupAt(source, whitespaceEnd(source, outer.from), '[', ']');
+      let cursor = option?.end ?? outer.from;
+      let grid = false;
+      for (;;) {
+        cursor = whitespaceEnd(source, cursor);
+        if (cursor === outer.to) return grid ? readLatexTabular(source) : undefined;
+        if (source[cursor] === '%') {
+          cursor = lineEnd(source, cursor);
+          continue;
+        }
+        if (source[cursor] !== '\\') return;
+        const end = commandEnd(source, cursor);
+        const name = source.slice(cursor + 1, end);
+        if (name === 'begin' && !grid) {
+          const table = environmentAt(source, cursor);
+          if (!table || !['tabular', 'tabular*', 'tabularx'].includes(table.name)) return;
+          grid = true;
+          cursor = table.end;
+        } else if (name === 'caption' || name === 'label') {
+          const argument = argumentAt(source, end);
+          if (!argument) return;
+          cursor = argument.end;
+        } else if (!grid && /^(?:centering|small|footnotesize|scriptsize|tiny|normalsize)$/.test(name)) {
+          cursor = end;
+        } else return;
+      }
+    }
     case 'center': {
       const inner = environmentAt(source, whitespaceEnd(source, outer.from));
       if (inner && ['tabular', 'tabular*', 'tabularx'].includes(inner.name) &&

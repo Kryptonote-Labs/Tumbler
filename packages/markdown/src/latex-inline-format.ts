@@ -142,8 +142,12 @@ export function latexInlineFormat(
   command: string,
   colours: ReadonlyMap<string, string>,
   alias: string | { colour: string } | undefined,
+  soul: boolean,
 ): { style: string; from: number; to: number; end: number; colour?: string; size?: LatexFontSize; href?: string; url?: boolean } | undefined {
   if (command === '{') {
+    const italic = /^\s*\\(?:it|itshape)\b\s*/.exec(source.slice(end));
+    const group = italic && groupAt(source, start);
+    if (italic && group) return { ...group, from: end + italic[0].length, style: 'em' };
     // A standalone group after a label may contain the entire paragraph.
     // Preserve its braces without treating the text as another argument.
     if (/^\s*[A-Za-z]/.test(source.slice(end))) {
@@ -152,6 +156,10 @@ export function latexInlineFormat(
         return { ...prose, style: 'group' };
     }
     return latexInlineSize(source, start);
+  }
+  if (soul && command === '\\hl') {
+    const group = groupAt(source, whitespaceEnd(source, end));
+    if (group) return { ...group, style: 'highlight', colour: '#ffff00' };
   }
   if (command === '\\bgroup') {
     const highlight = readHighlightOpen(source, start);

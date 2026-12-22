@@ -4,7 +4,7 @@ import { latexLength } from './latex-lengths';
 import { usesLatexPackage } from './latex-preamble';
 import { commandEnd, groupAt, latexCommands, lineEnd, whitespaceEnd, type Group } from "./latex-syntax";
 
-export type LatexTextStyle = "strong" | "em" | "sans" | "mono" | "normal";
+export type LatexTextStyle = "strong" | "em" | "sans" | "mono" | "normal" | "smallCaps";
 type Macro = { count: number; optional?: string; replacement: string };
 type Macros = ReadonlyMap<string, Macro>;
 
@@ -13,6 +13,7 @@ const styles: ReadonlyMap<string, LatexTextStyle> = new Map([
   ["emph", "em"],
   ["textit", "em"],
   ["textsf", "sans"],
+  ["textsc", "smallCaps"],
   ["texttt", "mono"],
   ["textnormal", "normal"],
 ]);
@@ -105,6 +106,7 @@ export function latexCommandDefinition(source: string, { name, end }: { name: st
 
 export function readLatexTextMacros(prefix: string) {
   const macros = new Map<string, Macro>();
+  if (usesLatexPackage(prefix, 'xspace')) macros.set('xspace', { count: 0, replacement: '' });
   if (usesLatexPackage(prefix, 'siunitx')) {
     for (const name of ['qty', 'SI']) macros.set(name, { count: 2, replacement: '#1~#2' });
     macros.set('num', { count: 1, replacement: '#1' });
