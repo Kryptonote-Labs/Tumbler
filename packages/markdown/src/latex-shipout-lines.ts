@@ -3,6 +3,7 @@ import type { ShipoutBox } from './latex-shipout';
 
 /** All positions are unscaled CSS pixels, from the top left of the printed page. */
 export type PrintedGlyph = {
+  advance?: number;
   size?: number;
   font?: string | undefined;
   text: string;
@@ -10,7 +11,14 @@ export type PrintedGlyph = {
   x: number;
   baseline: number;
 };
-export type ShipoutText = { heading?: boolean; text: string; math: number[]; footnotes: number[] };
+export type ShipoutText = {
+  /** Inline nodes represented by punctuation or a line break in the trace. */
+  controls?: number[];
+  heading?: boolean;
+  text: string;
+  math: number[];
+  footnotes: number[];
+};
 const atom = '\ufffc',
   formula = '\ue000';
 
@@ -18,6 +26,7 @@ const atom = '\ufffc',
 // Keep unknown generated content distinct from commands that print no letters.
 export function latexShipoutText(node: Node): ShipoutText {
   let text = '';
+  const controls: number[] = [];
   const math: number[] = [],
     footnotes: number[] = [];
   node.forEach((child, at) => {
@@ -28,6 +37,7 @@ export function latexShipoutText(node: Node): ShipoutText {
       return;
     }
     if (child.type.name === 'latex_math') math.push(at);
+    controls.push(at);
     const raw = child.type.name === 'latex_inline' ? String(child.attrs.source).trim() : '';
     if (/^\\footnote\b/.test(raw)) footnotes.push(at);
     if (child.type.name === 'hard_break' || raw.startsWith('\\\\')) text += '\n';
@@ -36,7 +46,7 @@ export function latexShipoutText(node: Node): ShipoutText {
     else if (/^(?:[-'`]+|\\[%_&#$]|\\(?:allowbreak|hspace|linebreak)\b)/.test(raw)) text += '.';
     else text += atom;
   });
-  return { text, math, footnotes, ...(node.type.name === 'latex_heading' && { heading: true }) };
+  return { text, ...(controls.length && { controls }), math, footnotes, ...(node.type.name === 'latex_heading' && { heading: true }) };
 }
 
 const letters = (value: string) =>

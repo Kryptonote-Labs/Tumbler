@@ -139,6 +139,11 @@ export function latexFormattingAlias(command: string, macros: Macros) {
     const macro = macros.get(command);
     if (!macro) return styles.get(command);
     if (macro.count !== 1 || macro.optional !== undefined) return;
+    // Only unwrap a single, verbatim use of the argument. Keep the
+    // invocation itself as the mark's opening delimiter for serialization.
+    if (macro.replacement === '#1' || macro.replacement === '{#1}') return 'group';
+    const colour = /^\\textcolor\{([^{}]+)\}\{#1\}$/.exec(macro.replacement);
+    if (colour) return { colour: colour[1]! };
     const alias = /^\\([A-Za-z@]+)\s*\{#1\}$/.exec(macro.replacement.trim());
     if (!alias) return;
     command = alias[1]!;

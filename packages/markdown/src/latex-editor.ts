@@ -8,7 +8,7 @@ import {
 } from 'prosemirror-commands';
 import { refreshLatexHeadingContents } from './latex-contents';
 import { reconcileBibliographyInsertions, retainSharedBibliography } from './latex-bibliography-merge';
-import { Mapping } from 'prosemirror-transform';
+import { Mapping, ReplaceStep } from 'prosemirror-transform';
 import { collab } from 'prosemirror-collab';
 import { history, isHistoryTransaction, redo, undo } from 'prosemirror-history';
 import { InputRule, inputRules, undoInputRule, wrappingInputRule } from 'prosemirror-inputrules';
@@ -62,6 +62,17 @@ const latexEditorDOMParser = new LatexEditorDOMParser(schema, [
   ...latexHeadingDOMRules,
   ...DOMParser.fromSchema(schema).rules,
 ]);
+
+// Typing into an existing style cannot introduce a package dependency.
+// Avoid scanning the entire document on the first keystroke in a large file.
+function inheritsFormatting(tr: Transaction) {
+  const step = tr.steps[0];
+  if (tr.steps.length !== 1 || !(step instanceof ReplaceStep) || tr.getMeta('rebased') ||
+      step.slice.openStart || step.slice.openEnd) return false;
+  const marks = tr.before.resolve(step.from).marks();
+  return step.slice.content.content.every(node =>
+    node.isText && node.marks.every(mark => mark.isInSet(marks)));
+}
 
 export function latexHeading(level: number, command?: 'part' | 'chapter'): Command {
   return (state, dispatch) => {
@@ -437,7 +448,7 @@ export function latexState(
       new Plugin({
         appendTransaction(transactions, previous, current) {
           const transaction = current.tr;
-          if (transactions.some(item => item.docChanged))
+          if (transactions.some(item => item.docChanged && !inheritsFormatting(item)))
             addLatexFormattingPackages(transaction, previous.doc, {
               rebased: transactions.some(item => item.getMeta('rebased')),
               pasted: transactions.some(item => item.getMeta('uiEvent') === 'paste'),

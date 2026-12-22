@@ -208,6 +208,23 @@ export function isLatex(document: Node) {
   return document.attrs.format === 'latex';
 }
 
+// A TeX accent and its single-letter argument form one editable glyph.
+const accents = new Map([
+  ["\\'", "\u0301"], ["\\`", "\u0300"], ['\\"', "\u0308"], ["\\^", "\u0302"],
+  ["\\~", "\u0303"], ["\\c", "\u0327"], ["\\v", "\u030c"], ["\\=", "\u0304"],
+  ["\\u", "\u0306"], ["\\H", "\u030b"], ["\\.", "\u0307"], ["\\r", "\u030a"],
+]);
+
+export function latexAccent(command: string, source: string, offset = 0) {
+  const accent = accents.get(command);
+  if (!accent) return;
+  const start = /[a-zA-Z]/.test(command[1]!) ? whitespaceEnd(source, offset) : offset;
+  const braced = source[start] === '{' && source[start + 2] === '}';
+  const letter = source[start + Number(braced)];
+  if (!letter || !/[a-zA-Z]/.test(letter)) return;
+  return { label: (letter + accent).normalize('NFC'), to: start + (braced ? 3 : 1) };
+}
+
 function inline(
   source: string,
   context: SourceContext,
@@ -240,6 +257,14 @@ function inline(
     const commandLength = commandEnd(source, position);
     let end = Math.max(commandLength, position + 1);
     const command = source.slice(position, end);
+    const accent = latexAccent(command, source, end);
+    if (accent) {
+      const { label, to } = accent;
+      nodes.push(schema.nodes.latex_inline!.create({ source: source.slice(position, to), label }, null, marks));
+      plain = to;
+      position = to - 1;
+      continue;
+    }
     const close = command === '$' ? '$' : command === '\\(' ? '\\)' : undefined;
     const formulaEnd = close && !unmatched.has(close) ? mathEnd(source, end, close) : -1;
     if (close && formulaEnd < 0) unmatched.add(close);
@@ -382,6 +407,28 @@ function declarationScope(source: string, position: number) {
     return { scope, bodyStart, end };
 }
 
+// A standalone disabled branch is source, but it owns no printed lines.
+function disabledEnd(source: string, start: number) {
+  let depth = 0;
+  for (const token of latexCommands(source.slice(start), { nested: true })) {
+    if (token.name.startsWith('if')) depth++;
+    else if (token.name === 'else' && depth === 1) return;
+    else if (token.name === 'fi' && --depth === 0) return start + token.end;
+  }
+}
+
+// A delimited definition such as \def\eq#1\endEq{\begin{align}#1\end{align}}
+// has the same editable body as its environment. Retain both original tokens.
+function displayDelimiters(prefix: string) {
+  const pairs = new Map<string, string>();
+  for (const token of latexCommands(prefix)) {
+    if (token.name !== 'def') continue;
+    const match = /^\s*(\\[A-Za-z@]+)\s*#1(\\[A-Za-z@]+)\s*\{\s*\\begin\{((?:align|equation|gather|multline)\*?)\}\s*#1\s*\\end\{\3\}\s*\}/.exec(prefix.slice(token.end));
+    if (match) pairs.set(match[1]!, match[2]!);
+  }
+  return pairs;
+}
+
 function blockStart(source: string, position: number, context: SourceContext) {
   if (source.startsWith('$$', position) || source.startsWith('\\[', position)) return true;
   if (source[position] === '{') return !!(latexAlignedParagraph(source, position) ?? declarationScope(source, position));
@@ -393,6 +440,8 @@ function blockStart(source: string, position: number, context: SourceContext) {
   if (space && /^(?:\s*$|[^\S\r\n]*\r?\n[^\S\r\n]*\r?\n)/.test(source.slice(space.end))) return true;
   return (
     command === '\\par' ||
+    context.delimiters.has(command) ||
+    (command === '\\iffalse' && !source.slice(source.lastIndexOf('\n', position - 1) + 1, position).trim()) ||
     command === '\\begin' ||
     (command === '\\begingroup' && !!latexGeneratedListAt(source, position)) ||
     !!readLatexTitleSetter(source, position) ||
@@ -439,6 +488,7 @@ function paragraphEnd(source: string, position: number, context: SourceContext) 
 }
 
 type SourceContext = {
+  delimiters: Map<string, string>;
   prefix: string;
   macros: ReturnType<typeof readLatexTextMacros>;
   enumitem: boolean;
@@ -460,7 +510,7 @@ function sourceContext(prefix: string): SourceContext {
   const macros = readLatexTextMacros(prefix);
   const { name } = readLatexClass(prefix);
   const base = latexBaseClass(name);
-  return { prefix, macros, titled: readLatexTitledEnvironments(prefix, macros), enumitem: usesLatexPackage(prefix, 'enumitem'), setspace: usesLatexPackage(prefix, 'setspace'), letter: base === 'letter',
+  return { prefix, macros, delimiters: displayDelimiters(prefix), titled: readLatexTitledEnvironments(prefix, macros), enumitem: usesLatexPackage(prefix, 'enumitem'), setspace: usesLatexPackage(prefix, 'setspace'), letter: base === 'letter',
     composedPages: ['article', 'report', 'book'].includes(base), twoColumns: latexPageLayout(prefix).columns === 2,
     colours: readLatexColours(prefix), theorems: readLatexTheorems(prefix),
     proof: usesLatexPackage(prefix, 'amsthm'), boxes: usesLatexPackage(prefix, 'tcolorbox') };
@@ -658,6 +708,27 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
       start = whitespaceEnd(source, start + 4);
     const before = source.slice(position, start);
     if (start === source.length) return { nodes, tail: before };
+    if (source.startsWith('\\iffalse', start) && commandEnd(source, start) === start + 8) {
+      const end = disabledEnd(source, start);
+      if (end !== undefined) {
+        nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, end) }));
+        position = end;
+        continue;
+      }
+    }
+    if (context.delimiters.size && source[start] === '\\') {
+      const open = source.slice(start, commandEnd(source, start));
+      const close = context.delimiters.get(open);
+      if (close) {
+        const body = source.slice(start + open.length);
+        const stop = latexCommands(body).find(token => '\\' + token.name === close);
+        if (stop) {
+          nodes.push(schema.nodes.latex_display_math!.create({ before, open, close, source: body.slice(0, stop.start) }));
+          position = start + open.length + stop.end;
+          continue;
+        }
+      }
+    }
     const abstract = latexAbstractAt(source, start);
     if (abstract?.right && depth < 64 && environmentAt(source, abstract.start)) {
       const parsed = environmentBlock(source, abstract.start, before, context, depth);
@@ -697,7 +768,11 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     const titleSetter = readLatexTitleSetter(source, start);
     const state = latexGeneratedListAt(source, start) ?? readLatexSpacingCommand(source, start) ?? readLatexContentsEntry(source, start) ?? readLatexStateMacro(source, context.macros, start) ?? readLatexListSequence(source, context.macros, start);
     if (directive || page !== undefined || titleSetter || state || source[start] === '%') {
-      const end = directive?.end ?? page ?? titleSetter?.argument.end ?? state?.end ?? lineEnd(source, start);
+      let end = directive?.end ?? page ?? titleSetter?.argument.end ?? state?.end ?? lineEnd(source, start);
+      // CAS classes accept author attributes after the name. Keep the
+      // option with its setter so an ORCID never becomes editable prose.
+      if (titleSetter?.field === 'author' && /^\[\s*[a-zA-Z][\w-]*\s*=/.test(source.slice(end)))
+        end = groupAt(source, end, '[', ']')?.end ?? end;
       nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, end) }));
       position = end;
       continue;
