@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import './buffer-runtime.ts';
-import { winAnsi, glyphText, standardName } from './font-encodings.ts';
+import { macRoman, winAnsi, glyphText, standardName } from './font-encodings.ts';
 import { Buffer } from 'buffer';
 import { create, type Font as OutlineFont } from 'fontkit';
 import { Encodings, Font } from '@pdf-lib/standard-fonts';
@@ -243,17 +243,9 @@ export class PdfFont {
           });
         }
       } else {
-        for (const [code, value] of winAnsi) this.simple.set(code, value);
-        if (encodingName === 'MacRomanEncoding') {
-          // Type 1 and CFF subsets address outlines by PostScript glyph name.
-          // Reuse the shared names by Unicode, since the byte codes differ.
-          const decoder = new TextDecoder('macintosh');
-          const names = new Map(Array.from(winAnsi.values(), entry => [entry.unicode, entry.glyph]));
-          for (let code = 0; code < 256; code++) {
-            const unicode = decoder.decode(Uint8Array.of(code));
-            this.simple.set(code, { unicode, glyph: names.get(unicode) ?? '' });
-          }
-        } else if (encodingName === 'StandardEncoding') {
+        const entries = encodingName === 'MacRomanEncoding' ? macRoman.entries() : winAnsi.entries();
+        for (const [code, value] of entries) this.simple.set(code, value);
+        if (encodingName === 'StandardEncoding') {
           const extra: Record<number, string> = {
             39: 'quoteright',
             96: 'quoteleft',

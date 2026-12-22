@@ -6,6 +6,25 @@ for (const point of Encodings.WinAnsi.supportedCodePoints) {
   winAnsi.set(encoded.code, { unicode: String.fromCodePoint(point), glyph: encoded.name });
   glyphUnicode.set(encoded.name, String.fromCodePoint(point));
 }
+
+// Some runtimes lack the macintosh TextDecoder. MacRoman's lower half is ASCII.
+const macRomanHigh =
+  "ÄÅÇÉÑÖÜáàâäãåçéè" +
+  "êëíìîïñóòôöõúùûü" +
+  "†°¢£§•¶ß®©™´¨≠ÆØ" +
+  "∞±≤≥¥µ∂∑∏π∫ªºΩæø" +
+  "¿¡¬√ƒ≈∆«»…\u00a0ÀÃÕŒœ" +
+  "–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ" +
+  "‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ" +
+  "\uf8ffÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+
+// Type 1 and CFF subsets select outlines by glyph name, independent of byte code.
+const names = new Map(Array.from(winAnsi.values(), entry => [entry.unicode, entry.glyph]));
+export const macRoman = Array.from({ length: 256 }, (_, code) => {
+  const unicode = code < 128 ? String.fromCharCode(code) : macRomanHigh[code - 128]!;
+  return { unicode, glyph: names.get(unicode) ?? "" };
+});
+
 for (const [glyph, unicode] of Object.entries({
   fi: "fi",
   fl: "fl",
