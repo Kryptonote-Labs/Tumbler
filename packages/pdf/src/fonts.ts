@@ -338,10 +338,10 @@ export class PdfFont {
   decode(bytes: Uint8Array): PdfGlyph[] {
     return [...this.glyphs(bytes)];
   }
-  *glyphs(bytes: Uint8Array, step: () => void = () => {}): Generator<PdfGlyph> {
+  *glyphs(bytes: Uint8Array, step: () => void = () => {}, outlines = true): Generator<PdfGlyph> {
     for (const code of this.mapping.codes(bytes, this.kind === 'Type0' ? 2 : 1)) {
       step();
-      yield this.glyph(code);
+      yield this.glyph(code, outlines);
     }
   }
   private unicodeGlyph(code: number) {
@@ -351,7 +351,7 @@ export class PdfFont {
       return unsupported(`Embedded font ${this.baseName} has no supported glyph mapping.`);
     }
   }
-  private glyph(value: PdfCode): PdfGlyph {
+  private glyph(value: PdfCode, outlines: boolean): PdfGlyph {
     const key = this.mapping.key(value),
       cid = this.mapping.cids.get(key) ?? value.code;
     const simple = this.simple.get(value.code);
@@ -380,7 +380,7 @@ export class PdfFont {
           value.code);
     if (glyphId < 0 || (this.outline && glyphId >= this.outline.numGlyphs)) glyphId = 0;
     let path: string | undefined;
-    if (this.outline) {
+    if (outlines && this.outline) {
       path = this.paths.get(glyphId);
       if (path === undefined) {
         path = this.outline.getGlyph(glyphId).path.toSVG();
@@ -389,7 +389,7 @@ export class PdfFont {
         if ([box.minX,box.minY,box.maxX,box.maxY].every(Number.isFinite))
           this.bounds.set(glyphId,[box.minX,box.minY,box.maxX,box.maxY]);
       }
-    } else if (this.type1) {
+    } else if (outlines && this.type1) {
       path = this.paths.get(glyphId);
       if (path === undefined) {
         const name = simple?.glyph ?? '.notdef';

@@ -1,3 +1,4 @@
+import { pdfTextContent } from "./text-content.ts";
 import { PdfExecutionBudget, type PdfExecutionLimits } from "./execution-budget.ts";
 import { createTextOperators } from "./text-operators.ts";
 import { createGraphicsOperators } from "./graphics-operators.ts";
@@ -24,6 +25,7 @@ import {
   invalid,
   name,
   number,
+  PdfError,
   PdfName,
   PdfReference,
   PdfStream,
@@ -64,6 +66,18 @@ export class PdfInterpreter {
   }
   /** Carry the same execution budget into isolated renderers. */
   get executionLimits(): PdfExecutionLimits { return { ...this.limits }; }
+  private textOnly = false;
+
+  /** Recover available text metrics on raster-only pages, omitting unsupported forms. Never cache the incomplete
+   * scene in a painter or attempt to decode embedded glyph outlines. */
+  textGeometry(index: number) {
+    const reader = new PdfInterpreter(this.document, this.limits, {
+      deferImages: true, mixedRendering: true,
+    });
+    reader.textOnly = true;
+    return pdfTextContent(reader.page(index));
+  }
+
   page(index: number): PdfPageScene {
     const cached = this.scenes.get(index);
     if (cached) return cached;
@@ -101,7 +115,7 @@ export class PdfInterpreter {
       width: page.width,
       height: page.height,
       viewport,
-      ...(this.options.mixedRendering ? vectorLayer(elements, viewport) : {elements}),
+      ...(!this.textOnly && this.options.mixedRendering ? vectorLayer(elements, viewport) : {elements}),
       text,
       annotations,
     };
@@ -178,6 +192,7 @@ export class PdfInterpreter {
       (...args) => this.execute(...args),
       instance,
       () => this.budget.step(),
+      !this.textOnly,
     );
     const graphicsOperators = createGraphicsOperators(
       context,
@@ -227,9 +242,18 @@ export class PdfInterpreter {
             const resource = this.resource(resources, "XObject", name(operands[0]));
             if (!(resource instanceof PdfStream)) invalid("XObject resource must be a stream.");
             const kind = name(resource.dictionary.get("Subtype"));
-            if (kind === "Form")
-              this.form(resource, resources, context, elements, `${instance}:form:${start}`);
-            else if (kind === "Image") {
+            if (kind === "Form") {
+              const mark = elements.length;
+              try {
+                this.form(resource, resources, context, elements, `${instance}:form:${start}`);
+              } catch (error) {
+                // Form execution is isolated. Discard its partial geometry
+                // without losing the surrounding text on the parent page.
+                if (!this.textOnly || !(error instanceof PdfError) || error.code !== "unsupported_feature")
+                  throw error;
+                elements.length = mark;
+              }
+            } else if (kind === "Image") {
               if (this.options.checkImageCompatibility)
                 checkPdfImageCompatibility(source, resource.dictionary, resources);
               elements.push(this.image(base(), () => decodePdfImage(

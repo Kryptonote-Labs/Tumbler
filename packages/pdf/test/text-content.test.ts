@@ -76,3 +76,33 @@ test("selection resolves indirect font metrics", () => {
   expect(item.ascent).toBe(0.9);
   expect(item.height).toBe(1.15);
 });
+
+test("text geometry survives a tiling pattern without caching an incomplete paint scene", () => {
+  const document = openPdfDocument(pdfFixture([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 160] /Resources << /Font << /F 5 0 R >> /Pattern << /P 6 0 R >> >> /Contents 4 0 R >>",
+    pdfStream("q /Pattern cs /P scn 0 0 10 10 re f Q BT /F 14 Tf 24 110 Td (ABC) Tj ET"),
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    "<< /Type /Pattern /PatternType 1 >>",
+  ]));
+  const interpreter = new PdfInterpreter(document);
+  const geometry = interpreter.textGeometry(0);
+  expect(geometry.text).toBe("ABC");
+  expect(geometry.items[0]?.transform).toEqual([14, 0, 0, 14, 24, 50]);
+  expect(() => interpreter.page(0)).toThrow("Tiling PDF patterns");
+});
+
+test("unsupported forms discard partial text without dropping the surrounding page", () => {
+  const pdf = openPdfDocument(pdfFixture([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 160] /Resources << /Font << /F 5 0 R >> /XObject << /X 6 0 R >> >> /Contents 4 0 R >>",
+    pdfStream("BT /F 14 Tf 24 110 Td (Above) Tj ET /X Do BT /F 14 Tf 24 50 Td (Below) Tj ET"),
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    pdfStream("BT /F 14 Tf 24 80 Td (Partial) Tj ET UnknownPaint", "/Type /XObject /Subtype /Form /BBox [0 0 240 160]"),
+  ]));
+  const interpreter = new PdfInterpreter(pdf);
+  expect(interpreter.textGeometry(0).text).toBe("Above\nBelow");
+  expect(() => interpreter.page(0)).toThrow("UnknownPaint");
+});
