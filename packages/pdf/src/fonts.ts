@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import './buffer-runtime.ts';
-import { winAnsi, glyphText, standardName } from './font-encodings.ts';
+import { macRoman, winAnsi, glyphText, standardName } from './font-encodings.ts';
 import { Buffer } from 'buffer';
 import { create, type Font as OutlineFont } from 'fontkit';
 import { Encodings, Font } from '@pdf-lib/standard-fonts';
@@ -72,8 +72,8 @@ export class PdfFont {
     readonly source: PdfSource,
     readonly dictionary: PdfDictionary,
   ) {
-    this.kind = name(dictionary.get('Subtype'));
-    this.baseName = name(dictionary.get('BaseFont'), 'Helvetica');
+    this.kind = name(source.resolve(dictionary.get('Subtype')));
+    this.baseName = name(source.resolve(dictionary.get('BaseFont')) ?? undefined, 'Helvetica');
     const encoding = source.resolve(dictionary.get('Encoding'));
     this.mapping =
       encoding instanceof PdfStream ? new PdfCMap(source.stream(encoding)) : new PdfCMap();
@@ -157,6 +157,14 @@ export class PdfFont {
       outline && outline.ascent > 0 ? outline.ascent : (fallbackAscent / 1000) * this.unitsPerEm;
     this.descent =
       outline && outline.descent < 0 ? outline.descent : (fallbackDescent / 1000) * this.unitsPerEm;
+    // Some embedded Type 1 subsets specify zero for both descriptor metrics.
+    // A zero-height line would discard every glyph during text extraction.
+    if (this.ascent <= this.descent) {
+      const top = number(source.resolve(box[3] ?? 0));
+      const bottom = number(source.resolve(box[1] ?? 0));
+      this.ascent = ((top > bottom ? top : 800) / 1000) * this.unitsPerEm;
+      this.descent = ((top > bottom ? bottom : -200) / 1000) * this.unitsPerEm;
+    }
     this.css = {
       family: /Times/i.test(this.baseName)
         ? '"Times New Roman", "Liberation Serif", serif'
@@ -235,14 +243,9 @@ export class PdfFont {
           });
         }
       } else {
-        for (const [code, value] of winAnsi) this.simple.set(code, value);
-        if (encodingName === 'MacRomanEncoding')
-          for (let code = 0; code < 256; code++)
-            this.simple.set(code, {
-              unicode: new TextDecoder('macintosh').decode(Uint8Array.of(code)),
-              glyph: '',
-            });
-        else if (encodingName === 'StandardEncoding') {
+        const entries = encodingName === 'MacRomanEncoding' ? macRoman.entries() : winAnsi.entries();
+        for (const [code, value] of entries) this.simple.set(code, value);
+        if (encodingName === 'StandardEncoding') {
           const extra: Record<number, string> = {
             39: 'quoteright',
             96: 'quoteleft',
@@ -335,10 +338,10 @@ export class PdfFont {
   decode(bytes: Uint8Array): PdfGlyph[] {
     return [...this.glyphs(bytes)];
   }
-  *glyphs(bytes: Uint8Array, step: () => void = () => {}): Generator<PdfGlyph> {
+  *glyphs(bytes: Uint8Array, step: () => void = () => {}, outlines = true): Generator<PdfGlyph> {
     for (const code of this.mapping.codes(bytes, this.kind === 'Type0' ? 2 : 1)) {
       step();
-      yield this.glyph(code);
+      yield this.glyph(code, outlines);
     }
   }
   private unicodeGlyph(code: number) {
@@ -348,7 +351,7 @@ export class PdfFont {
       return unsupported(`Embedded font ${this.baseName} has no supported glyph mapping.`);
     }
   }
-  private glyph(value: PdfCode): PdfGlyph {
+  private glyph(value: PdfCode, outlines: boolean): PdfGlyph {
     const key = this.mapping.key(value),
       cid = this.mapping.cids.get(key) ?? value.code;
     const simple = this.simple.get(value.code);
@@ -377,16 +380,21 @@ export class PdfFont {
           value.code);
     if (glyphId < 0 || (this.outline && glyphId >= this.outline.numGlyphs)) glyphId = 0;
     let path: string | undefined;
-    if (this.outline) {
+    if (outlines && this.outline) {
       path = this.paths.get(glyphId);
       if (path === undefined) {
-        path = this.outline.getGlyph(glyphId).path.toSVG();
+        try {
+          path = this.outline.getGlyph(glyphId).path.toSVG();
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          return unsupported(`Cannot decode glyph ${glyphId} from ${this.baseName}.`);
+        }
         this.paths.set(glyphId, path);
         const box = this.outline.getGlyph(glyphId).bbox;
         if ([box.minX,box.minY,box.maxX,box.maxY].every(Number.isFinite))
           this.bounds.set(glyphId,[box.minX,box.minY,box.maxX,box.maxY]);
       }
-    } else if (this.type1) {
+    } else if (outlines && this.type1) {
       path = this.paths.get(glyphId);
       if (path === undefined) {
         const name = simple?.glyph ?? '.notdef';

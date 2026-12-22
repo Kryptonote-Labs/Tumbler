@@ -8,7 +8,7 @@ import {
 } from 'prosemirror-commands';
 import { refreshLatexHeadingContents } from './latex-contents';
 import { reconcileBibliographyInsertions, retainSharedBibliography } from './latex-bibliography-merge';
-import { Mapping } from 'prosemirror-transform';
+import { Mapping, ReplaceStep } from 'prosemirror-transform';
 import { collab } from 'prosemirror-collab';
 import { history, isHistoryTransaction, redo, undo } from 'prosemirror-history';
 import { InputRule, inputRules, undoInputRule, wrappingInputRule } from 'prosemirror-inputrules';
@@ -62,6 +62,17 @@ const latexEditorDOMParser = new LatexEditorDOMParser(schema, [
   ...latexHeadingDOMRules,
   ...DOMParser.fromSchema(schema).rules,
 ]);
+
+// Typing into an existing style cannot introduce a package dependency.
+// Avoid scanning the entire document on the first keystroke in a large file.
+function inheritsFormatting(tr: Transaction) {
+  const step = tr.steps[0];
+  if (tr.steps.length !== 1 || !(step instanceof ReplaceStep) || tr.getMeta('rebased') ||
+      step.slice.openStart || step.slice.openEnd) return false;
+  const marks = tr.before.resolve(step.from).marks();
+  return step.slice.content.content.every(node =>
+    node.isText && node.marks.every(mark => mark.isInSet(marks)));
+}
 
 export function latexHeading(level: number, command?: 'part' | 'chapter'): Command {
   return (state, dispatch) => {
@@ -357,6 +368,26 @@ function continueAfterLatexBlock(view: EditorView, event: MouseEvent) {
   return true;
 }
 
+// ProseMirror's generic join normalizes newlines in the second paragraph
+// to spaces. In TeX that can extend a comment over the following source line.
+// Remove only the block boundary, preserving the original inline content.
+function joinSourceParagraphs(backward: boolean): Command {
+  return (state, dispatch) => {
+    const { empty, $from } = state.selection;
+    if (!empty || $from.parent.type !== schema.nodes.paragraph ||
+        $from.parentOffset !== (backward ? 0 : $from.parent.content.size)) return false;
+    const boundary = backward ? $from.before() : $from.after();
+    const { nodeBefore, nodeAfter } = state.doc.resolve(boundary);
+    if (!nodeBefore || !nodeAfter || nodeBefore.type !== schema.nodes.paragraph ||
+        nodeAfter.type !== schema.nodes.paragraph || !/[\r\n]/.test(nodeAfter.textContent)) return false;
+    if (dispatch) {
+      const tr = state.tr.delete(boundary - 1, boundary + 1);
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, boundary - 1)).scrollIntoView());
+    }
+    return true;
+  };
+}
+
 export function latexState(
   document: Node,
   version: number,
@@ -366,7 +397,23 @@ export function latexState(
   const split = splitBlockAs((node, atEnd) => ({
     type: isLatexHeading(node) && atEnd ? schema.nodes.paragraph! : node.type,
   }));
-  const enter = chainCommands(splitListItem(schema.nodes.list_item!), createParagraphNear, split);
+  // At a block's end, insert a sibling without replacing the closing token.
+  // This preserves the original block's layout, decorations and identity.
+  const appendParagraph: Command = (state, dispatch) => {
+    const { empty, $from } = state.selection;
+    const block = $from.parent;
+    if (!empty || $from.parentOffset !== block.content.size ||
+        !(isLatexHeading(block) || block.type === schema.nodes.paragraph)) return false;
+    const index = $from.indexAfter(-1);
+    if (!$from.node(-1).canReplaceWith(index, index, schema.nodes.paragraph!)) return false;
+    if (dispatch) {
+      const end = $from.after();
+      const tr = state.tr.insert(end, schema.nodes.paragraph!.create());
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView());
+    }
+    return true;
+  };
+  const enter = chainCommands(splitListItem(schema.nodes.list_item!), createParagraphNear, appendParagraph, split);
   const continueParagraph: Command = (state, dispatch, view) => enter(state, dispatch && (tr => {
     const { latexAlignment, open, close } = state.selection.$from.parent.attrs;
     const next = tr.selection.$from;
@@ -402,7 +449,8 @@ export function latexState(
         'Mod-Shift-j': setLatexAlignment('justify'),
         'Mod-m': insertLatexMath(false),
         'Shift-Mod-m': insertLatexMath(true),
-        Backspace: undoInputRule,
+        Backspace: chainCommands(undoInputRule, joinSourceParagraphs(true)),
+        Delete: joinSourceParagraphs(false),
         Enter: continueParagraph,
         Tab: sinkListItem(schema.nodes.list_item!),
         'Shift-Tab': liftListItem(schema.nodes.list_item!),
@@ -416,7 +464,7 @@ export function latexState(
       new Plugin({
         appendTransaction(transactions, previous, current) {
           const transaction = current.tr;
-          if (transactions.some(item => item.docChanged))
+          if (transactions.some(item => item.docChanged && !inheritsFormatting(item)))
             addLatexFormattingPackages(transaction, previous.doc, {
               rebased: transactions.some(item => item.getMeta('rebased')),
               pasted: transactions.some(item => item.getMeta('uiEvent') === 'paste'),

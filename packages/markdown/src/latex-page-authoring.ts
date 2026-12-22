@@ -71,8 +71,65 @@ function insertCommands(tr: Transform, from: number, to: number, commands: strin
   if (tr.doc.nodeAt(after)?.attrs.before === '') tr.setNodeAttribute(after, 'before', newline);
 }
 
+// Keep the ownership marker in the source so moving Start here after reopening
+// can remove its automatic break without deleting an author's page break.
+const startMarker = '% Tumbler page number start';
+const hideMarker = '% Tumbler hide page numbers';
+const hidden = '\\pagenumbering{gobble}';
+
+function removeNumberingMarkers(tr: Transform) {
+  const ranges: { from: number; to: number }[] = [];
+  tr.doc.descendants((node, from, parent, index) => {
+    const marker = rawSource(node);
+    if (!parent || (marker !== startMarker && marker !== hideMarker)) return;
+    let next = index + 1;
+    const source = () => rawSource(parent.maybeChild(next));
+    if (marker === startMarker && ['\\clearpage', latexRightPageBreak].includes(source())) next++;
+    if (marker === hideMarker ? source() !== hidden : readLatexPageDirective(source())?.kind !== 'numbering') return;
+    next++;
+    if (marker === startMarker) {
+      if (readLatexPageDirective(source())?.kind === 'extended-letters') next++;
+      if (readLatexPageDirective(source())?.kind === 'counter') next++;
+    }
+    // These commands and the comment are all leaf nodes.
+    ranges.push({ from, to: from + next - index });
+  });
+  for (const { from, to } of ranges.reverse()) tr.delete(from, to);
+}
+
+/** Move the first visible folio. Leave independent section restarts after it intact. */
+export function startLatexPageNumbers(tr: Transform, position: number, section: LatexPageNumberSection) {
+  const step = tr.steps.length;
+  removeNumberingMarkers(tr);
+  const at = tr.mapping.slice(step).map(position);
+  const start = sectionStart(tr.doc, at);
+  setNumberSection(tr, at, section, true);
+  if (!start) return;
+
+  // Book matter and explicit numbering formats can re-enable numbers. Mask
+  // them locally so moving the start earlier restores the original settings.
+  const hideAt = [0];
+  tr.doc.descendants((node, pos) => {
+    if (pos >= start) return false;
+    const source = rawSource(node);
+    const directive = readLatexPageDirective(source);
+    const matter = readLatexBookMatter(source);
+    if (directive?.kind === 'numbering' || matter === 'front' || matter === 'main') {
+      if (!pos) hideAt.pop();
+      if (directive?.kind !== 'numbering' || directive.value !== 'gobble')
+        hideAt.push(pos + node.nodeSize);
+    }
+    return node.type.name === 'latex_include';
+  });
+  for (const pos of hideAt.reverse()) insertCommands(tr, pos, pos, [hideMarker, hidden]);
+}
+
 /** Start a numbered section at a block boundary. Editing the same boundary replaces its reset. */
 export function setLatexPageNumberSection(tr: Transform, position: number, section: LatexPageNumberSection) {
+  setNumberSection(tr, position, section, false);
+}
+
+function setNumberSection(tr: Transform, position: number, section: LatexPageNumberSection, first: boolean) {
   const { format, startAt } = section;
   if (!Number.isInteger(startAt) || startAt < -2147483647 || startAt > 2147483647)
     throw new RangeError('Enter a whole page number between −2147483647 and 2147483647.');
@@ -83,7 +140,7 @@ export function setLatexPageNumberSection(tr: Transform, position: number, secti
   const boundary = latexBreakCommand(prior);
   const matter = readLatexBookMatter(prior);
   const { base, twoSided, chapterOnRight } = latexPageOpening(latexEffectivePrefix(tr.doc));
-  const commands: string[] = [];
+  const commands: string[] = first ? [startMarker] : [];
   if (start && twoSided) {
     const matterStartsRight = base === 'book' && matter && (matter !== 'back' || chapterOnRight);
     if (boundary !== 'recto' && !matterStartsRight) commands.push(latexRightPageBreak);

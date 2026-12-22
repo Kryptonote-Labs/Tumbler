@@ -19,6 +19,7 @@ export function latexBreakPenalty(source: string) {
 
 /** Control words consume separating whitespace. Only linebreak and nolinebreak take a strength. */
 export function latexInlineControlEnd(source: string, command: string, after: number) {
+  if (command === '\\label') return groupAt(source, whitespaceEnd(source, after))?.end;
   const strength = command === '\\linebreak' || command === '\\nolinebreak';
   if (!strength && command !== '\\noindent' && command !== '\\newline' && command !== '\\allowbreak') return;
   const at = whitespaceEnd(source, after);

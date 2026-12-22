@@ -66,11 +66,15 @@ export type ShipoutSource = {
   position: number;
   float: boolean;
   title?: boolean;
+  bibliography?: boolean;
+  tabular?: boolean;
   heading?: boolean;
   prose?: boolean;
   titleMetadata?: boolean;
   display?: boolean;
   minipage?: boolean;
+  conditional?: true;
+  proof?: true;
   description?: boolean;
   displays?: { position: number; first: number; last: number }[];
   paragraphs?: { position: number; first: number; last: number }[];
@@ -279,9 +283,14 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
     files.get(path(source.file))!.set(source.first, source);
     pairs.set(source.position, next.position);
   }
+  // A single generated .bbl belongs to the bibliography command, including
+  // entries that continue onto later sheets. Never guess between commands.
+  const bibliographies = sources.filter((source) => source.bibliography);
+  const generated = new Map<number, number>();
   const inputs = new Map<number, Map<number, ShipoutSource | null>>();
   const minipages = new Set(sources.filter((s) => s.minipage).map((s) => s.position));
   const titles = new Set(sources.filter((s) => s.title).map((s) => s.position));
+  const tables = new Set(sources.filter((s) => s.tabular).map((s) => s.position));
   const floats = new Set(sources.filter((s) => s.float).map((s) => s.position));
   const stack: Frame[] = [];
   const frames: Frame[] = [];
@@ -304,6 +313,8 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
       const colon = line.indexOf(':', 6);
       const name = path(line.slice(colon + 1));
       const exact = files.get(name);
+      if (!exact && name.endsWith('.bbl') && bibliographies.length === 1)
+        generated.set(Number(line.slice(6, colon)), bibliographies[0]!.position);
       const possible = exact
         ? [exact]
         : [...files].filter(([key]) => name.endsWith('/' + key)).map(([, lines]) => lines);
@@ -328,7 +339,11 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
         // LaTeX's standard output routine packs a header vbox, the body
         // vbox and a footer hbox into one page. Running matter can inherit
         // the input tag of the paragraph that triggered the output routine.
-        if (frame.parent && !frame.parent.parent && frame.vertical && frame.boxes.length === 3) {
+        if (frame.parent && frame.vertical && frame.boxes.length === 3 &&
+            (!frame.parent.parent ||
+             // hyperref wraps the output routine with zero-sized link anchors.
+             (!frame.parent.parent.parent && frame.parent.vertical &&
+              frame.parent.boxes.length === 1 && frame.parent.baseline === frame.baseline))) {
           const [header, body, footer] = frame.boxes;
           if (header?.vertical && body?.vertical && footer && !footer.vertical) {
             furniture.add(header);
@@ -372,7 +387,7 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
         /^([[(xgkrh$])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+)(?::(-?\d+),(-?\d+),(-?\d+))?/.exec(line);
       if (!record) continue;
       const [, kind, tag, number, x, y, w, h, d] = record;
-      const owner = inputs.get(Number(tag))?.get(Number(number))?.position;
+      const owner = inputs.get(Number(tag))?.get(Number(number))?.position ?? generated.get(Number(tag));
       const parent = stack.at(-1);
       if (kind === '(' || kind === '[') {
         if (!w || !h || !d) return;
@@ -450,6 +465,7 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
   if (!pages || page !== -1 || stack.length) return;
 
   const blocks = new Map<number, ShipoutBox[]>();
+  const trailing = new Map<number, ShipoutBox[]>();
   const claimed = furniture;
   function add(pos: number, box: ShipoutBox) {
     const list = blocks.get(pos) ?? [];
@@ -508,9 +524,25 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
     }
     if (!frame.vertical) collectMathBoxes(frame, box);
     if (box.math?.length) box.math = collectUnderlines(frame, box) ?? box.math;
+    // A tabularx body is an alignment vbox inside an hbox. Its cells can
+    // inherit unrelated source tags from the output routine or the next page.
+    if (frame.owner !== undefined && tables.has(frame.owner) && !frame.vertical &&
+        frame.boxes.some(b => b.vertical && b.width === frame.width && b.height === frame.height &&
+          b.depth === frame.depth && b.boxes.length && b.boxes.every(row => !row.vertical))) {
+      add(frame.owner, box);
+      claimed.add(frame);
+      continue;
+    }
     // Output routines wrap entire columns in boxes tagged with whichever
     // source happened to trigger shipout. A wrapper cannot own its contents.
-    if (!frame.hasText && [...frame.children].some((pos) => pos !== frame.owner)) continue;
+    // A delayed float can contain glue tagged with the list being built when
+    // TeX shipped the page. Its enclosing and inner vboxes share the float's
+    // closing tag and exact dimensions. Never claim an entire output column.
+    const inner = frame.boxes.length === 1 ? frame.boxes[0] : undefined;
+    const packedFloat = frame.vertical && frame.owner !== undefined && floats.has(frame.owner) &&
+      inner?.vertical && inner.owner === frame.owner && inner.width === frame.width &&
+      inner.height === frame.height && inner.depth === frame.depth && inner.baseline === frame.baseline;
+    if (!packedFloat && !frame.hasText && [...frame.children].some((pos) => pos !== frame.owner)) continue;
     if (frame.vertical) {
       if (
         frame.parent &&
@@ -518,6 +550,14 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
         floats.has(frame.owner) &&
         frame.children.has(frame.owner)
       ) {
+        // A boxed table or framed paragraph may protrude into the margin.
+        // Preserve its actual extent without changing the column measure.
+        const descendants = [...frame.boxes];
+        for (const part of descendants) {
+          descendants.push(...part.boxes);
+          const edge = Math.max(part.left + part.width, part.inkEnd ?? 0);
+          if (edge > left + width) box.inkEnd = Math.max(box.inkEnd ?? 0, edge);
+        }
         let body = frame;
         while (body.boxes.length === 1 && body.boxes[0]!.vertical) body = body.boxes[0]!;
         // A multi-line caption consists of direct text lines. The tabular
@@ -598,11 +638,18 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
         frame.previous !== undefined &&
         frame.hasText &&
         !frame.ink.size &&
-        blocks.has(frame.previous) &&
         !floats.has(frame.previous)
       ) {
-        add(frame.previous, { ...box, trailing: true });
-        claimed.add(frame);
+        if (blocks.has(frame.previous)) {
+          add(frame.previous, { ...box, trailing: true });
+          claimed.add(frame);
+        } else {
+          // A short paragraph may have only a tag on the following blank
+          // line. Defer ownership until the PDF confirms the entire text.
+          const candidates = trailing.get(frame.previous) ?? [];
+          candidates.push(box);
+          trailing.set(frame.previous, candidates);
+        }
       }
       continue;
     }
@@ -658,7 +705,7 @@ export function readLatexShipout(trace: string, sources: readonly ShipoutSource[
   for (const [position, paragraph] of pairs) {
     const rows = blocks.get(position);
     blocks.delete(position);
-    if (rows && rows.length > 1) shared.set(position, { paragraph, rows });
+    if (rows?.length) shared.set(position, { paragraph, rows });
   }
-  return { pages, blocks, headers, headerBounds, footers, shared };
+  return { pages, blocks, headers, headerBounds, footers, shared, trailing };
 }

@@ -1,3 +1,4 @@
+import { activePreamble } from './latex-metadata';
 import { groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
 
 type Package = { name: string; options: string[]; offset: number };
@@ -6,7 +7,16 @@ function options(source: string) {
   return source.replace(/(?<!\\)%[^\r\n]*/g, '').split(',').map(option => option.trim());
 }
 
+let previous: { prefix: string; packages: Package[] } | undefined;
+
+// All inline views of one revision typically share a preamble.
 export function readLatexPackages(prefix: string): Package[] {
+  if (previous?.prefix !== prefix)
+    previous = { prefix, packages: parsePackages(activePreamble(prefix)) };
+  return previous.packages.map((pkg) => ({ ...pkg, options: [...pkg.options] }));
+}
+
+function parsePackages(prefix: string): Package[] {
   const declarations: Package[] = [];
   const passed = new Map<string, string[]>();
   for (const command of latexCommands(prefix)) {

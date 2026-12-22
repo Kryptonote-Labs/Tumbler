@@ -72,3 +72,47 @@ test("enumitem numbering options stay in the source through native list edits", 
   const state = noteState("", 0, "test", document);
   expect(serializeLatex(state.tr.insertText("How", 3, 8).doc)).toBe(source.replace("Where", "How"));
 });
+
+test("edits inside transparent and colored arguments preserve the original invocations", () => {
+  const source = String.raw`\documentclass{article}
+\usepackage{xcolor}
+\newcommand{\review}[1]{{#1}}
+\newcommand{\revision}[1]{\textcolor{blue}{#1}}
+\newcommand{\twice}[1]{#1 #1}
+\begin{document}
+\review{A \revision{simple example}.} \twice{opaque}
+\end{document}`;
+  const doc = parseLatex(source);
+  expect(serializeLatex(doc)).toBe(source);
+  let pos = -1;
+  doc.descendants((node, at) => {
+    if (node.text === "simple example") {
+      pos = at;
+      expect(node.marks.map((mark) => mark.attrs.open)).toEqual(["\\review{", "\\revision{"]);
+    }
+    expect(node.text).not.toBe("opaque");
+  });
+  expect(pos).toBeGreaterThan(0);
+  const state = noteState("", 0, "edit", doc);
+  const edited = state.tr.insertText("short", pos, pos + 6).doc;
+  expect(serializeLatex(edited)).toBe(source.replace("simple", "short"));
+});
+
+test("author options, inactive branches and delimited equations retain their source", () => {
+  const source = String.raw`\documentclass{cas-sc}
+\def\display#1\stopDisplay{\begin{align}#1\end{align}}
+\begin{document}
+\author[1]{Ada}[orcid=1234]
+\iffalse
+Hidden text % \fi
+\iftrue Nested text\fi
+\fi
+\label{intro}{Visible words.}
+\display x &= y \stopDisplay
+\end{document}`;
+  const doc = parseLatex(source);
+  expect(serializeLatex(doc)).toBe(source);
+  const prose = doc.children.filter(node => node.type.name === "paragraph");
+  expect(prose.flatMap(node => node.children.filter(child => child.isText).map(child => child.text?.trim())).filter(Boolean)).toEqual(["Visible words."]);
+  expect(doc.children.find(node => node.type.name === "latex_display_math")?.attrs.source).toBe(" x &= y ");
+});

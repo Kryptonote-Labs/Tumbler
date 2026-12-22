@@ -64,7 +64,7 @@ import {
   latexEffectivePrefix, latexProjectFile, readLatexInclude, resolveLatexProjectPrefix, type LatexProject,
 } from './latex-project';
 export { updateLatexProjectFile } from './latex-project-step';
-export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexProjectPath } from './latex-project';
+export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexProjectPath, resolveLatexProjectPrefix } from './latex-project';
 import {
   argumentAt,
   commandEnd,
@@ -79,6 +79,7 @@ import {
   whitespaceEnd,
 } from './latex-syntax';
 
+export { latexCommands, type LatexCommandScope } from './latex-syntax';
 export { readLatexPackages } from './latex-preamble';
 export { latexDocumentFont, latexDocumentFonts, setLatexDocumentFont, type LatexDocumentFont, type LatexDocumentFontId } from './latex-document-fonts';
 export { withoutLatexPackage } from './latex-preamble';
@@ -106,7 +107,7 @@ export type { LatexPageLayout, PageBlock, PageBreak, PageLine } from './latex-la
 export { latexBreakCommand, latexFlow, latexPageLabel, latexPageNumbers, readLatexForcedPageBreak, readLatexPageDirective, readLatexBookMatter, readLatexClass } from './latex-flow';
 export { decodeLatexRunningText, latexPageFurniture, readLatexPageStyle, setLatexPageStyle, type LatexPageStyle, type LatexPageNumberPosition } from './latex-page-style';
 export { latexPageNumberFormats } from './latex-flow';
-export { createLatexStructure, readLatexPageNumberSection, setLatexPageNumberSection, setLatexBookMatter, type LatexBookMatter, type LatexPageNumberSection } from './latex-page-authoring';
+export { createLatexStructure, readLatexPageNumberSection, setLatexPageNumberSection, startLatexPageNumbers, setLatexBookMatter, type LatexBookMatter, type LatexPageNumberSection } from './latex-page-authoring';
 export { enableLatexEmptyVersos, latexEmptyVersos, withLatexEmptyVersos } from './latex-page-start';
 export { latexContentsEntries, readLatexHeadingMode, setLatexHeadingMode, readLatexBibliographyContents, setLatexBibliographyContents, readLatexPageContents, setLatexPageContents, type LatexHeadingMode } from './latex-contents';
 export type { LatexBlockFlow, LatexBreak, LatexPageNumber, LatexPageNumberFormat } from './latex-flow';
@@ -115,6 +116,7 @@ export {
   latexFieldSource,
   latexFieldText,
   latexPreambleCommand,
+  latexPreambleCommands,
   latexTitleArguments,
   readLatexTitleSetter,
   type LatexTitleField,
@@ -173,6 +175,7 @@ export type { LatexTabular } from './latex-tables';
 export const blankLatex =
   '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage[a4paper,margin=1in]{geometry}\n\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.5\\baselineskip plus 2pt}\n\n\\begin{document}\n\n\\end{document}\n';
 export { latexEquationEnvironment };
+const quoteSizeCommand = /^\s*\\(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)\b\s*/;
 const textEnvironments = new Set(['quote', 'quotation', 'verse', 'abstract', 'landscape']);
 const escaped = new Map([
   ['\\%', '%'],
@@ -208,6 +211,23 @@ export function isLatex(document: Node) {
   return document.attrs.format === 'latex';
 }
 
+// A TeX accent and its single-letter argument form one editable glyph.
+const accents = new Map([
+  ["\\'", "\u0301"], ["\\`", "\u0300"], ['\\"', "\u0308"], ["\\^", "\u0302"],
+  ["\\~", "\u0303"], ["\\c", "\u0327"], ["\\v", "\u030c"], ["\\=", "\u0304"],
+  ["\\u", "\u0306"], ["\\H", "\u030b"], ["\\.", "\u0307"], ["\\r", "\u030a"],
+]);
+
+export function latexAccent(command: string, source: string, offset = 0) {
+  const accent = accents.get(command);
+  if (!accent) return;
+  const start = /[a-zA-Z]/.test(command[1]!) ? whitespaceEnd(source, offset) : offset;
+  const braced = source[start] === '{' && source[start + 2] === '}';
+  const letter = source[start + Number(braced)];
+  if (!letter || !/[a-zA-Z]/.test(letter)) return;
+  return { label: (letter + accent).normalize('NFC'), to: start + (braced ? 3 : 1) };
+}
+
 function inline(
   source: string,
   context: SourceContext,
@@ -240,6 +260,14 @@ function inline(
     const commandLength = commandEnd(source, position);
     let end = Math.max(commandLength, position + 1);
     const command = source.slice(position, end);
+    const accent = latexAccent(command, source, end);
+    if (accent) {
+      const { label, to } = accent;
+      nodes.push(schema.nodes.latex_inline!.create({ source: source.slice(position, to), label }, null, marks));
+      plain = to;
+      position = to - 1;
+      continue;
+    }
     const close = command === '$' ? '$' : command === '\\(' ? '\\)' : undefined;
     const formulaEnd = close && !unmatched.has(close) ? mathEnd(source, end, close) : -1;
     if (close && formulaEnd < 0) unmatched.add(close);
@@ -259,7 +287,7 @@ function inline(
     } else {
       const argument = latexInlineFormat(
         source, position, end, command, context.colours,
-        latexFormattingAlias(command.slice(1), context.macros),
+        latexFormattingAlias(command.slice(1), context.macros), context.soul,
       );
       if (argument && argument.from < argument.to) {
         const { style, colour, href, size } = argument;
@@ -368,7 +396,10 @@ function declarationScope(source: string, position: number) {
   if (source[position] !== '{' || source.slice(source.lastIndexOf('\n', position - 1) + 1, position).trim())
     return;
   if (latexInlineSize(source, position)) return;
-  const bodyStart = latexDeclarations(source, position + 1).end;
+  // A leading comment consumes its newline, leaving a group of ordinary paragraphs.
+  const bodyStart = source[position + 1] === '%'
+    ? lineEnd(source, position + 1) + 1
+    : latexDeclarations(source, position + 1).end;
   if (bodyStart === position + 1) return;
   const scope = groupAt(source, position);
   if (!scope || bodyStart >= scope.to) return;
@@ -377,9 +408,60 @@ function declarationScope(source: string, position: number) {
   const end = scope.end + (paragraphEnd?.[0].length ?? 0);
   const following = source.slice(end);
   if (!/^[^\S\r\n]*(?:\r?\n|$)/.test(following)) return;
-  if (paragraphEnd || /^\s*$|^[^\S\r\n]*\r?\n[^\S\r\n]*\r?\n/.test(following) ||
+  if (/^\s*\\begin\{(?:quote|quotation)\}/.test(source.slice(bodyStart, scope.to)) ||
+      paragraphEnd || /^\s*$|^[^\S\r\n]*\r?\n[^\S\r\n]*\r?\n/.test(following) ||
       /\\par\s*$/.test(source.slice(bodyStart, scope.to)))
     return { scope, bodyStart, end };
+}
+
+// A conditional containing displayed equations can span paragraphs and pages.
+// Keep the inactive branch and both delimiters verbatim on the wrapper.
+function conditionalDisplay(source: string, position: number, context: SourceContext) {
+  if (!source.startsWith('\\iftoggle{', position)) return;
+  const key = argumentAt(source, position + 9);
+  if (!key) return;
+  const yes = argumentAt(source, key.end);
+  const no = yes && argumentAt(source, yes.end);
+  if (!yes || !no) return;
+  const name = source.slice(key.from, key.to);
+  if (
+    !/^[\w-]+$/.test(name) ||
+    /\\(?:toggletrue|togglefalse|settoggle)\b/.test(source.slice(0, position))
+  )
+    return;
+  let active: boolean | undefined;
+  for (const command of latexCommands(context.prefix)) {
+    if (!['newtoggle', 'toggletrue', 'togglefalse', 'settoggle'].includes(command.name)) continue;
+    const id = argumentAt(context.prefix, command.end);
+    if (id && context.prefix.slice(id.from, id.to) === name)
+      active = command.name === 'settoggle' ? undefined : command.name === 'toggletrue';
+  }
+  if (active === undefined) return;
+  const branch = active ? yes : no;
+  if (!/\\begin\{(?:equation|align|gather)\*?\}/.test(source.slice(branch.from, branch.to))) return;
+  return { branch, end: no.end };
+}
+
+// A standalone disabled branch is source, but it owns no printed lines.
+function disabledEnd(source: string, start: number) {
+  let depth = 0;
+  for (const token of latexCommands(source.slice(start), { nested: true })) {
+    if (token.name.startsWith('if')) depth++;
+    else if (token.name === 'else' && depth === 1) return;
+    else if (token.name === 'fi' && --depth === 0) return start + token.end;
+  }
+}
+
+// A delimited definition such as \def\eq#1\endEq{\begin{align}#1\end{align}}
+// has the same editable body as its environment. Retain both original tokens.
+function displayDelimiters(prefix: string) {
+  const pairs = new Map<string, string>();
+  for (const token of latexCommands(prefix)) {
+    if (token.name !== 'def') continue;
+    const match = /^\s*(\\[A-Za-z@]+)\s*#1(\\[A-Za-z@]+)\s*\{\s*\\begin\{((?:align|equation|gather|multline)\*?)\}\s*#1\s*\\end\{\3\}\s*\}/.exec(prefix.slice(token.end));
+    if (match) pairs.set(match[1]!, match[2]!);
+  }
+  return pairs;
 }
 
 function blockStart(source: string, position: number, context: SourceContext) {
@@ -393,6 +475,9 @@ function blockStart(source: string, position: number, context: SourceContext) {
   if (space && /^(?:\s*$|[^\S\r\n]*\r?\n[^\S\r\n]*\r?\n)/.test(source.slice(space.end))) return true;
   return (
     command === '\\par' ||
+    context.delimiters.has(command) ||
+    (command === '\\iffalse' && !source.slice(source.lastIndexOf('\n', position - 1) + 1, position).trim()) ||
+    (command === '\\iftoggle' && !!conditionalDisplay(source,position,context)) ||
     command === '\\begin' ||
     (command === '\\begingroup' && !!latexGeneratedListAt(source, position)) ||
     !!readLatexTitleSetter(source, position) ||
@@ -439,9 +524,11 @@ function paragraphEnd(source: string, position: number, context: SourceContext) 
 }
 
 type SourceContext = {
+  delimiters: Map<string, string>;
   prefix: string;
   macros: ReturnType<typeof readLatexTextMacros>;
   enumitem: boolean;
+  soul: boolean;
   setspace: boolean;
   letter: boolean;
   composedPages: boolean;
@@ -456,13 +543,22 @@ type SourceContext = {
   include?: (call: NonNullable<ReturnType<typeof readLatexInclude>>, depth: number) => { path: string; nodes: Node[]; tail: string } | undefined;
 };
 
+// Cells and captions parse many fragments against the same preamble.
+// Body colours and the project include resolver belong to each parse.
+let lastPreamble: SourceContext | undefined;
 function sourceContext(prefix: string): SourceContext {
+  if (lastPreamble?.prefix !== prefix) lastPreamble = readPreamble(prefix);
+  return { ...lastPreamble, colours: new Map(lastPreamble.colours) };
+}
+
+function readPreamble(prefix: string): SourceContext {
   const macros = readLatexTextMacros(prefix);
   const { name } = readLatexClass(prefix);
   const base = latexBaseClass(name);
-  return { prefix, macros, titled: readLatexTitledEnvironments(prefix, macros), enumitem: usesLatexPackage(prefix, 'enumitem'), setspace: usesLatexPackage(prefix, 'setspace'), letter: base === 'letter',
+  return { prefix, macros, delimiters: displayDelimiters(prefix), titled: readLatexTitledEnvironments(prefix, macros), enumitem: usesLatexPackage(prefix, 'enumitem'), setspace: usesLatexPackage(prefix, 'setspace'), letter: base === 'letter',
     composedPages: ['article', 'report', 'book'].includes(base), twoColumns: latexPageLayout(prefix).columns === 2,
     colours: readLatexColours(prefix), theorems: readLatexTheorems(prefix),
+    soul: usesLatexPackage(prefix, 'soul') || usesLatexPackage(prefix, 'soulutf8'),
     proof: usesLatexPackage(prefix, 'amsthm'), boxes: usesLatexPackage(prefix, 'tcolorbox') };
 }
 
@@ -607,7 +703,9 @@ function environmentBlock(source: string, position: number, before: string, cont
   // an empty one, such as a new abstract, gets an empty paragraph to type into.
   if ((textEnvironments.has(name) || context.titled.has(name)) && depth < 64) {
     const entry = name === 'abstract' ? readLatexContentsEntry(source, whitespaceEnd(source, from)) : undefined;
-    const bodyStart = entry?.list === 'toc' && entry.end <= to ? entry.end : from;
+    const size = (name === 'quote' || name === 'quotation') &&
+      quoteSizeCommand.exec(source.slice(from, to));
+    const bodyStart = size ? from + size[0].length : entry?.list === 'toc' && entry.end <= to ? entry.end : from;
     const quote = blocks(source.slice(bodyStart, to), {
       ...context, verse: name === 'verse', colours: new Map(context.colours),
     }, depth + 1);
@@ -658,6 +756,52 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
       start = whitespaceEnd(source, start + 4);
     const before = source.slice(position, start);
     if (start === source.length) return { nodes, tail: before };
+    if (source.startsWith('\\iffalse', start) && commandEnd(source, start) === start + 8) {
+      const end = disabledEnd(source, start);
+      if (end !== undefined) {
+        nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, end) }));
+        position = end;
+        continue;
+      }
+    }
+    if (context.delimiters.size && source[start] === '\\') {
+      const open = source.slice(start, commandEnd(source, start));
+      const close = context.delimiters.get(open);
+      if (close) {
+        const body = source.slice(start + open.length);
+        let stop;
+        for (const token of latexCommands(body)) {
+          if ('\\' + token.name === close) {
+            stop = token;
+            break;
+          }
+        }
+        if (stop) {
+          nodes.push(schema.nodes.latex_display_math!.create({ before, open, close, source: body.slice(0, stop.start) }));
+          position = start + open.length + stop.end;
+          continue;
+        }
+      }
+    }
+    const conditional = depth < 64 && conditionalDisplay(source, start, context);
+    if (conditional) {
+      const { branch, end } = conditional;
+      const body = blocks(source.slice(branch.from, branch.to), context, depth + 1);
+      if (body.nodes.length) {
+        nodes.push(
+          schema.nodes.latex_container!.create(
+            {
+              before,
+              open: source.slice(start, branch.from),
+              close: body.tail + source.slice(branch.to, end),
+            },
+            body.nodes,
+          ),
+        );
+        position = end;
+        continue;
+      }
+    }
     const abstract = latexAbstractAt(source, start);
     if (abstract?.right && depth < 64 && environmentAt(source, abstract.start)) {
       const parsed = environmentBlock(source, abstract.start, before, context, depth);
@@ -697,7 +841,11 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     const titleSetter = readLatexTitleSetter(source, start);
     const state = latexGeneratedListAt(source, start) ?? readLatexSpacingCommand(source, start) ?? readLatexContentsEntry(source, start) ?? readLatexStateMacro(source, context.macros, start) ?? readLatexListSequence(source, context.macros, start);
     if (directive || page !== undefined || titleSetter || state || source[start] === '%') {
-      const end = directive?.end ?? page ?? titleSetter?.argument.end ?? state?.end ?? lineEnd(source, start);
+      let end = directive?.end ?? page ?? titleSetter?.argument.end ?? state?.end ?? lineEnd(source, start);
+      // CAS classes accept author attributes after the name. Keep the
+      // option with its setter so an ORCID never becomes editable prose.
+      if (titleSetter?.field === 'author' && /^\[\s*[a-zA-Z][\w-]*\s*=/.test(source.slice(end)))
+        end = groupAt(source, end, '[', ']')?.end ?? end;
       nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, end) }));
       position = end;
       continue;
@@ -1405,8 +1553,9 @@ export function serializeLatexSelection(document: Node, from: number, to: number
 }
 
 /** Interpret a reusable body fragment in the destination document's preamble. */
-export function parseLatexFragment(document: Node, source: string) {
-  const { nodes } = blocks(source, sourceContext(latexEffectivePrefix(document)));
+export function parseLatexFragment(document: Node | string, source: string) {
+  const prefix = typeof document === 'string' ? document : latexEffectivePrefix(document);
+  const { nodes } = blocks(source, sourceContext(prefix));
   return Fragment.fromArray(nodes.map((node, index) => {
     const terminalComment = index === nodes.length - 1 &&
       node.type.name === 'latex_raw' && String(node.attrs.source).startsWith('%');
@@ -1427,13 +1576,22 @@ function inlineFieldContent(line: Node) {
   );
 }
 
+// All cells in one document use the same preamble. Inline parsing reads
+// this context without executing block-level declarations.
+const fieldContexts = new WeakMap<Node, SourceContext>();
+
 /**
  * A cell or caption owns its delimiters. Reuse the paragraph model for its contents
  * only when all the syntax can be written back unchanged.
  */
 export function readLatexInlineField(document: Node, source: string) {
   if (/\n\s*\n/.test(source)) return;
-  const content = inline(source, sourceContext(latexEffectivePrefix(document)));
+  let context = fieldContexts.get(document);
+  if (!context) {
+    context = sourceContext(latexEffectivePrefix(document));
+    fieldContexts.set(document, context);
+  }
+  const content = inline(source, context);
   const line = schema.nodes.paragraph!.create(null, content);
   return inlineFieldContent(line) && inlineSource(line) === source ? line : undefined;
 }
@@ -1482,8 +1640,12 @@ export function materializeLatexStructures(document: Node): Transform {
       const colour = latexColourDefinition(node.attrs.source);
       if (colour) context.colours.set(colour.name, colour.colour);
     }
+    const quoteSize = node.type.name === 'blockquote' && /^\\begin\s*\{(?:quote|quotation)\}/.test(node.attrs.open) &&
+      node.firstChild?.firstChild?.type.name === 'latex_inline' &&
+      quoteSizeCommand.test(node.firstChild.firstChild.attrs.source);
     const styled = node.type.name === 'paragraph' && node.children.some(child =>
-      child.type.name === 'latex_inline' && /^\\(?:definecolor|textcolor)\b/.test(child.attrs.source));
+      child.type.name === 'latex_inline' && (/^\\(?:definecolor|textcolor)\b|^\\'$|^\{\s*\\(?:it|itshape)\b/.test(child.attrs.source) ||
+        (context.soul && /^\\hl\b/.test(child.attrs.source))));
     const presentation = node.type.name === 'paragraph' && node.children.some(child =>
       child.type.name === 'latex_inline' && (
         !!latexVerticalSpace(child.attrs.source) || !!readLatexPageDirective(child.attrs.source) ||
@@ -1492,7 +1654,7 @@ export function materializeLatexStructures(document: Node): Transform {
         !!readLatexListSequence(child.attrs.source, context.macros) ||
         String(child.attrs.source).startsWith('%') || !!declarationScope(child.attrs.source, 0)
       ));
-    if (!raw && !minipage && !matter && !letter && !styled && !paragraphMacro && !presentation) return;
+    if (!raw && !minipage && !matter && !letter && !quoteSize && !styled && !paragraphMacro && !presentation) return;
     const source = blockSource(node);
     const parsed = blocks(source, context);
     if (!parsed.nodes.length || (raw && parsed.nodes.every(block => block.type.name === 'latex_raw'))) return;
@@ -1867,8 +2029,16 @@ export function latexSourceMap(document: Node) {
             ...(node.type.name === 'latex_display_math' && { display: true as const }),
             file: file ?? mainFile,
             float: node.type.name === 'latex_raw' && /^\\begin\s*\{(?:table|figure)\*?\}/.test(String(node.attrs.source)),
+            ...(node.type.name === 'latex_container' && node.childCount === 1 &&
+              /^\\begin\s*\{tabularx\}/.test(String(node.firstChild?.attrs.source)) && { tabular: true as const }),
+            ...(((node.type.name === 'latex_raw' && /\\bibliography\s*\{/.test(String(node.attrs.source))) ||
+              (node.type.name === 'paragraph' && node.children.some(child =>
+                child.type.name === 'latex_inline' && /^\\bibliography\s*\{/.test(String(child.attrs.source))))) &&
+              { bibliography: true as const }),
             ...(node.type.name === 'latex_raw' && /^\\maketitle\b/.test(String(node.attrs.source)) && { title: true as const }),
             ...(paragraphs.length && { paragraphs }),
+            ...(node.type.name === 'latex_container' && String(node.attrs.open).startsWith('\\iftoggle{') && { conditional: true as const }),
+            ...(node.type.name === 'latex_container' && String(node.attrs.open).includes('{proof}') && { proof: true as const }),
             ...(displays.length && { displays }),
             ...(node.type.name === 'latex_container' && String(node.attrs.open).includes('{minipage}') && { minipage: true as const }),
             ...(node.type.name === 'bullet_list' && String(node.attrs.open).includes('{description}') && { description: true as const }),

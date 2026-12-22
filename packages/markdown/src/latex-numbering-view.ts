@@ -1,7 +1,8 @@
 import { latexBaseClass } from './latex-class';
 import { latexEffectivePrefix } from './latex-project';
 import type { Node } from 'prosemirror-model';
-import { Plugin, PluginKey } from 'prosemirror-state';
+import { Plugin, PluginKey, type Transaction } from 'prosemirror-state';
+import { ReplaceStep } from 'prosemirror-transform';
 import { Decoration, DecorationSet } from 'prosemirror-view';
 import { readLatexClass } from './latex-flow';
 import { readLatexLetterParts, type LatexLetterPart } from './latex-letter';
@@ -107,13 +108,31 @@ function decorate(document: Node) {
   return DecorationSet.create(document, decorations);
 }
 
+// Ordinary prose edits only move numbered nodes. Keep their decorations
+// and avoid rescanning every equation, float and included file per key.
+function editsProse(tr: Transaction) {
+  const step = tr.steps[0];
+  if (tr.steps.length !== 1 || !(step instanceof ReplaceStep) ||
+      step.slice.openStart || step.slice.openEnd) return false;
+  const start = tr.before.resolve(step.from);
+  if (start.parent.type.name !== 'paragraph' || !start.sameParent(tr.before.resolve(step.to)))
+    return false;
+  const after = tr.doc.nodeAt(start.before());
+  return !!after && !isLabelParagraph(start.parent) && !isLabelParagraph(after) &&
+    step.slice.content.content.every(node => node.isText) &&
+    start.parent.content.cut(start.parentOffset, step.to - start.start()).content.every(node => node.isText);
+}
+
 /** Show the numbers LaTeX prints for headings, equations, floats and references. */
 export function latexNumberingPlugin() {
   return new Plugin<DecorationSet>({
     key,
     state: {
       init: (_config, state) => decorate(state.doc),
-      apply: (tr, value, _old, state) => (tr.docChanged ? decorate(state.doc) : value),
+      apply(tr, value) {
+        if (!tr.docChanged) return value;
+        return editsProse(tr) ? value.map(tr.mapping, tr.doc) : decorate(tr.doc);
+      },
     },
     props: { decorations: (state) => key.getState(state) },
   });

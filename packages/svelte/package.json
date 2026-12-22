@@ -8,6 +8,7 @@
     "./slides": "./src/slides.ts",
     "./controls.css": "./src/controls.css",
     "./pdf": "./src/pdf.ts",
+    "./pdf/renderer": "./src/pdf/page-renderer.ts",
     "./word": "./src/word.ts"
   },
   "files": [

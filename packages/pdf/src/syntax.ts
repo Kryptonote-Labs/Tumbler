@@ -114,8 +114,20 @@ export class PdfSyntax {
         const key = this.value(depth + 1);
         if (!(key instanceof PdfName))
           return invalid("PDF dictionary key is not a name.", this.position);
-        if (result.has(key.value))
+        if (result.has(key.value)) {
+          // pdfTeX can emit an automatic map before CJKutf8's explicit
+          // font map. Prefer the latter, as PDF readers do.
+          const type = result.get("Type");
+          if (key.value === "ToUnicode" && type instanceof PdfName && type.value === "Font" &&
+              result.get(key.value) instanceof PdfReference) {
+            const map = this.value(depth + 1);
+            if (map instanceof PdfReference) {
+              result.set(key.value, map);
+              continue;
+            }
+          }
           return invalid(`Duplicate PDF dictionary key /${key.value}.`, this.position);
+        }
         result.set(key.value, this.value(depth + 1));
       }
     }

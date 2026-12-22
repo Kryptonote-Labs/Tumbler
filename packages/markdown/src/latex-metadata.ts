@@ -19,7 +19,39 @@ export function latexPreambleCommand(
   prefix: string,
   name: string,
 ): LatexCommandArgument | undefined {
-  let found: LatexCommandArgument | undefined;
+  return latexPreambleCommands(prefix, [name]).at(-1)?.argument;
+}
+
+// Resolve explicit etoolbox switches without changing offsets used by title edits.
+export function activePreamble(prefix: string) {
+  if (!prefix.includes('\\iftoggle')) return prefix;
+  const toggles = new Map<string, boolean>();
+  let active = '';
+  let at = 0;
+  for (const {name,start,end} of latexCommands(prefix)) {
+    if (!['newtoggle','toggletrue','togglefalse','iftoggle'].includes(name)) continue;
+    const key = argumentAt(prefix,end);
+    if (!key) continue;
+    const id = prefix.slice(key.from,key.to);
+    if (name !== 'iftoggle') {
+      toggles.set(id,name==='toggletrue');
+      continue;
+    }
+    const yes = argumentAt(prefix,key.end);
+    const no = yes && argumentAt(prefix,yes.end);
+    if (!yes || !no || !toggles.has(id)) continue;
+    const keep = toggles.get(id) ? yes : no;
+    active += prefix.slice(at,start) + prefix.slice(start,keep.from).replace(/[^\r\n]/g,' ') +
+      prefix.slice(keep.from,keep.to) + prefix.slice(keep.to,no.end).replace(/[^\r\n]/g,' ');
+    at = no.end;
+  }
+  return active + prefix.slice(at);
+}
+
+/** Packages such as authblk accumulate repeated setters rather than replacing them. */
+export function latexPreambleCommands(prefix: string, names: readonly string[]) {
+  prefix = activePreamble(prefix);
+  const found: { name: string; argument: LatexCommandArgument; optional: boolean; marker: string | undefined }[] = [];
   const branches: boolean[] = [];
   for (const command of latexCommands(prefix)) {
     if (command.name === 'iffalse' || command.name === 'iftrue')
@@ -27,14 +59,19 @@ export function latexPreambleCommand(
     else if (branches.length && command.name.startsWith('if')) branches.push(true);
     else if (branches.length && command.name === 'else') branches[branches.length - 1] = !branches.at(-1);
     else if (command.name === 'fi') branches.pop();
-    if (command.name !== name || branches.includes(false)) continue;
+    if (!names.includes(command.name) || branches.includes(false)) continue;
     const group = argumentAt(prefix, command.end);
-    if (group) found = {
-      from: group.from,
-      to: group.to,
-      source: prefix.slice(group.from, group.to),
-      line: prefix.slice(0, command.start).split('\n').length,
-    };
+    if (group) found.push({
+      name: command.name,
+      optional: prefix.slice(command.end, group.from).includes('['),
+      marker: prefix.slice(command.end,group.from).match(/\[([^\]]*)\]/)?.[1],
+      argument: {
+        from: group.from,
+        to: group.to,
+        source: prefix.slice(group.from, group.to),
+        line: prefix.slice(0, command.start).split('\n').length,
+      },
+    });
   }
   return found;
 }

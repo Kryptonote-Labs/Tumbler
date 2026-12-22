@@ -83,6 +83,8 @@ export interface PdfImageData {
   readonly rgba: Uint8ClampedArray | undefined;
   readonly encoded: Uint8Array | undefined;
   readonly mime: string | undefined;
+  readonly softMask?: PdfImageData;
+  readonly independentAlpha?: boolean;
   readonly interpolate: boolean;
   readonly stencil: boolean;
 }
@@ -101,6 +103,8 @@ export type PdfSceneElement =
   | PdfImageElement
   | PdfShadingElement;
 export interface PdfPageScene {
+  /** Areas requiring the fully composited page bitmap in mixed rendering mode. */
+  readonly rasterRegions?: readonly (readonly [number, number, number, number])[];
   readonly page: PdfPage;
   readonly width: number;
   readonly height: number;
@@ -111,6 +115,7 @@ export interface PdfPageScene {
     readonly subtype: string;
     readonly contents: string;
     readonly rect: PdfBox | undefined;
+    readonly border?: { readonly width: number; readonly color: string };
   }[];
 }
 

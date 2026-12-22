@@ -35,7 +35,21 @@ export function bindLatexShipout(
     const split = value.footnotes.length > 0 && endings.length === value.footnotes.length;
     const body = split ? boxes.filter((b) => !b.footnoteEnd) : boxes;
     const rows = body.filter((b) => !b.trailing);
-    for (const candidate of rows.length === body.length ? [body] : [body, rows]) {
+    const candidates = rows.length === body.length ? [body] : [body, rows];
+    // Only the last line of a multi-line footnote has a final strut.
+    // Require a separate cluster and a complete body match before splitting.
+    if (value.projected && split && endings.length === 1 && boxes.at(-1)?.footnoteEnd) {
+      let start = boxes.length - 1;
+      const last = boxes[start]!;
+      while (start > 1) {
+        const prev = boxes[start - 1]!;
+        if (prev.page !== last.page || boxes[start]!.baseline - prev.baseline > 2 * last.height)
+          break;
+        start--;
+      }
+      if (start < boxes.length - 1 && start > 1) candidates.push(boxes.slice(0, start));
+    }
+    for (const candidate of candidates) {
       // Section numbers are generated in a separate hbox. Exclude that
       // label only for text matching, preserving the full heading measure.
       const first = candidate[0];
@@ -61,22 +75,119 @@ export function bindLatexShipout(
   // Only claim a shared line if the paragraph matches the PDF glyphs in
   // full. A title can include several rows of authors and a date.
   let anchors = plan.blocks.size;
-  for (const [position, { paragraph, rows }] of plan.shared) {
+  // A run-in heading on its own source line may be tagged entirely
+  // with the following paragraph. Require both glyph runs to match.
+  const shared = new Map(plan.shared);
+  for (const [index, heading] of sources.entries()) {
+    let next = sources[index + 1];
+    // An inactive conditional may separate the heading from the first
+    // printed prose. It must own no boxes and contain only one command.
+    if (next?.prose && !blocks.has(next.position) && text.get(next.position)?.text === '\ufffc')
+      next = sources[index + 2];
+    if (
+      !heading.heading ||
+      !next?.prose ||
+      heading.file !== next.file ||
+      blocks.has(heading.position) ||
+      shared.has(heading.position)
+    )
+      continue;
+    const rows = blocks.get(next.position);
+    if (rows?.length) shared.set(heading.position, { paragraph: next.position, rows });
+  }
+  for (const [position, { paragraph, rows }] of shared) {
     const value = text.get(paragraph);
     if (!value || !/[\p{L}\p{N}]/u.test(value.text)) continue;
     const rest = rows.slice(1);
-    const split = accept(paragraph, rest) ? 1
-      : rest.length > 1 && accept(paragraph, [rows.at(-1)!]) ? rows.length - 1
-      : 0;
-    if (!split) continue;
+    const split = !plan.shared.has(position)
+      ? 0
+      : accept(paragraph, rest)
+        ? 1
+        : rest.length > 1 && accept(paragraph, [rows.at(-1)!])
+          ? rows.length - 1
+          : 0;
+    if (!split) {
+      // A run-in heading (e.g. \paragraph) shares the first baseline of
+      // the prose. Only split a glyph boundary if both sides match in full.
+      const title = text.get(position);
+      const first = rows[0]!;
+      if (!title?.heading || title.math.length || title.text.includes('\ufffc')) continue;
+      const compact = (s: string) => s.normalize('NFKC').replace(/\s/g, '');
+      const expected = compact(title.text);
+      let prefix = '';
+      for (const glyph of byPage.get(first.page) ?? []) {
+        if (
+          Math.abs(glyph.baseline - first.baseline) >= 0.85 ||
+          glyph.x < first.left - 0.5 ||
+          glyph.x >= first.left + first.width
+        )
+          continue;
+        if (prefix === expected && prefix && glyph.text.trim()) {
+          const indent = glyph.x - first.left;
+          const heading = { ...first, width: indent, inkEnd: glyph.x };
+          const body = [{ ...first, indent }, ...rest];
+          if (latexShipoutLines(title, [heading], byPage) && accept(paragraph, body)) {
+            accept(position, [heading]);
+            anchors += plan.shared.has(position) ? 2 : 1;
+          }
+          break;
+        }
+        prefix += compact(glyph.text);
+        if (!expected.startsWith(prefix)) break;
+      }
+      continue;
+    }
     const heading = rows.slice(0, split);
     blocks.set(position, heading);
     accept(position, heading);
     anchors += 2;
   }
   for (const [index, { position, paragraphs, description, displays = [] }] of sources.entries()) {
-    const boxes = plan.blocks.get(position);
-    if (!boxes) continue;
+    if (cuts.has(position)) continue;
+    const boxes = blocks.get(position);
+    const source = sources[index]!;
+    if (!boxes) {
+      const trailing = plan.trailing.get(position);
+      if (source.prose && trailing?.length === 1 && /[\p{L}\p{N}]/u.test(text.get(position)?.text ?? '')) {
+        if (accept(position, trailing)) {
+          anchors++;
+          continue;
+        }
+        // A bitmap font can have no Unicode mapping. Retain only the
+        // SyncTeX position for a single line of otherwise unreadable ink.
+        const line = trailing[0]!;
+        const ink = byPage.get(line.page)?.filter(g =>
+          Math.abs(g.baseline - line.baseline) < 0.85 &&
+          g.x >= line.left - 0.5 && g.x < line.left + line.width);
+        const literal = text.get(position)?.text;
+        if (source.first === source.last && literal && /^[\p{L}\p{N} ]+$/u.test(literal) &&
+            ink?.length === Array.from(literal.replace(/ /g, '')).length &&
+            ink.every(g => g.text === '\ufffd')) {
+          cuts.set(position, {
+            starts: [0], hyphens: new Set(), continuations: new Map(),
+            fragments: [], faces: [], formulas: [], words: [],
+          });
+          blocks.set(position, trailing);
+          anchors++;
+          continue;
+        }
+      }
+      // A short paragraph between displays can inherit the next display tag.
+      const next = sources[index + 1];
+      const rows = next?.display && next.file === source.file && blocks.get(next.position);
+      if (
+        source.prose &&
+        rows &&
+        rows.length > 1 &&
+        rows[0]!.lines?.includes(next.first) &&
+        rows[0]!.baseline !== rows[1]!.baseline &&
+        accept(position, [rows[0]!])
+      ) {
+        blocks.set(next.position, rows.slice(1));
+        anchors++;
+      }
+      continue;
+    }
     if (sources[index]!.float) {
       const lines = boxes[0]?.captionLines;
       const field = text.get(position);
@@ -143,8 +254,14 @@ export function bindLatexShipout(
       const rows = boxes.filter((box) =>
         box.lines?.some((line) => line >= child.first && line <= child.last),
       );
-      const marked = rows.filter((box) => box.math?.length === 2);
-      const matches = marked.length ? marked : rows;
+      // The final line of prose can inherit the following display's source
+      // tag and contain its own inline math. Prefer an unambiguous display row.
+      const exclusive = rows.filter((box) =>
+        box.lines?.every((line) => line >= child.first && line <= child.last),
+      );
+      const candidates = exclusive.length ? exclusive : rows;
+      const marked = candidates.filter((box) => box.math?.length === 2);
+      const matches = marked.length ? marked : candidates;
       const first = matches[0];
       if (
         !first ||
@@ -156,24 +273,118 @@ export function bindLatexShipout(
     }
     if (!paragraphs) {
       if (accept(position, boxes) === false) {
-        // TeX may tag the last line of a paragraph with the display that
-        // ends it. Transfer it only on a complete match, leaving the display.
+        // A float title without source lines can precede the first tagged
+        // prose box. Never drop a tagged row or accept a partial match.
+        const first = boxes[0]!;
+        const second = boxes[1];
+        if (source.prose && !first.lines && second?.lines && accept(position, boxes.slice(1)))
+          continue;
+        // With \input directly after an environment heading the first
+        // baseline can retain the parent file tag. Recover it from the PDF.
+        if (source.prose && source.first <= 2 && second?.page === first.page) {
+          const step = second.baseline - first.baseline;
+          const previous = byPage
+            .get(first.page)
+            ?.find(
+              (g) =>
+                g.x >= first.left - 1 &&
+                g.x < first.left + first.width &&
+                Math.abs(g.baseline - (first.baseline - step)) < 0.85,
+            );
+          if (
+            step > 0 &&
+            previous &&
+            accept(position, [
+              {
+                page: first.page,
+                baseline: previous.baseline,
+                height: first.height,
+                depth: first.depth,
+                left: first.left,
+                width: first.width,
+                columnLeft: first.columnLeft,
+                columnWidth: first.columnWidth,
+                indent: Math.max(0, previous.x - first.left),
+              },
+              ...boxes,
+            ])
+          )
+            continue;
+        }
+        // TeX can finish a paragraph inside the following display or
+        // quote. Its first row then carries the environment's source tag.
+        // Only transfer that row if the full paragraph matches the PDF.
         const next = sources[index + 1];
-        const display =
-          next?.display && next.file === sources[index]!.file
-            ? blocks.get(next.position)
-            : undefined;
-        const line = display?.[0];
+        const following = next?.file === source.file && (next.display || next.paragraphs)
+          ? blocks.get(next.position)
+          : undefined;
+        const line = following?.[0];
         if (
-          next &&
-          display &&
-          line &&
-          display.length > 1 &&
-          line.lines?.includes(next.first) &&
-          line.baseline !== display[1]!.baseline &&
+          next && following && line && following.length > 1 &&
+          line.lines?.some(tag => tag >= next.first && tag <= next.last) &&
+          (line.page !== following[1]!.page || line.baseline !== following[1]!.baseline) &&
           accept(position, [...boxes, line])
         )
-          blocks.set(next.position, display.slice(1));
+          blocks.set(next.position, following.slice(1));
+      }
+      continue;
+    }
+    // etoolbox tags the expanded branch with its closing line. Map each
+    // paragraph only if its complete text occurs in a unique printed row.
+    if (source.conditional) {
+      const prev = sources[index - 1];
+      const previous =
+        prev?.prose && prev.file === source.file ? blocks.get(prev.position) : undefined;
+      const sharedLine = previous?.at(-1);
+      for (const child of paragraphs) {
+        const field = text.get(child.position);
+        if (!field || !/[a-zA-Z]{3}/.test(field.text)) continue;
+        const matches = boxes.filter(
+          (b) =>
+            b.lines?.includes(source.last) &&
+            !b.footnoteEnd &&
+            latexShipoutLines(field, [b], byPage),
+        );
+        if (matches.length === 1 && accept(child.position, matches)) {
+          nested.set(child.position, position);
+          continue;
+        }
+        if (
+          child !== paragraphs[0] ||
+          !sharedLine?.lines?.includes(source.last) ||
+          !prev ||
+          !previous
+        )
+          continue;
+        // The opening sentence can share a line with the previous paragraph.
+        const row = byPage.get(sharedLine.page) ?? [];
+        for (const glyph of row) {
+          if (
+            Math.abs(glyph.baseline - sharedLine.baseline) >= 0.85 ||
+            glyph.x <= sharedLine.left ||
+            glyph.x >= sharedLine.left + sharedLine.width ||
+            !field.text.startsWith(glyph.text)
+          )
+            continue;
+          const body = {
+            ...sharedLine,
+            indent: glyph.x - sharedLine.left,
+            ...(sharedLine.math && { math: sharedLine.math.filter((x) => x >= glyph.x) }),
+          };
+          if (!latexShipoutLines(field, [body], byPage)) continue;
+          const head = {
+            ...sharedLine,
+            inkEnd: glyph.x,
+            ...(sharedLine.math && { math: sharedLine.math.filter((x) => x < glyph.x) }),
+          };
+          if (
+            accept(prev.position, [...previous.slice(0, -1), head]) &&
+            accept(child.position, [body])
+          ) {
+            nested.set(child.position, position);
+            break;
+          }
+        }
       }
       continue;
     }
@@ -206,6 +417,26 @@ export function bindLatexShipout(
       // The last word may inherit the line containing the closing delimiter.
       // Try that extra line only when it completes an exact match.
       if (!accept(child.position, lines)) {
+        // A generated proof title precedes the first editable sentence.
+        if (source.proof && child === paragraphs[0]) {
+          const glyphs = (byPage.get(first.page) ?? []).filter(
+            (g) =>
+              Math.abs(g.baseline - first.baseline) < 0.85 &&
+              g.x >= first.left - 0.5 &&
+              g.x < first.left + first.width,
+          );
+          const boundary = glyphs.findIndex((g) => g.text === '.');
+          const start = glyphs[boundary + 1];
+          if (
+            boundary >= 0 &&
+            start &&
+            accept(child.position, [{ ...first, indent: start.x - first.left }, ...lines.slice(1)])
+          ) {
+            candidates.forEach((line) => claimed.add(line));
+            nested.set(child.position, position);
+            continue;
+          }
+        }
         const next = boxes[boxes.indexOf(candidates.at(-1)!) + 1];
         if (
           !next?.lines?.includes(child.last + 1) ||

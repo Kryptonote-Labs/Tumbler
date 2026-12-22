@@ -141,9 +141,26 @@ export function latexInlineFormat(
   end: number,
   command: string,
   colours: ReadonlyMap<string, string>,
-  alias: string | undefined,
+  alias: string | { colour: string } | undefined,
+  soul: boolean,
 ): { style: string; from: number; to: number; end: number; colour?: string; size?: LatexFontSize; href?: string; url?: boolean } | undefined {
-  if (command === '{') return latexInlineSize(source, start);
+  if (command === '{') {
+    const italic = /^\s*\\(?:it|itshape)\b\s*/.exec(source.slice(end));
+    const group = italic && groupAt(source, start);
+    if (italic && group) return { ...group, from: end + italic[0].length, style: 'em' };
+    // A standalone group after a label may contain the entire paragraph.
+    // Preserve its braces without treating the text as another argument.
+    if (/^\s*[A-Za-z]/.test(source.slice(end))) {
+      const prose = groupAt(source, start);
+      if (prose && !/\\(?:begin|par)(?![A-Za-z@])|\r?\n[ \t]*\r?\n/.test(source.slice(end, prose.to)))
+        return { ...prose, style: 'group' };
+    }
+    return latexInlineSize(source, start);
+  }
+  if (soul && command === '\\hl') {
+    const group = groupAt(source, whitespaceEnd(source, end));
+    if (group) return { ...group, style: 'highlight', colour: '#ffff00' };
+  }
   if (command === '\\bgroup') {
     const highlight = readHighlightOpen(source, start);
     const argument = highlight && groupAt(source, highlight.end);
@@ -169,6 +186,11 @@ export function latexInlineFormat(
     if (command === '\\url') return { ...target, style: 'link', href, url: true };
     const label = groupAt(source, whitespaceEnd(source, target.end));
     return label && { ...label, style: 'link', href };
+  }
+  if (typeof alias === 'object') {
+    const colour = resolveLatexColour(alias.colour, colours);
+    const argument = groupAt(source, at);
+    return colour && argument ? { ...argument, style: 'colour', colour } : undefined;
   }
   const style = alias ?? commandStyles.get(command.slice(1));
   const argument = style && groupAt(source, at);

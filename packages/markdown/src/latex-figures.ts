@@ -147,12 +147,26 @@ export function readLatexFigure(source: string) {
     }
   }
   const picture = graphic && latexGraphicOptions(graphic);
+  // Consecutive graphics need no subfigure environment. Use the command scanner
+  // so commented alternatives and graphics inside panel environments stay out.
+  const pictures = picture && !panels.length ? [picture] : [];
+  if (graphic && pictures.length) {
+    let end = graphic.end;
+    while (true) {
+      const next = findLatexCommand(source, 'includegraphics', end);
+      if (!next || next.end <= end || (caption && caption.start > end && next.start > caption.start)) break;
+      const part = latexGraphicOptions(next);
+      if (part) pictures.push(part);
+      end = next.end;
+    }
+  }
   const width = /^([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth)$/.exec(picture?.width ?? '');
   return {
     graphic,
     alignment: graphic && figureAlignment(source.slice(environment[0].length, graphic.start)),
     wide: environment[1] === 'figure*',
     panels,
+    pictures,
     picture,
     path: picture?.path,
     page: picture?.page ?? 1,
