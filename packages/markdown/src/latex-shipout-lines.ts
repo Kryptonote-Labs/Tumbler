@@ -14,6 +14,9 @@ export type PrintedGlyph = {
 export type ShipoutText = {
   /** Inline nodes represented by punctuation or a line break in the trace. */
   controls?: number[];
+  projected?: true;
+  literals?: Map<number, string>;
+  breakable?: number[];
   heading?: boolean;
   text: string;
   math: number[];
@@ -24,8 +27,9 @@ const atom = '\ufffc',
 
 // One UTF-16 unit per inline node preserves the offsets used by ProseMirror.
 // Keep unknown generated content distinct from commands that print no letters.
-export function latexShipoutText(node: Node): ShipoutText {
+export function latexShipoutText(node: Node, projected = false): ShipoutText {
   let text = '';
+  const breakable: number[] = [];
   const controls: number[] = [];
   const math: number[] = [],
     footnotes: number[] = [];
@@ -39,14 +43,23 @@ export function latexShipoutText(node: Node): ShipoutText {
     if (child.type.name === 'latex_math') math.push(at);
     controls.push(at);
     const raw = child.type.name === 'latex_inline' ? String(child.attrs.source).trim() : '';
+    if (/^(?:https?:\/\/|\\citet\{|\\[a-zA-Z]+$)/.test(raw)) breakable.push(at);
     if (/^\\footnote\b/.test(raw)) footnotes.push(at);
     if (child.type.name === 'hard_break' || raw.startsWith('\\\\')) text += '\n';
     else if (raw === '---' || raw === '--') text += raw === '---' ? '—' : '–';
+    else if (raw === '\\') text += ' ';
     else if (raw === '~') text += '\u00a0';
     else if (/^(?:[-'`]+|\\[%_&#$]|\\(?:allowbreak|hspace|linebreak)\b)/.test(raw)) text += '.';
     else text += atom;
   });
-  return { text, ...(controls.length && { controls }), math, footnotes, ...(node.type.name === 'latex_heading' && { heading: true }) };
+  return {
+    text,
+    ...(controls.length && { controls }),
+    math,
+    footnotes,
+    ...(projected && { projected: true, breakable }),
+    ...(node.type.name === 'latex_heading' && { heading: true }),
+  };
 }
 
 const letters = (value: string) =>
@@ -63,7 +76,8 @@ function printedRows(boxes: ShipoutBox[], glyphs: Map<number, PrintedGlyph[]>, m
   return boxes.map((box) => {
     const row = (glyphs.get(box.page) ?? []).filter(
       (g) =>
-        g.x >= box.left + box.indent - 0.5 &&
+        // microtype can protrude the initial glyph beyond the text edge.
+        g.x >= box.left + box.indent - Math.max(0.5, (g.size ?? 0) * 0.1) &&
         g.x < (box.inkEnd ?? box.left + box.width) - 0.5 &&
         Math.abs(g.baseline - box.baseline) < 0.85,
     );
@@ -99,7 +113,9 @@ function printedRows(boxes: ShipoutBox[], glyphs: Map<number, PrintedGlyph[]>, m
       }
     }
     for (const g of row) {
-      through(g.x);
+      // Italic math can protrude to the left of its math-on node. Leave
+      // closing boundaries alone so punctuation remains in the prose.
+      through(g.x + (!inMath && /[\u{1D400}-\u{1D7FF}]/u.test(g.text) ? (g.size ?? 0) * 0.08 : 0));
       if (inMath) {
         prefix += g.text;
         continue;
@@ -121,6 +137,7 @@ function printedRows(boxes: ShipoutBox[], glyphs: Map<number, PrintedGlyph[]>, m
     if (continuation !== undefined) fragment(-1, box.left + box.indent, edges[0] ?? box.lastRunEnd);
     if (inMath && opening !== undefined) fragment(opening, xs[opening]!, box.lastRunEnd);
     return {
+      glyphs: row,
       text,
       xs,
       styles,
@@ -136,12 +153,15 @@ function printedRows(boxes: ShipoutBox[], glyphs: Map<number, PrintedGlyph[]>, m
 // surrounding run. A repeated unit such as "cm" can still be unambiguous.
 function matchRuns(value: ShipoutText, printed: string, mask: boolean) {
   const math = new Set(value.math);
+  const atoms: number[] = [];
   const runs = [{ plain: '', indices: [] as number[], at: 0 }];
   for (let i = 0; i < value.text.length;) {
     const char = String.fromCodePoint(value.text.codePointAt(i)!);
     const run = runs.at(-1)!;
-    if (char === atom && !(mask && math.has(i))) runs.push({ plain: '', indices: [], at: 0 });
-    else {
+    if (char === atom && !(mask && math.has(i))) {
+      atoms.push(i);
+      runs.push({ plain: '', indices: [], at: 0 });
+    } else {
       const plain = char === atom ? formula : letters(char);
       run.plain += plain;
       for (let j = 0; j < plain.length; j++) run.indices.push(i);
@@ -165,15 +185,39 @@ function matchRuns(value: ShipoutText, printed: string, mask: boolean) {
   for (let i = runs.length - 1; i >= 0; i--) {
     const { plain, indices, at } = runs[i]!;
     if (!plain) continue;
-    if (i && printed.lastIndexOf(plain, cursor - plain.length) !== at) return;
+    if (i && printed.lastIndexOf(plain, cursor - plain.length) !== at) {
+      // A repeated word can also occur in the next generated citation.
+      // A known literal expansion fixes the end of the preceding gap.
+      const prev = runs[i - 1]!;
+      const literal = value.literals?.get(atoms[i - 1]!);
+      if (
+        !literal ||
+        !prev.plain ||
+        printed.slice(prev.at + prev.plain.length, at) !== letters(literal)
+      )
+        return;
+    }
     for (const [j, offset] of indices.entries()) offsets[at + j] = offset;
     cursor = at;
   }
-  return offsets;
+  // A gap between two uniquely matched text runs belongs to the source
+  // command only when there is exactly one such atom in that gap.
+  const generated = new Map<number, number>();
+
+  for (const [i, at] of atoms.entries()) {
+    const before = runs[i]!,
+      after = runs[i + 1]!;
+    if ((i && !before.plain) || (i + 1 < atoms.length && !after.plain)) continue;
+    for (let k = before.at + before.plain.length; k < after.at; k++) generated.set(k, at);
+  }
+  return { offsets, generated };
 }
 
 export type ShipoutCut = {
   starts: number[];
+  expansions?: Map<number, string>;
+  /** Two printed lines can share a single source command. */
+  wrapped?: Map<number, { offset: number; before: string; after: string }>;
   hyphens: Set<number>;
   continuations: Map<number, string>;
   /** One advance per measured line of a wrapped formula, at the same source offset. */
@@ -192,8 +236,11 @@ function resolve(
   const { text } = value;
   if (!rows.length || rows.some((row) => !row.text && row.continuation === undefined)) return;
   const printed = rows.map((row) => row.text).join('');
-  const offsets = matchRuns(value, printed, mask);
-  if (!offsets?.length) return;
+  const match = matchRuns(value, printed, mask);
+  if (!match?.offsets.length) return;
+  const { offsets, generated } = match;
+  const expansions = new Map<number, string>();
+  const wrapped: NonNullable<ShipoutCut['wrapped']> = new Map();
   const starts = [0],
     hyphens = new Set<number>(),
     continuations = new Map<number, string>();
@@ -206,7 +253,36 @@ function resolve(
     if (i) {
       const from = offsets[boundary - 1],
         to = offsets[boundary];
-      if (row.continuation !== undefined) {
+      const offset = generated.get(boundary);
+      if (
+        offset !== undefined &&
+        generated.get(boundary - 1) === offset &&
+        value.breakable?.includes(offset)
+      ) {
+        const prev = rows[i - 1]!;
+        // Only split a uniquely identified two-line expansion. Preserve the
+        // hyphen and URL delimiters which were ignored during matching.
+        const begin = prev.styles.findIndex(
+          (_, j) => generated.get(boundary - prev.text.length + j) === offset,
+        );
+        const end = row.styles.findLastIndex((_, j) => generated.get(boundary + j) === offset);
+        if (begin < 0 || end < 0 || generated.get(boundary + row.text.length) === offset) return;
+        const left = prev.styles[begin],
+          right = row.styles[end];
+        if (!left || !right) return;
+        const before = prev.glyphs
+          .slice(prev.glyphs.indexOf(left))
+          .map((g) => g.text)
+          .join('');
+        const tail = row.glyphs.indexOf(right) + 1;
+        const after = row.glyphs
+          .slice(0, tail + (row.glyphs[tail]?.text === ']' ? 1 : 0))
+          .map((g) => g.text)
+          .join('');
+        wrapped.set(i, { offset, before, after });
+        expansions.delete(offset);
+        starts.push(offset + 1);
+      } else if (row.continuation !== undefined) {
         if (!row.continuation || from === undefined || printed[boundary - 1] !== formula) return;
         continuations.set(i, row.continuation);
         starts.push(from);
@@ -214,8 +290,14 @@ function resolve(
         starts.push(to);
       else if (from !== undefined && to === undefined) {
         const at = text.indexOf(atom, from + 1);
-        if (at < 0 || text[at - 1] !== ' ' || letters(text.slice(from + 1, at))) return;
-        starts.push(at);
+        if (at < 0 || letters(text.slice(from + 1, at))) return;
+        const breakAt = text.lastIndexOf(' ', at);
+        if (
+          breakAt <= from ||
+          (breakAt !== at - 1 && (!value.breakable || generated.get(boundary) !== at))
+        )
+          return;
+        starts.push(breakAt + 1);
       } else {
         if (from === undefined || to === undefined || from >= to) return;
         const gap = text.slice(from + 1, to);
@@ -232,6 +314,24 @@ function resolve(
     for (const { index, ...metrics } of row.formulas) {
       const offset = offsets[boundary + index];
       if (offset !== undefined) formulas.push({ offset, ...metrics });
+    }
+    for (const [j, first] of row.styles.entries()) {
+      const at = generated.get(boundary + j);
+      if (at === undefined || !first || generated.get(boundary + j - 1) === at) continue;
+      let k = j;
+      while (generated.get(boundary + k + 1) === at) k++;
+      const last = row.styles[k];
+      if (!last) continue;
+      const a = row.glyphs.indexOf(first),
+        b = row.glyphs.indexOf(last);
+      if (a >= 0 && b >= a)
+        expansions.set(
+          at,
+          row.glyphs
+            .slice(a, b + 1)
+            .map((g) => g.text)
+            .join(''),
+        );
     }
     for (const [j, x] of row.xs.entries()) {
       const offset = offsets[boundary + j];
@@ -257,7 +357,17 @@ function resolve(
     }
     boundary += row.text.length;
   }
-  return { starts, hyphens, continuations, fragments, words, faces, formulas };
+  return {
+    starts,
+    hyphens,
+    continuations,
+    fragments,
+    words,
+    faces,
+    formulas,
+    ...(expansions.size && { expansions }),
+    ...(wrapped.size && { wrapped }),
+  };
 }
 
 export function latexShipoutLines(
