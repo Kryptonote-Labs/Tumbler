@@ -92,6 +92,30 @@ test('replacing a project selection with its clipboard keeps the included file s
   });
 });
 
+test('copying from an included file gives other apps its text', async () => {
+  const project = parseLatexProject('main.tex', new Map([
+    ['main.tex', '\\begin{document}\nBefore.\n\n\\input{chapter}\n\nAfter.\n\\end{document}'],
+    ['chapter.tex', 'Chapter \\textbf{text}.\n\nMore of it.\n'],
+  ]));
+  await withLatexEditor(project, (view) => {
+    const paragraphs: number[] = [];
+    view.state.doc.descendants((node, position) => {
+      if (node.type.name === 'paragraph') paragraphs.push(position);
+    });
+    const copied = (from: number, to: number) => {
+      const { doc, tr } = view.state;
+      view.dispatch(tr.setSelection(TextSelection.create(doc, from, to)));
+      return view.serializeForClipboard(view.state.selection.content()).text;
+    };
+    const [, chapter, more] = paragraphs;
+    expect(copied(chapter! + 1, chapter! + 8)).toBe('Chapter');
+    expect(copied(chapter! + 1, more! + 5)).toBe('Chapter \\textbf{text}.\n\nMore');
+    view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+    const { text } = view.serializeForClipboard(view.state.selection.content());
+    expect(text).toBe('Before.\n\nChapter \\textbf{text}.\n\nMore of it.\n\nAfter.');
+  });
+});
+
 test('pasting an include into a new entry directory keeps its text readable', async () => {
   const source = parseLatexProject('paper/main.tex', new Map([
     ['paper/main.tex', String.raw`\begin{document}\input{../shared/intro}\end{document}`],
