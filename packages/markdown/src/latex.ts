@@ -1492,7 +1492,8 @@ export function serializeLatex(document: Node) {
   return document.attrs.prefix + childrenSource(document) + endComment + suffix;
 }
 
-function flattenSelectedIncludes(content: Fragment): Fragment {
+/** Replace included files with the blocks they contain, as if written in one file. */
+export function flattenSelectedIncludes(content: Fragment): Fragment {
   const nodes: Node[] = [];
   content.forEach((node) => {
     if (node.isLeaf || node.isTextblock) nodes.push(node);

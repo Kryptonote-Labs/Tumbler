@@ -40,6 +40,7 @@ import {
   refreshRebasedLatexFiles,
   retainDetachedLatexFiles,
   separateLatexParagraphs,
+  flattenSelectedIncludes,
   serializeLatex,
 } from './latex';
 import { latexNumberingPlugin } from './latex-numbering-view';
@@ -510,9 +511,11 @@ export function latexState(
                 null,
                 content.firstChild?.isInline
                   ? schema.nodes.paragraph!.create(null, content)
-                  : content,
+                  // Other apps cannot follow \input, so give them the words it stands for.
+                  : flattenSelectedIncludes(content),
               ),
-            ),
+            // The first block's separator belongs to the text above the selection.
+            ).replace(/^(?:[ \t]*\r?\n)+/, ''),
         },
       }),
     ],
