@@ -367,8 +367,30 @@ export class PdfInterpreter {
       : resources;
     this.activeForms.add(stream);
     try {
+      const group = source.resolve(info.get("Group"));
+      const transparent = group instanceof Map && name(source.resolve(group.get("S")) ?? undefined) === "Transparency";
+      // A transparent Form is painted with the caller's opacity after the
+      // Form's own graphics state. For overlapping marks this approximates
+      // group compositing until the painter supports isolated surfaces.
+      if (transparent && outer.state.fillAlpha === 0) return;
+      if (transparent) state.fillAlpha = state.strokeAlpha = 1;
+      const start = elements.length;
       const context = execution(state);
       this.execute(source.stream(stream), local, context, elements, stream.object, instance);
+      const opacity = outer.state.fillAlpha;
+      if (transparent && opacity !== 1) {
+        for (let i = start; i < elements.length; i++) {
+          const mark = elements[i]!;
+          elements[i] = {
+            ...mark,
+            state: {
+              ...mark.state,
+              fillAlpha: opacity * mark.state.fillAlpha,
+              strokeAlpha: opacity * mark.state.strokeAlpha,
+            },
+          };
+        }
+      }
       if (context.stack.length || context.inText) invalid("Unbalanced Form XObject state.");
     } finally {
       this.activeForms.delete(stream);

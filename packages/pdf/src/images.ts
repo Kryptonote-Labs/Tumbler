@@ -32,6 +32,7 @@ function nativeJpegFilters(source: PdfSource, info: PdfDictionary, resources: Pd
   if (info.has("Mask") || info.get("ImageMask") === true)
     unsupported("JPEG image masks need component-aware decoding before composition.");
   const soft = source.resolve(info.get("SMask"));
+  if (info.has("SMask") && soft === null) unsupported("Cannot paint a JPEG with a missing soft mask.");
   if (soft instanceof PdfStream) {
     const mask = soft.dictionary;
     if (mask.has("Matte") || mask.has("SMask") || mask.has("Mask") || mask.get("ImageMask") === true)

@@ -72,8 +72,8 @@ export class PdfFont {
     readonly source: PdfSource,
     readonly dictionary: PdfDictionary,
   ) {
-    this.kind = name(dictionary.get('Subtype'));
-    this.baseName = name(dictionary.get('BaseFont'), 'Helvetica');
+    this.kind = name(source.resolve(dictionary.get('Subtype')));
+    this.baseName = name(source.resolve(dictionary.get('BaseFont')) ?? undefined, 'Helvetica');
     const encoding = source.resolve(dictionary.get('Encoding'));
     this.mapping =
       encoding instanceof PdfStream ? new PdfCMap(source.stream(encoding)) : new PdfCMap();
@@ -157,6 +157,14 @@ export class PdfFont {
       outline && outline.ascent > 0 ? outline.ascent : (fallbackAscent / 1000) * this.unitsPerEm;
     this.descent =
       outline && outline.descent < 0 ? outline.descent : (fallbackDescent / 1000) * this.unitsPerEm;
+    // Some embedded Type 1 subsets specify zero for both descriptor metrics.
+    // A zero-height line would discard every glyph during text extraction.
+    if (this.ascent <= this.descent) {
+      const top = number(source.resolve(box[3] ?? 0));
+      const bottom = number(source.resolve(box[1] ?? 0));
+      this.ascent = ((top > bottom ? top : 800) / 1000) * this.unitsPerEm;
+      this.descent = ((top > bottom ? bottom : -200) / 1000) * this.unitsPerEm;
+    }
     this.css = {
       family: /Times/i.test(this.baseName)
         ? '"Times New Roman", "Liberation Serif", serif'
@@ -383,7 +391,12 @@ export class PdfFont {
     if (outlines && this.outline) {
       path = this.paths.get(glyphId);
       if (path === undefined) {
-        path = this.outline.getGlyph(glyphId).path.toSVG();
+        try {
+          path = this.outline.getGlyph(glyphId).path.toSVG();
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          return unsupported(`Cannot decode glyph ${glyphId} from ${this.baseName}.`);
+        }
         this.paths.set(glyphId, path);
         const box = this.outline.getGlyph(glyphId).bbox;
         if ([box.minX,box.minY,box.maxX,box.maxY].every(Number.isFinite))

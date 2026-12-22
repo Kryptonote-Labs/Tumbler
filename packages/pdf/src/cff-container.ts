@@ -29,7 +29,25 @@ function readIndex(bytes: Uint8Array, at: number) {
       .map((value, i) => bytes.subarray(position + value - 1, position + offsets[i + 1]! - 1)),
   };
 }
-function charStringsOffset(bytes: Uint8Array) {
+// CFF DICT real operands use two decimal nibbles per byte, terminated by F.
+function realOperand(data: Uint8Array, start: number) {
+  let text = "";
+  for (let at = start; at < data.length; at++) {
+    for (const digit of [data[at]! >> 4, data[at]! & 15]) {
+      if (digit === 15) {
+        if (!text || !Number.isFinite(Number(text))) return invalid("Invalid CFF real number.");
+        return { value: Number(text), end: at + 1 };
+      }
+      if (digit === 13) return invalid("Reserved CFF number nibble.");
+      text += digit <= 9 ? String(digit) : digit === 10 ? "." : digit === 11 ? "E" : digit === 12 ? "E-" : "-";
+    }
+  }
+  return invalid("Unterminated CFF real number.");
+}
+
+function topDictionary(bytes: Uint8Array) {
+  let offset: number | undefined;
+  let units = 1000;
   const names = readIndex(bytes, bytes[2]!),
     dictionaries = readIndex(bytes, names.end);
   if (dictionaries.entries.length !== 1)
@@ -48,28 +66,34 @@ function charStringsOffset(bytes: Uint8Array) {
       args.push(new DataView(data.buffer, data.byteOffset + at, 4).getInt32(0));
       at += 4;
     } else if (byte === 30) {
-      while (at < data.length) {
-        const value = data[at++]!;
-        if ((value & 15) === 15 || value >> 4 === 15) break;
-      }
-      args.push(0);
+      const real = realOperand(data, at);
+      at = real.end;
+      args.push(real.value);
     } else {
       if (byte === 17) {
         if (args.length !== 1) return invalid("Invalid CFF CharStrings offset.");
-        return args[0]!;
+        offset = args[0]!;
       }
-      if (byte === 12) at++;
+      // FontMatrix (12 7) maps design units to text space. TrueType
+      // outlines converted to CFF often retain their original 2048 em.
+      if (byte === 12 && data[at++] === 7 && args.length === 6 &&
+          args[0] === args[3] && args[1] === 0 && args[2] === 0) {
+        const em = Math.round(1 / args[0]!);
+        if (em >= 16 && em <= 16384) units = em;
+      }
       args.length = 0;
     }
   }
-  return invalid("CFF has no CharStrings index.");
+  if (offset === undefined) return invalid("CFF has no CharStrings index.");
+  return { offset, units };
 }
 
 /** Wrap a raw PDF CFF program in a minimal OpenType directory for the font outline decoder.
  * The original CFF table is unchanged; PDF widths/encodings remain authoritative in PdfFont. */
 export function cffOpenType(bytes: Uint8Array): Uint8Array {
   if (bytes[0] !== 1 || bytes[2]! < 4) return invalid("Unsupported or malformed CFF header.");
-  const charStrings = readIndex(bytes, charStringsOffset(bytes)),
+  const { offset, units } = topDictionary(bytes);
+  const charStrings = readIndex(bytes, offset),
     count = charStrings.entries.length;
   if (!count) return invalid("CFF font contains no glyphs.");
   const head = new Uint8Array(54),
@@ -80,14 +104,14 @@ export function cffOpenType(bytes: Uint8Array): Uint8Array {
   const hv = new DataView(head.buffer);
   hv.setUint32(0, 0x10000);
   hv.setUint32(12, 0x5f0f3cf5);
-  hv.setUint16(18, 1000);
-  hv.setInt16(40, 1000);
-  hv.setInt16(42, 1000);
+  hv.setUint16(18, units);
+  hv.setInt16(40, units);
+  hv.setInt16(42, units);
   new DataView(hhea.buffer).setUint32(0, 0x10000);
   new DataView(hhea.buffer).setUint16(34, 1);
   new DataView(maxp.buffer).setUint32(0, 0x5000);
   new DataView(maxp.buffer).setUint16(4, count);
-  new DataView(hmtx.buffer).setUint16(0, 1000);
+  new DataView(hmtx.buffer).setUint16(0, units);
   new DataView(post.buffer).setUint32(0, 0x30000);
   const tables = new Map([
     ["CFF ", bytes],
