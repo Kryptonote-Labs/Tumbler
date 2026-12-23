@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import {
+  enableLatexLetterFloats,
   interpretLatexText,
   latexDocumentFont,
   latexEffectivePrefix,
@@ -317,4 +318,42 @@ After.`);
   expect(pages).toHaveLength(2);
   const [row] = pages[0]!.columns[0]!.sheet.rows;
   expect(Math.abs(row!.baseline - latexPageLayout(latexEffectivePrefix(doc)).top - 489.188)).toBeLessThan(0.5);
+});
+
+test('a table in a letter is spaced as centred text, wherever its caption stands', () => {
+  const rows = 'Aa & Bb \\\\ Dd & Ee \\\\';
+  const table = (above: string, below: string) => {
+    const tr = new Transform(parseLatex(String.raw`\documentclass{letter}
+\begin{document}
+\begin{letter}{Bob}
+\opening{Dear Bob,}
+Before.
+
+\begin{table}
+\centering
+${above}\begin{tabular}{ll}
+${rows}
+\end{tabular}
+${below}\end{table}
+
+After.
+\closing{Yours,}
+\end{letter}
+\end{document}
+`));
+    enableLatexLetterFloats(tr);
+    const [page] = typeset(tr.doc).print().pages;
+    const found = new Map(page!.columns[0]!.sheet.rows.flatMap(({ line, baseline }) =>
+      (line?.cells ?? []).flatMap((cell) => 'text' in cell ? [[cell.text, baseline * 72.27 / 96] as const] : [])));
+    return (from: string, to: string) => found.get(to)! - found.get(from)!;
+  };
+  const caption = '\\caption{Capt}\n';
+  const [plain, over, under] = [table('', ''), table(caption, ''), table('', caption)];
+  // Points between baselines, as pdfTeX prints them.
+  const gaps = [
+    [plain('Before.', 'Aa'), 20.4], [plain('Dd', 'After.'), 22.54],
+    [over('Before.', 'Capt'), 26], [over('Capt', 'Aa'), 18.34],
+    [under('Dd', 'Capt'), 21.54], [under('Capt', 'After.'), 23],
+  ] as const;
+  for (const [ours, expected] of gaps) expect(Math.abs(ours - expected)).toBeLessThan(0.15);
 });

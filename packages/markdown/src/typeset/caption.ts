@@ -3,7 +3,7 @@ import type { Extent } from './fonts';
 import type { Line } from './inline';
 
 /** \abovecaptionskip */
-const above = 10 * texPoint;
+export const captionSkip = 10 * texPoint;
 const lineSkip = texPoint;
 
 /** A caption of one line stands in the middle, and a longer one is a paragraph, as \@makecaption has it. */
@@ -19,10 +19,11 @@ export function centredCaption(lines: readonly Line[], left: number, width: numb
 
 /**
  * Stack what a figure or table holds and its caption, the way TeX fills the float's box. `axis` is
- * for a table, which stands with its middle that far over the line.
+ * for a table, which stands with its middle that far over the line, and `apart` the gap from a
+ * caption to what it stands over.
  */
 export function stackCaption(
-  object: Extent, lines: readonly Line[], { first, leading, over, axis }: { first: Extent; leading: number; over: boolean; axis: number | undefined },
+  object: Extent, lines: readonly Line[], { first, leading, over, axis, apart }: { first: Extent; leading: number; over: boolean; axis: number | undefined; apart: number },
 ) {
   let y = 0;
   let depth: number | undefined;
@@ -42,10 +43,13 @@ export function stackCaption(
     top = box(total - below, below) - (total - below);
   };
   if (!over) drawn();
-  y += above;
+  y += captionSkip;
   const start = y;
   const baselines = lines.map((line, index) => box(index ? line.height : Math.max(line.height, first.height), index ? line.depth : Math.max(line.depth, first.depth)));
   const caption = { top: over ? start : baselines[0]! - Math.max(lines[0]!.height, first.height), bottom: y, baselines };
-  if (over) drawn();
+  if (over) {
+    y += apart;
+    drawn();
+  }
   return { object: { top, bottom: top + object.height + object.depth }, caption, height: y };
 }

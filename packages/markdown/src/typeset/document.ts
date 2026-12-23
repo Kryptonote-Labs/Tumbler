@@ -34,7 +34,7 @@ import { isLatexCaption, isLatexFloat, isUnwrittenCaption, captionAbove } from '
 import { isLatexTable, latexTextTable, readLatexTableSetup } from '../latex-table-text';
 import { readLatexPackages } from '../latex-preamble';
 import { readLatexCaptionStyle } from '../latex-caption-style';
-import { centredCaption, stackCaption } from './caption';
+import { captionSkip, centredCaption, stackCaption } from './caption';
 import { setTable, type Bar, type Frame } from './table';
 import { setLetter } from './letter';
 import { setTitle } from './title';
@@ -884,6 +884,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const strut = printed.some(({ height }) => height) ? { width: 0, height: 0, depth: 0 } : fonts(face(set)).measure('x');
     const place = stackCaption(object, printed, {
       first: strut, leading: set.leading, over: captionAbove(float),
+      apart: rules.letter && !isUnwrittenCaption(node) ? state.paragraphGap : 0,
       axis: /\\begin\s*\{(?:tabular|sub(?:figure|table))/.test(source) ? rules.points * texPoint / 4 : undefined,
     });
     return {
@@ -1033,7 +1034,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       ? setDisplay(found.maths, { size: state.size, width, leading: leadingOf(state), indent: layout.mathIndent })
       : undefined;
     const extent = equation?.extent ?? (found as Extent);
-    let top: number;
+    let top = 0;
     let float: SetBlock['float'];
     let short: boolean | undefined;
     const captioned = isLatexFloat(node) ? caption(node, position, state, extent) : undefined;
@@ -1042,7 +1043,29 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const hint = captioned && isUnwrittenCaption(captioned.block.node) ? total - drawnHeight : 0;
     // A float leaves a run-in heading waiting for its paragraph.
     if (!floats) settle(state);
-    if (floats) {
+    if (floats && rules.letter) {
+      // The letter class has no floats, so its figures and tables are centred text.
+      settle(state);
+      const written = !hint && captioned;
+      const over = written && captionAbove(node);
+      const last = written && !over ? written.block.lines.at(-1) : undefined;
+      const below = last ? last.depth : drawnTable ? drawnHeight / 2 - rules.points * texPoint / 4 : extent.depth;
+      list(state, rules.list(Math.max(0, state.lists - 1), undefined, state.paragraphGap, em(state)), joined, (item) => {
+        item();
+        if (over) {
+          // A caption that comes first starts no paragraph, only its own gap.
+          const first = written.block.baselines[0]! - captionSkip;
+          const rest = total - captionSkip - first - below;
+          column.skip(captionSkip);
+          top = column.line(first, 0, leadingOf(state)) - first - captionSkip;
+          column.line(rest, below, rest);
+        } else {
+          column.skip(state.paragraphGap, state.paragraphFlex);
+          top = column.line(total - below, below, leadingOf(state)) - (total - below);
+        }
+      }, true);
+      afterHeading = false;
+    } else if (floats) {
       const gap = (rules.points === 12 ? 14 : 12) * texPoint;
       const give = (rules.points === 12 ? 4 : 2) * texPoint;
       const [stretch, shrink] = state.paragraphFlex;
