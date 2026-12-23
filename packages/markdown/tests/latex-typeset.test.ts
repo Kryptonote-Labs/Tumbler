@@ -215,3 +215,12 @@ test('an address breaks between its parts and prints in typewriter type', () => 
   expect(last.look.font.css.family).toContain('Mono');
   expect(second!.width).toBeGreaterThan(0);
 });
+
+test('a label takes no room in its line', () => {
+  const words = (body: string) =>
+    typeset(article(body)).sheets[0]!.blocks.at(-1)!.lines[0]!.cells
+      .filter((cell) => cell.kind === 'text')
+      .map(({ x }) => x);
+  expect(words('\\section{One}\\label{sec:one}\nFirst words')).toEqual(words('\\section{One}\n\nFirst words'));
+  expect(words('Before \\label{here} after')).toEqual(words('Before after'));
+});

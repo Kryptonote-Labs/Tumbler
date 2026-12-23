@@ -81,6 +81,7 @@ function flat(content: readonly LatexPrintedText[], around: readonly Style[]): {
 const isUrl = (open: string | undefined) => /^\\url\b/.test(open ?? '');
 /** The places the url package breaks an address, and what each costs. */
 const urlBreak = /(?<=:)(?!:)|(?<=[.@\\/!_|;>\]),?&'+=#](?<!:\/))(?!$)/;
+const labelCommand = /^\\label\s*\{[^{}]*\}$/;
 const isSpace = /^[ \t\r\n\f]+/;
 /** Script sizes LaTeX pairs with each text size, in points. */
 const scripts = [[5, 5], [6, 5], [7, 5], [8, 6], [9, 6], [10, 7], [10.95, 8], [12, 8], [14.4, 10], [17.28, 12], [20.74, 14.4], [24.88, 20.74]] as const;
@@ -100,6 +101,8 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   let factor = 1000;
   /** The last letter, waiting to learn whether upright type follows it. */
   let slanted: { font: Font; text: string } | undefined;
+  /** A label that already has a space before it. TeX drops the space after it. */
+  let spaced: Piece | undefined;
 
   function appearance(styles: readonly Style[]) {
     const key = styles.map(({ style, size, colour, href, open }) => [style, size, colour, href, isUrl(open)].join()).join('|');
@@ -210,6 +213,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         const last = pieces.at(-1);
         // Neighbouring spaces print as one. The caret still has a place in each.
         if (last?.kind === 'glue' && last.look) last.to = start + at + blank.length;
+        else if (last && last === spaced) pieces.push((spaced = { kind: 'box', width: 0, from: start + at, to: start + at + blank.length, look }));
         else space(look, start + at, start + at + blank.length);
         at += blank.length;
         continue;
@@ -327,6 +331,14 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
       continue;
     }
     const object = context.object?.(child, from);
+    if (labelCommand.test(source)) {
+      // A label prints nothing. Its marker takes no room on the line.
+      const last = pieces.at(-1);
+      const label: Piece = { kind: 'box', width: 0, from, to, look, ...(object && { node: child, extent: object }) };
+      if (!last || last === spaced || last.kind === 'glue') spaced = label;
+      pieces.push(label);
+      continue;
+    }
     if (!object) continue;
     pieces.push({ kind: 'box', width: object.width, from, to, look, node: child, extent: object });
     factor = 1000;
