@@ -312,9 +312,13 @@ function resolvePageLayout(
     Math.floor((height - 3.5 * inch) / classLeading) * classLeading + topskip,
   );
   const wholePoints = (length: number) => Math.trunc(length / texPoint) * texPoint;
+  // A book measures the room for its header and page number in inches.
+  const book = documentClass === 'book';
+  const headSkip = !book ? 25 * texPoint : (fontSize < 11 ? 0.25 : 0.275) * inch;
+  const classFootSkip = letter ? 25 * texPoint : !book || fontSize >= 12 ? 30 * texPoint : (fontSize < 11 ? 0.35 : 0.38) * inch;
   const classTop = letter
     ? inch + 84 * texPoint
-    : inch + wholePoints((height - 2 * inch - 67 * texPoint - body) / 2) + 37 * texPoint;
+    : inch + wholePoints((height - 2 * inch - 12 * texPoint - headSkip - classFootSkip - body) / 2) + 12 * texPoint + headSkip;
   const standardSide = Math.max(0, (width - Math.min(classWidth, width - 2 * inch)) / 2);
 
   // The standard classes round their margin registers to whole TeX points after removing the origin.
@@ -323,7 +327,7 @@ function resolvePageLayout(
   let top = classTop;
   let bottom = height - classTop - body;
   let evenLeft = twoSided ? inch + wholePoints(1.2 * standardSide - inch) : undefined;
-  let footSkip = (letter ? 25 : 30) * texPoint;
+  let footSkip = classFootSkip;
   let bindingOffset = '0cm';
   let margins = {
     top: marginValue(undefined, top), bottom: marginValue(undefined, bottom),

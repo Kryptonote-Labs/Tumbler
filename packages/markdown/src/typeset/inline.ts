@@ -398,11 +398,11 @@ function hyphenated(pieces: readonly Piece[]) {
   return result;
 }
 
-function leadPieces({ number, content, offset, face, gap }: Lead, context: InlineContext) {
+function leadPieces({ number, content, offset, face, gap, fixed }: Lead, context: InlineContext) {
   const { segments, size } = inlinePieces(content, { ...context, face });
   const look: Look = { font: context.fonts(face), rise: 0 };
-  const shifted = segments.flatMap(({ pieces }) => pieces).map((piece): Piece => ({ ...piece, from: piece.from + offset, to: piece.to + offset }));
-  const end = offset + size;
+  const shifted = segments.flatMap(({ pieces }) => pieces).map((piece): Piece => ({ ...piece, from: offset + (fixed ? 0 : piece.from), to: offset + (fixed ? 0 : piece.to) }));
+  const end = offset + (fixed ? 0 : size);
   return [
     ...(number ? [
       { kind: 'box', width: look.font.measure(number).width, from: offset, to: offset, text: number, look },
@@ -430,6 +430,8 @@ export type Lead = {
   offset: number;
   face: TextFace;
   gap: number;
+  /** Its words stand nowhere in the document, such as the number of a figure. */
+  fixed?: true;
 };
 const endless: Skip = { width: 0, stretch: 0, shrink: 0, fill: 1 };
 
@@ -500,7 +502,7 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
           const previous = cells.at(-1);
           // Rejoin the halves of a word that was not broken after all.
           const joins = previous?.atom ? previous.from === from && previous.to === piece.to : !piece.atom && previous?.to === from;
-          if (previous?.kind === 'text' && previous.look === look && joins && from !== piece.to) {
+          if (previous?.kind === 'text' && previous.look === look && joins && previous.from !== previous.to && from !== piece.to) {
             previous.text += piece.text;
             previous.to = piece.to;
             previous.width += width;

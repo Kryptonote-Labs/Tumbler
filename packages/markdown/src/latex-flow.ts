@@ -1,3 +1,4 @@
+import { isLatexTitle } from './latex-title';
 import { latexFloatPlacement } from './latex-float-queue';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
 import { latexComposedPageNode } from './latex-page-composition';
@@ -217,7 +218,8 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
       else if (group === 'abstract' && (explicit || (name === 'book' && hasStandardBookAbstract(prefix))))
         bounded.push({ node, position, before: explicit ?? 'page' });
     }
-    const source = node.type.name === 'latex_raw' ? String(node.attrs.source).trim() : '';
+    const title = isLatexTitle(node);
+    const source = title ? '\\maketitle' : node.type.name === 'latex_raw' ? String(node.attrs.source).trim() : '';
     if (source && (parent === document || parent?.type.name === 'latex_include')) {
       const directive = readLatexLayoutChange(source);
       if (directive?.end === source.length && (directive.change.kind === 'columns' || geometryLoaded)) {
@@ -308,7 +310,7 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
       if ((activeDocumentStyle && activeDocumentStyle !== 'plain') ||
           (rule?.kind === 'content' && rule.pageStyle)) effect({ pageStyle: 'plain' });
     };
-    if (node.isBlock && (node.isAtom || node.isTextblock || explicitTitle || composed) &&
+    if (node.isBlock && (node.isAtom || node.isTextblock || explicitTitle || composed || title) &&
         !(skip?.end === source.length && !skip.starred)) {
       if (numbering) effect({ numbering });
       if (startAt !== undefined) effect({ startAt });
@@ -354,7 +356,7 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
         // The standard chapter command selects \thispagestyle{plain}.
         plainChapter();
       }
-    } else if (node.type.name === 'latex_raw') {
+    } else if (source) {
       const list = latexGeneratedListAt(source);
       if (list?.end === source.length) {
         if (list.right) effect({ before: rightPage ? 'recto' : 'page' });

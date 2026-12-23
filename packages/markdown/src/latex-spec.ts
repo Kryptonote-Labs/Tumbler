@@ -71,13 +71,29 @@ export const latexNodes = {
     toDOM: (node) => ['h' + node.attrs.level, { 'data-latex-heading': '' }, 0],
   },
   // Text whose source is the argument of a preamble command. It is written there, not in the body.
+  // Only a container holds one, so no list or quotation can form around it.
   latex_field: {
-    group: 'block',
     content: 'inline*',
     defining: true,
     attrs: { command: { validate: 'string' } },
     // Copied elsewhere, it is an ordinary paragraph.
     toDOM: () => ['p', 0],
+  },
+  // A figure or table around its caption. The page selects it as one object, and its caption is text.
+  latex_float: {
+    group: 'block',
+    content: 'latex_caption',
+    atom: true,
+    isolating: true,
+    attrs: { ...latexBlockAttrs, open: { validate: 'string' }, close: { validate: 'string' } },
+    toDOM: ({ attrs }) => ['div', { 'data-latex-float': '', 'data-latex-before': attrs.before, 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, 0],
+  },
+  // `open` and `close` are the caption command around the text. A caption not written yet has none.
+  latex_caption: {
+    content: 'inline*',
+    defining: true,
+    attrs: { open: latexBlockAttrs.open, close: latexBlockAttrs.close },
+    toDOM: ({ attrs }) => ['p', { 'data-latex-caption': '', 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, 0],
   },
   latex_include: {
     group: 'block',
@@ -97,14 +113,15 @@ export const latexNodes = {
   },
   latex_container: {
     group: 'block',
-    content: 'block+',
+    content: '(block | latex_field)+',
     defining: true,
-    attrs: latexBlockAttrs,
+    // Without a default, no edit can invent a container to hold a field it has moved.
+    attrs: { ...latexBlockAttrs, open: { validate: 'string|null' } },
     toDOM: (node) => ['div', {
       class: 'latex-container',
       'data-latex-container': /^\\begin\s*\{([^}]+)\}/.exec(node.attrs.open ?? '')?.[1] ?? '',
     }, 0],
-    parseDOM: [{ tag: 'div[data-latex-container]' }],
+    parseDOM: [{ tag: 'div[data-latex-container]', attrs: { open: null } }],
   },
   latex_contents_line: {
     group: 'block',
@@ -163,10 +180,10 @@ export const latexHeadingDOMRules: TagParseRule[] = Array.from({ length: 6 }, (_
   attrs: { level: index + 1 },
 }));
 
-export const latexAtomPasteRules: TagParseRule[] = ['latex_inline', 'latex_raw', 'latex_math', 'latex_display_math'].map((node) => ({
+export const latexAtomPasteRules: TagParseRule[] = [...['latex_inline', 'latex_raw', 'latex_math', 'latex_display_math'].map((node) => ({
   node,
   tag: `[data-latex-node="${node}"][data-latex-source]`,
-  getAttrs: (dom) => ({
+  getAttrs: (dom: HTMLElement) => ({
     source: dom.getAttribute('data-latex-source'),
     label: dom.getAttribute('data-latex-label'),
     urlArgument: dom.hasAttribute('data-latex-url-argument'),
@@ -174,4 +191,15 @@ export const latexAtomPasteRules: TagParseRule[] = ['latex_inline', 'latex_raw',
     open: dom.getAttribute('data-latex-open'),
     close: dom.getAttribute('data-latex-close'),
   }),
-}));
+})),
+...['float', 'caption'].map((name) => ({
+  node: 'latex_' + name,
+  tag: `[data-latex-${name}]`,
+  // A caption copied without its figure is a paragraph.
+  ...(name === 'caption' && { context: 'latex_float/' }),
+  getAttrs: (dom: HTMLElement) => ({
+    ...(name === 'float' && { before: dom.getAttribute('data-latex-before') }),
+    open: dom.getAttribute('data-latex-open'),
+    close: dom.getAttribute('data-latex-close'),
+  }),
+}))];

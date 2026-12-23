@@ -5,6 +5,7 @@ import {
   interpretLatexText,
   latexDocumentFont,
   latexEffectivePrefix,
+  latexNodeSource,
   latexNumbering,
   latexPageLayout,
   parseLatex,
@@ -28,7 +29,7 @@ function typeset(doc: Node, cache = createCache(), writing?: number) {
     numbering,
     cache,
     // A rule stands in for a picture and states its own height in points.
-    block: (node) => ({ width: 100, height: Number(/\{(\d+)pt\}\s*\\end/.exec(node.attrs.source)?.[1] ?? 30) * (96 / 72.27), depth: 0 }),
+    block: (node) => ({ width: 100, height: Number(/\{(\d+)pt\}\s*\\end/.exec(latexNodeSource(node))?.[1] ?? 30) * (96 / 72.27), depth: 0 }),
     inline(node, position) {
       const note = doc.nodeAt(position) === node ? numbering?.footnotes.get(position) : undefined;
       if (note !== undefined) return { note };
@@ -166,7 +167,7 @@ test('a figure prints where pdfTeX puts it', () => {
   const { pageAt } = typeset(doc).print();
   const figures: number[] = [];
   doc.descendants((node, position) => {
-    if (String(node.attrs.source).includes('figure')) figures.push(pageAt(position) + 1);
+    if (node.type.name === 'latex_float') figures.push(pageAt(position) + 1);
   });
   // Pages 4 and 6 hold a figure and no text.
   expect(figures).toEqual([1, 2, 3, 4, 6]);

@@ -124,8 +124,10 @@ export function updateLatexBoundary<T extends Transform>(
 
 const sourceStepType = 'tumblerLatexNodeSource';
 
+type SourceAttribute = 'source' | 'open' | 'close';
+
 class LatexNodeSourceStep extends Step {
-  constructor(readonly position: number, readonly base: string, readonly value: string) {
+  constructor(readonly position: number, readonly base: string, readonly value: string, readonly attribute: SourceAttribute = 'source') {
     super();
   }
 
@@ -133,25 +135,28 @@ class LatexNodeSourceStep extends Step {
     if (document.attrs.format !== 'latex' || this.position >= document.content.size)
       return StepResult.fail('Expected a LaTeX source node.');
     const node = document.nodeAt(this.position);
-    if (!node || !node.type.name.startsWith('latex_') || typeof node.attrs.source !== 'string')
+    if (!node || !node.type.name.startsWith('latex_') || typeof node.attrs[this.attribute] !== 'string')
       return StepResult.fail('Expected a LaTeX source node.');
-    const merged = rebase(this.base, this.value, node.attrs.source);
+    const merged = rebase(this.base, this.value, node.attrs[this.attribute]);
     if (merged === undefined) return StepResult.fail('The same LaTeX source changed concurrently.');
-    return new AttrStep(this.position, 'source', merged).apply(document);
+    return new AttrStep(this.position, this.attribute, merged).apply(document);
   }
 
   invert(document: Node) {
-    const original: string = document.nodeAt(this.position)?.attrs.source ?? this.base;
-    return new LatexNodeSourceStep(this.position, rebase(this.base, this.value, original) ?? original, original);
+    const original: string = document.nodeAt(this.position)?.attrs[this.attribute] ?? this.base;
+    return new LatexNodeSourceStep(this.position, rebase(this.base, this.value, original) ?? original, original, this.attribute);
   }
 
   map(mapping: Mappable) {
     const position = mapping.mapResult(this.position, 1);
-    return position.deletedAfter ? null : new LatexNodeSourceStep(position.pos, this.base, this.value);
+    return position.deletedAfter ? null : new LatexNodeSourceStep(position.pos, this.base, this.value, this.attribute);
   }
 
   toJSON() {
-    return { stepType: sourceStepType, position: this.position, base: this.base, value: this.value };
+    return {
+      stepType: sourceStepType, position: this.position, base: this.base, value: this.value,
+      ...(this.attribute !== 'source' && { attribute: this.attribute }),
+    };
   }
 
   static override fromJSON(_schema: Schema, value: unknown) {
@@ -160,7 +165,10 @@ class LatexNodeSourceStep extends Step {
         !('base' in value) || typeof value.base !== 'string' ||
         !('value' in value) || typeof value.value !== 'string')
       throw new RangeError('Invalid LaTeX node source change.');
-    return new LatexNodeSourceStep(value.position, value.base, value.value);
+    const attribute = 'attribute' in value ? value.attribute : 'source';
+    if (attribute !== 'source' && attribute !== 'open' && attribute !== 'close')
+      throw new RangeError('Invalid LaTeX node source change.');
+    return new LatexNodeSourceStep(value.position, value.base, value.value, attribute);
   }
 }
 
@@ -174,9 +182,9 @@ else {
 }
 
 /** Edit the source of a LaTeX node without overwriting separate concurrent edits to it. */
-export function updateLatexNodeSource<T extends Transform>(transform: T, position: number, value: string): T {
-  const base: unknown = transform.doc.nodeAt(position)?.attrs.source;
+export function updateLatexNodeSource<T extends Transform>(transform: T, position: number, value: string, attribute: SourceAttribute = 'source'): T {
+  const base: unknown = transform.doc.nodeAt(position)?.attrs[attribute];
   if (typeof base !== 'string') throw new RangeError('Expected a LaTeX source node.');
-  if (base !== value) transform.step(new LatexNodeSourceStep(position, base, value));
+  if (base !== value) transform.step(new LatexNodeSourceStep(position, base, value, attribute));
   return transform;
 }

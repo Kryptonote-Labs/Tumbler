@@ -4,15 +4,15 @@ import type { Decoration, DecorationSet } from 'prosemirror-view';
 import { parseLatex } from '../src/latex';
 import { latexHeldReferences, latexNumberingPlugin } from '../src/latex-numbering-view';
 
-test('a table hears when a number its caption refers to changes', () => {
+test('a table hears when a number a cell refers to changes', () => {
   const plugin = latexNumberingPlugin();
   const doc = parseLatex(String.raw`\documentclass{article}
 \begin{document}
 \section{One}
 \section{Two}\label{two}
 \begin{table}
-\caption{From \ref{two}}
-\begin{tabular}{l}a\end{tabular}
+\caption{Results}
+\begin{tabular}{l}From \ref{two}\end{tabular}
 \end{table}
 \end{document}`);
   let state = EditorState.create({ doc, plugins: [plugin] });

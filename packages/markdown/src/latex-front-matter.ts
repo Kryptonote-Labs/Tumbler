@@ -1,3 +1,4 @@
+import { isLatexTitle } from './latex-title';
 import type { Node } from 'prosemirror-model';
 import type { Transform } from 'prosemirror-transform';
 import { updateLatexBoundary, updateLatexNodeSource } from './latex-boundary-step';
@@ -96,7 +97,7 @@ function frontMatterPosition(document: Node, kind: LatexFrontMatter) {
     }
     const front = kind !== 'abstract' &&
       (page === 'page' || isEditableLatexAbstract(node) || latexAbstractAt(source) || latexGeneratedListKind(source));
-    if (source !== '\\maketitle' && page !== 'title' && !front && !source.startsWith('%') && !pageCommands.test(source) &&
+    if (source !== '\\maketitle' && !isLatexTitle(node) && page !== 'title' && !front && !source.startsWith('%') && !pageCommands.test(source) &&
         directive?.kind !== 'counter' && directive?.kind !== 'extended-letters') break;
     if (latexBreakCommand(source)) precedingBreak ??= position;
     else if (!source.startsWith('%')) precedingBreak = undefined;

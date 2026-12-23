@@ -11,7 +11,8 @@ import { latexParagraphBoundary } from '../latex-prose';
 import { latexRomanNumber } from '../latex-number-format';
 import { isLatexLetter, latexLetterPart, latexLetterPreamble, readLatexLetterSetting } from '../latex-letter';
 import { isLatexHeading } from '../latex-spec';
-import { parseLatexFragment, readLatexInlineField } from '../latex';
+import { isLatexTitle } from '../latex-title';
+import { latexNodeSource, parseLatexFragment, readLatexInlineField } from '../latex';
 import { texPoint } from '../latex-size-table';
 import { latexFillShares, latexVerticalSpace, type LatexFill } from '../latex-vertical-space';
 import { latexBlockDeclaration } from '../latex-text-layout';
@@ -24,7 +25,11 @@ import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
 import { createColumn, never, rigid, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
+import { isLatexCaption, isLatexFloat, isUnwrittenCaption, captionAbove } from '../latex-float';
+import { readLatexCaptionStyle } from '../latex-caption-style';
+import { centredCaption, stackCaption } from './caption';
 import { setLetter } from './letter';
+import { setTitle } from './title';
 import { setDisplay, type SetDisplay } from './display';
 import type { Maths } from './maths';
 import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
@@ -55,6 +60,10 @@ export type SetBlock = {
   penalties?: { club: number; line: number };
   /** A figure or table, with the gap around it and all it takes from the text it stands in. */
   float?: { gap: number; room: number; flex: Flex };
+  /** What the block is made of, in the order it prints: an object and its caption. */
+  parts?: readonly SetBlock[];
+  /** Room kept on the screen for a caption nobody has written, which does not print. */
+  hint?: number;
 };
 /** One run of text down to a page break the writer asked for, with the notes its text called for. */
 export type Sheet = {
@@ -63,6 +72,8 @@ export type Sheet = {
   /** Positions of the commands, and what they print. Heights count from the top of the notes. */
   footnotes: SetBlock[];
   notesHeight: number;
+  /** The title as a page of two columns prints it, across both of them. */
+  across?: { blocks: SetBlock[]; height: number };
 };
 
 export type DocumentContext = {
@@ -141,6 +152,7 @@ function lowered(block: SetBlock, by: number): SetBlock {
     bottom: block.bottom + by,
     baselines: block.baselines.map((baseline) => baseline + by),
     marks: block.marks.map((mark) => ({ ...mark, baseline: mark.baseline + by })),
+    ...(block.parts && { parts: block.parts.map((part) => lowered(part, by)) }),
     ...(block.opening && block.opening.origin > 0.01 && { opening: { ...block.opening, origin: block.opening.origin + by } }),
   };
 }
@@ -265,7 +277,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
 
   /** Break a paragraph into lines, or reuse the last ones when nothing they depend on moved. */
   function lines(node: Node, start: number, shape: ParagraphShape, type: TextFace, lead?: Lead & { node: Node }, inline = (child: Node, offset: number) => context.inline(child, start + offset)) {
-    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.family, type.bold, type.italic, lead?.number, lead?.offset].join();
+    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.family, type.bold, type.italic, lead?.number, lead?.offset, lead && Object.values(lead.face).join()].join();
     const saved = cache.paragraphs.get(node);
     if (saved?.shape === key && saved.lead === lead?.node && saved.inline.every(({ node, offset, value }) => {
       const next = inline(node, offset);
@@ -310,6 +322,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     ...extra,
   });
 
+  /** Whether the caret is in a block with nothing in it. */
+  const writingIn = (node: Node, position: number) => context.writing !== undefined && context.writing >= position && context.writing <= position + node.nodeSize;
+
   /** An empty paragraph closes up, unless it is the `only` place to write in its block. */
   function paragraph(node: Node, position: number, given: State, joined: boolean, only: boolean) {
     const start = position + 1;
@@ -317,9 +332,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
     if (own) state = declared({ ...given, align: own, indent: 0 }, String(node.attrs.open), true);
     if (!only && !prints(node, context.prefix) && !runIn && !label) {
-      const { writing } = context;
-      const caret = writing !== undefined && writing >= position && writing <= position + node.nodeSize;
-      if (!caret) {
+      if (!writingIn(node, position)) {
         sheet.blocks.push({ node, position, start, lines: [], baselines: [], marks: [], top: column.bottom, bottom: column.bottom, x: state.left, width: 0 });
         return;
       }
@@ -621,11 +634,12 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       add(block) {
         sheet.blocks.push({
           ...block, x: Math.min(...block.lines.map(({ x }) => x)), width: Math.max(...block.lines.map(({ width }) => width)), opening: column.open(),
+          penalties: { club: never, line: never },
         });
       },
       visit: (take) => visit(node, position + 1, state, take),
       notes: footnotes,
-      writing: (part, at) => context.writing !== undefined && context.writing >= at && context.writing <= at + part.nodeSize,
+      writing: writingIn,
       look: { font: fonts(type), rise: 0 },
       measure,
       leading: leadingOf(state),
@@ -634,8 +648,44 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     closed = true;
   }
 
+  /** A title, on a sheet of its own where the class gives it a page. */
+  function title(node: Node, position: number, state: State) {
+    if (rules.titlePage) turn(state);
+    else settle(state);
+    const { size: titleSize, leading: titleLeading } = rules.size('LARGE');
+    const { size, leading } = rules.size('large');
+    const { top, partial, flex } = rules.list(0, undefined, state.paragraphGap, em(state));
+    const set = (column: Column, blocks: SetBlock[], width: number, screen: boolean) => setTitle(node, position, {
+      column,
+      lines: (part, start, size) => lines(part, start, { left: 0, width, indent: 0, align: 'center' }, { ...face(state), size }),
+      height: (size) => fonts({ ...face(state), size }).measure('x').height,
+      add: (block) => blocks.push({
+        ...block, x: block.lines.length ? Math.min(...block.lines.map(({ x }) => x)) : 0, width: Math.max(0, ...block.lines.map(({ width }) => width)),
+        opening: block.lines.length ? column.open() : undefined, penalties: { club: never, line: never },
+      }),
+      notes: (part, start) => screen && footnotes(part, start),
+      writing: (part, at) => screen && writingIn(part, at),
+      fill: (weight) => screen && fill({ order: 1, weight }),
+      sizes: { title: { size: titleSize, leading: titleLeading * state.stretch }, byline: { size, leading: leading * state.stretch }, leading: leadingOf(state) },
+      page: rules.titlePage,
+      em: em(state),
+      around: { gap: top + partial + state.paragraphGap, flex: flex.top },
+    });
+    if (layout.columns === 2) {
+      const blocks: SetBlock[] = [];
+      const column = createColumn(rules.titlePage ? topSkip : 0);
+      set(column, blocks, layout.width - layout.left - layout.right, false);
+      if (!rules.titlePage) column.anchor();
+      sheet.across = { blocks, height: column.bottom };
+    }
+    set(column, sheet.blocks, measure, true);
+    afterHeading = false;
+    closed = rules.titlePage;
+  }
+
   function container(node: Node, position: number, state: State, joined: boolean) {
     if (isLatexLetter(node)) return letter(node, position, state);
+    if (isLatexTitle(node)) return title(node, position, state);
     const name = latexEnvironmentName(String(node.attrs.open ?? '').trim());
     const region = regions.get(position);
     if (region) {
@@ -678,9 +728,38 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     visit(node, position + 1, state);
   }
 
+  /** The caption of a figure or table, with its name and number before the words. */
+  function caption(float: Node, position: number, state: State, object: Extent) {
+    const node = float.firstChild!;
+    const at = position + 1;
+    const source = latexNodeSource(float);
+    const style = readLatexCaptionStyle(context.prefix, source);
+    const set = { ...declared(state, '{' + style.text, true), stretch: 1 };
+    const { kind, number } = numbering?.floats.get(position) ?? {};
+    const words = kind && !isUnwrittenCaption(node) ? (kind === 'figure' ? 'Figure ' : 'Table ') + number + style.separator : '';
+    let label = cache.printed.get(words);
+    if (words && !label) cache.printed.set(words, (label = node.type.schema.text(words)));
+    const lead = label && { node: label, content: [label], offset: 0, gap: 0, fixed: true as const, face: face(declared(set, '{' + style.label, false)) };
+    const width = measure - state.left - state.right;
+    const shape = shaped(state, { indent: 0, align: undefined });
+    const printed = centredCaption(lines(node, at + 1, shape, face(set), lead), state.left, width);
+    const strut = printed.some(({ height }) => height) ? { width: 0, height: 0, depth: 0 } : fonts(face(set)).measure('x');
+    const place = stackCaption(object, printed, {
+      first: strut, leading: set.leading, over: captionAbove(float),
+      axis: /\\begin\s*\{(?:tabular|sub(?:figure|table))/.test(source) ? rules.points * texPoint / 4 : undefined,
+    });
+    return {
+      ...place,
+      block: {
+        node, position: at, start: at + 1, lines: printed, ...place.caption, marks: [],
+        x: Math.min(...printed.map(({ x }) => x)), width: Math.max(...printed.map(({ width }) => width)),
+      } satisfies SetBlock,
+    };
+  }
+
   /** A block the host draws. Floats, equations and front matter differ in the room around them. */
   function object(node: Node, position: number, state: State, joined: boolean) {
-    const source = String(node.attrs.source ?? '');
+    const source = latexNodeSource(node);
     const width = measure - state.left - state.right;
     const found = context.block(node, position, width);
     if (!found) return;
@@ -691,16 +770,19 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     let top: number;
     let float: SetBlock['float'];
     let short: boolean | undefined;
+    const captioned = isLatexFloat(node) && isLatexCaption(node.firstChild) ? caption(node, position, state, extent) : undefined;
+    const drawnHeight = extent.height + extent.depth;
+    const total = captioned?.height ?? drawnHeight;
+    const hint = captioned && isUnwrittenCaption(captioned.block.node) ? total - drawnHeight : 0;
     const floats = /^\\begin\s*\{(?:figure|table|algorithm)\*?\}/.test(resolveLatexConditionals(source, context.prefix).trimStart());
     // A float leaves a run-in heading waiting for its paragraph.
     if (!floats) settle(state);
     if (floats) {
       const gap = (rules.points === 12 ? 14 : 12) * texPoint;
-      const height = extent.height + extent.depth;
       const give = (rules.points === 12 ? 4 : 2) * texPoint;
       const [stretch, shrink] = state.paragraphFlex;
-      top = column.float(height, gap, state.paragraphGap, [give, give], state.paragraphFlex);
-      float = { gap, room: height + 2 * gap - state.paragraphGap, flex: [2 * give - stretch, 2 * give - shrink] };
+      top = column.float(total, gap, state.paragraphGap, [give, give], state.paragraphFlex);
+      float = { gap, room: total - hint + 2 * gap - state.paragraphGap, flex: [2 * give - stretch, 2 * give - shrink] };
     } else if (node.type.name === 'latex_display_math') {
       const above = sheet.blocks.at(-1)?.lines.at(-1);
       const last = above?.cells.at(-1);
@@ -740,7 +822,12 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       column.skip(leadingOf(state) / 2);
       afterHeading = false;
     }
-    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: short ? { ...extent, short } : extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) });
+    const block: SetBlock = { node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + total, x: state.left, width: extent.width, object: short ? { ...extent, short } : extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) };
+    if (captioned) {
+      const drawn: SetBlock = { node, position, start: position, lines: [], baselines: [], marks: [], ...captioned.object, x: state.left, width: extent.width, object: extent };
+      const parts = [drawn, captioned.block].map((part) => lowered(part, top)).sort((a, b) => a.top - b.top);
+      sheet.blocks.push({ ...block, parts, ...(hint && { hint }) });
+    } else sheet.blocks.push(block);
   }
 
   /** A gap that fills the page. TeX drops one with nothing above it. */
