@@ -462,8 +462,8 @@ export function insertLatexTableRow(source: string, row: number, after: boolean)
   if (lastRow && !lastRow.end) lastRow.end = ' \\\\';
   const inserted = blankRow(table.spec.columns.length, end.trimStart());
   const following = shown[at];
-  // Keep the opening rule above the grid and the header rule above the first body row.
-  if (following && (at === 0 || (at === 1 && after)) && following.rules.trim()) {
+  // Keep the opening rule above the grid, and the heading's rule under the heading.
+  if (following && at < 2 && following.rules.trim()) {
     [inserted.rules, following.rules] = [following.rules, inserted.rules];
   }
   if (lined)
