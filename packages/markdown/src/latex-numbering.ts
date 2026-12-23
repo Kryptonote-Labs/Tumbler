@@ -3,7 +3,7 @@ import { latexHeadings } from './latex-headings';
 import { resolveLatexConditionals } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
 import { isLatexHeading } from './latex-spec';
-import { latexEffectivePrefix } from './latex-project';
+import { latexEffectivePrefix, resolveLatexIncludes } from './latex-project';
 import { readLatexSubfigures } from './latex-figures';
 import { readLatexCodeBlock } from './latex-code';
 import { latexBoxTitle, latexEnvironmentName, latexEnvironmentOption, readLatexTheorems, type LatexTheoremStyle } from './latex-environments';
@@ -356,7 +356,9 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       return false;
     }
     if (type === 'latex_raw' || type === 'latex_inline') {
-      const source = resolveLatexConditionals(String(node.attrs.source), prefix).trimStart();
+      const source = resolveLatexIncludes(
+        document, position, resolveLatexConditionals(String(node.attrs.source), prefix),
+      ).trimStart();
       const explicit = type === 'latex_inline' && /^\\footnote\s*\[\s*([+-]?\d+)\s*\]\s*\{/.exec(source);
       if (explicit) {
         const mark = Number(explicit[1]);

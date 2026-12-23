@@ -169,6 +169,7 @@ const symbols = new Map([
   ["textasciitilde", "~"],
   ["textasciicircum", "^"],
   [" ", "\u00a0"],
+  ["\n", "\u00a0"],
   ["quad", "\u2003"],
   ["qquad", "\u2003\u2003"],
   ["newblock", " "],

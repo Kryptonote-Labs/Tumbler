@@ -5,7 +5,7 @@ export { createLatexHeading, latexHeadings, setLatexHeadingLevel, type LatexHead
 import { latexSpacingRegion } from './latex-spacing';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
 import { latexActiveBranch } from './latex-conditional';
-export { latexConditionalText } from './latex-conditional';
+export { latexConditionalText, resolveLatexConditionals } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
 export { latexBaseClass, latexBaseSize, latexBaseSizeOptions, setLatexBaseSize, type LatexBaseSize } from './latex-class';
 export { latexSpacingRegion, type LatexLineSpacingChoice } from './latex-spacing';
@@ -68,7 +68,7 @@ import {
   latexEffectivePrefix, latexProjectFile, readLatexInclude, resolveLatexProjectPrefix, type LatexProject,
 } from './latex-project';
 export { updateLatexProjectFile } from './latex-project-step';
-export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexProjectPath, resolveLatexProjectPrefix } from './latex-project';
+export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexIncludes, resolveLatexProjectPath, resolveLatexProjectPrefix } from './latex-project';
 import {
   argumentAt,
   commandEnd,
