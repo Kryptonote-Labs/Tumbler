@@ -38,6 +38,8 @@ import { centredCaption, stackCaption } from './caption';
 import { setTable, type Bar, type Frame } from './table';
 import { setLetter } from './letter';
 import { setTitle } from './title';
+import { setReferences } from './references';
+import { latexReferencesHeading, type LatexReferenceList } from '../latex-reference-list';
 import { setDisplay, type SetDisplay } from './display';
 import type { Maths } from './maths';
 import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
@@ -65,11 +67,13 @@ export type SetBlock = {
   /** Where a page can start. Blocks that print nothing have none. */
   opening?: Opening | undefined;
   /** What TeX charges for a break after the first line, and between the others. */
-  penalties?: { club: number; line: number };
+  penalties?: { club: number; line: number; widow?: number };
   /** A figure or table, with the gap around it and all it takes from the text it stands in. */
   float?: { gap: number; room: number; flex: Flex };
   /** What the block is made of, in the order it prints: an object and its caption. */
   parts?: readonly SetBlock[];
+  /** Pages divide this one between the lines of its parts, though it is one object to select. */
+  divides?: boolean;
   /** The rules of a table, whose cells are its parts. They count from its own top left corner. */
   bars?: readonly Bar[];
   /** Where the rows of a long table start, and how many of them are its heading. */
@@ -98,8 +102,8 @@ export type DocumentContext = {
   layout: LatexPageLayout;
   fonts: Fonts;
   numbering: LatexNumbering | undefined;
-  /** The size of a block the host draws, such as a table, or an equation to draw with the text. */
-  block(node: Node, position: number, width: number): Extent | { maths: Maths } | undefined;
+  /** The size of a block the host draws, such as a table, or an equation or a list of sources to draw with the text. */
+  block(node: Node, position: number, width: number): Extent | { maths: Maths } | { references: LatexReferenceList } | undefined;
   inline(node: Node, position: number): { label?: InlineLabel; note?: string; object?: ReturnType<NonNullable<InlineContext['object']>>; maths?: Maths };
   /** An empty paragraph prints nothing. Only the one being written keeps a line. */
   writing?: number;
@@ -368,7 +372,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
 
   /** Break a paragraph into lines, or reuse the last ones when nothing they depend on moved. */
   function lines(node: Node, start: number, shape: ParagraphShape, type: Type, lead?: Lead & { node: Node }, inline = (child: Node, offset: number) => context.inline(child, start + offset)) {
-    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.family, type.bold, type.italic, type.colour, lead?.number, lead?.offset, lead && Object.values(lead.face).join()].join();
+    const key = [shape.left, shape.width, shape.indent, shape.align, shape.evenStops, type.size, type.family, type.bold, type.italic, type.colour, lead?.number, lead?.offset, lead && Object.values(lead.face).join()].join();
     const saved = cache.paragraphs.get(node);
     if (saved?.shape === key && saved.lead === lead?.node && saved.inline.every(({ node, offset, value }) => {
       const next = inline(node, offset);
@@ -395,6 +399,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       measure: shape.width,
       hyphenate: layout.typography?.hyphenation === 'english',
       sentenceSpacing: layout.typography?.sentenceSpacing ?? true,
+      ...(shape.evenStops && { evenStops: true }),
       ...(url && { url }),
       label: (child, offset) => read(child, offset).label,
       note: (child, offset) => read(child, offset).note,
@@ -469,6 +474,13 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     return { label: source };
   }
 
+  /** Some words of LaTeX that stand nowhere in the document, as one paragraph. */
+  function fieldOf(source: string): Node {
+    const { schema } = document.type;
+    const line = readLatexInlineField(document, source) ?? parseLatexFragment(context.prefix, source).firstChild;
+    return line?.type.name === 'paragraph' ? line : schema.nodes.paragraph!.create(null, source ? schema.text(source) : null);
+  }
+
   /** Set the notes a paragraph calls for, to stand at the foot of its sheet. */
   function footnotes(node: Node, start: number) {
     node.forEach((child, offset) => {
@@ -477,12 +489,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       if (body === undefined) return;
       const position = start + offset;
       let content = cache.notes.get(child);
-      if (!content) {
-        const { schema } = child.type;
-        const line = readLatexInlineField(document, body) ?? parseLatexFragment(context.prefix, body).firstChild;
-        content = line?.type.name === 'paragraph' ? line : schema.nodes.paragraph!.create(null, body ? schema.text(body) : null);
-        cache.notes.set(child, content);
-      }
+      if (!content) cache.notes.set(child, (content = fieldOf(body)));
       const small = rules.size('footnotesize');
       const type: TextFace = { ...roman, size: small.size };
       const { quad } = fonts(type);
@@ -550,7 +557,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     };
 
     if (name === 'chapter' && rules.chaptered) {
-      column.anchor();
+      column.anchor(true);
       column.skip(50 * texPoint);
       column.settle();
       const mark = entry && title((entry.appendix ? 'Appendix ' : 'Chapter ') + entry.number, 'huge', false);
@@ -973,6 +980,43 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     sheet.blocks.push({ ...lowered(block, baseline - axis - block.bottom / 2), marks, opening: column.open() });
   }
 
+  /** A list of sources under its heading. */
+  function references(node: Node, position: number, state: State, printed: LatexReferenceList) {
+    settle(state);
+    const first = sheet.blocks.length;
+    const title = latexReferencesHeading(context.prefix, rules.chaptered);
+    const { schema } = node.type;
+    const kept = (key: string, make: () => Node) => {
+      let set = cache.printed.get(key);
+      if (!set) cache.printed.set(key, (set = make()));
+      return set;
+    };
+    const read = (source: string) => kept('reference ' + source, () => fieldOf(source));
+    heading(kept('heading ' + title, () =>
+      schema.nodes.heading!.create({ level: 1, open: rules.chaptered ? '\\chapter*{' : '\\section*{' }, schema.text(title))), position, state);
+    setReferences(printed, {
+      spacing: rules.list(state.lists, undefined, state.paragraphGap, em(state), state.small),
+      quad: em(state), ex: fonts(face(state)).xHeight, leading: leadingOf(state),
+      left: state.left, width: measure - state.left - state.right,
+      lines: (source, shape) => lines(read(source), position, { ...shape, evenStops: true, tolerance: 9999, emergencyStretch: 3 * rules.quad }, face(state), undefined, (inner) => inNote(inner, position)),
+      list: (spacing, items) => list(state, spacing, false, items),
+      place(lines, spacing) {
+        column.skip(spacing.paragraph, spacing.flex.paragraph);
+        const { penalties } = place(node, position, position, lines, leadingOf(state) * (printed.spread ?? 1), []);
+        Object.assign(penalties!, { club: Math.max(penalties!.club, 4000), widow: 4000 });
+        afterHeading = false;
+      },
+    });
+    const parts = sheet.blocks.splice(first).map((block): SetBlock => ({ ...block, node, position, start: position }));
+    const { top, opening } = parts[0]!;
+    const { bottom } = parts.at(-1)!;
+    const width = measure - state.left - state.right;
+    sheet.blocks.push({
+      node, position, start: position, top, bottom, x: state.left, width, lines: [], baselines: [], marks: [], opening, parts, divides: true,
+      object: { width, height: bottom - top, depth: 0 },
+    });
+  }
+
   /** A block the host draws. Floats, equations and front matter differ in the room around them. */
   function object(node: Node, position: number, given: State, joined: boolean) {
     const source = latexNodeSource(node);
@@ -984,6 +1028,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const drawnTable = text && table(text.table, position + text.offset, state, node);
     const found = drawnTable ? { width: drawnTable.width, height: drawnTable.bottom, depth: 0 } : context.block(node, position, width);
     if (!found) return;
+    if ('references' in found) return references(node, position, state, found.references);
     const equation = 'maths' in found
       ? setDisplay(found.maths, { size: state.size, width, leading: leadingOf(state), indent: layout.mathIndent })
       : undefined;

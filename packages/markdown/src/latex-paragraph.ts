@@ -11,15 +11,21 @@ const penalties = [0, 51, 151, 301, 10_000] as const;
 
 export function latexBreakPenalty(source: string) {
   if (/^\\allowbreak\s*(?:\{\})?$/.test(source.trim())) return 0;
+  const plain = /^\\penalty\s*([-+]?\d+)$/.exec(source.trim());
+  if (plain) return Math.max(-10_000, Math.min(10_000, Number(plain[1])));
   const match = /^\\(no)?linebreak(?:\s*\[\s*([0-4])\s*\])?(?:\s*\{\})?$/.exec(source.trim());
   if (!match) return;
   const value = penalties[Number(match[2] ?? 4)]!;
   return match[1] || !value ? value : -value;
 }
 
-/** Control words consume separating whitespace. Only linebreak and nolinebreak take a strength. */
+/** Control words consume separating whitespace. Only linebreak and nolinebreak take a strength, and penalty a number. */
 export function latexInlineControlEnd(source: string, command: string, after: number) {
   if (command === '\\label') return groupAt(source, whitespaceEnd(source, after))?.end;
+  if (command === '\\penalty') {
+    const amount = /^\s*[-+]?\d+ ?/.exec(source.slice(after, after + 32))?.[0];
+    return amount === undefined ? undefined : after + amount.length;
+  }
   const strength = command === '\\linebreak' || command === '\\nolinebreak';
   if (!strength && command !== '\\noindent' && command !== '\\newline' && command !== '\\allowbreak') return;
   const at = whitespaceEnd(source, after);

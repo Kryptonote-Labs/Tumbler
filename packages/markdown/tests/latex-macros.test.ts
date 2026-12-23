@@ -116,3 +116,13 @@ Hidden text % \fi
   expect(prose.flatMap(node => node.children.filter(child => child.isText).map(child => child.text?.trim())).filter(Boolean)).toEqual(["Visible words."]);
   expect(doc.children.find(node => node.type.name === "latex_display_math")?.attrs.source).toBe(" x &= y ");
 });
+
+test('an accent prints one letter, with or without braces around it', () => {
+  const read = (source: string) => parseLatex(source).firstChild!.children.map(({ attrs }) => attrs.label);
+  expect(read(String.raw`\'e{\"o}\'\i\'{\i}{\'\i}\c{c}`)).toEqual(['é', 'ö', 'í', 'í', 'í', 'ç']);
+  expect(interpretLatexText(String.raw`\me`, readLatexTextMacros(String.raw`\newcommand{\me}{Zo\"e}`))).toEqual(['Zo', 'ë']);
+});
+
+test('a penalty keeps its number out of the text', () => {
+  expect(parseLatex(String.raw`one\penalty-50 two`).firstChild!.children.map(({ text, attrs }) => text ?? attrs.source)).toEqual(['one', '\\penalty-50 ', 'two']);
+});

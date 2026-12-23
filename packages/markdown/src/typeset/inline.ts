@@ -42,6 +42,8 @@ export type InlineContext = {
   measure: number;
   hyphenate: boolean;
   sentenceSpacing: boolean;
+  /** A full stop ends no sentence, as in a list of sources. */
+  evenStops?: boolean;
   /** The type \url prints in, or none for that of the text around it. */
   url?: 'mono' | 'sans' | 'roman';
   /** Text a command prints, such as a reference or a name the writer defined. */
@@ -205,7 +207,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
 
   function follow(character: string) {
     if (/[)\]'"’”]/.test(character)) return;
-    const next = /[.?!]/.test(character) ? 3000 : character === ':' ? 2000 : character === ';' ? 1500 : character === ',' ? 1250 : /\p{Lu}/u.test(character) ? 999 : 1000;
+    const next = character === '.' && context.evenStops ? 1000 : /[.?!]/.test(character) ? 3000 : character === ':' ? 2000 : character === ';' ? 1500 : character === ',' ? 1250 : /\p{Lu}/u.test(character) ? 999 : 1000;
     // A full stop after a capital is an initial, not the end of a sentence.
     factor = next > 1000 && factor < 1000 ? 1000 : next;
   }
@@ -378,6 +380,25 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         else pieces.push({ kind: 'glue', width, stretch: 0, shrink: 0, from, to, look });
         continue;
       }
+      const thin = thinSpaces.get(source.replace(/\{\}$/, ''));
+      if (thin !== undefined) {
+        pieces.push({ kind: 'kern', width: thin * look.font.quad, from, to, look });
+        continue;
+      }
+      if (source === '\\newblock') {
+        // The room between the parts of a reference, on top of the space typed before it.
+        const { quad } = look.font;
+        pieces.push({ kind: 'glue', width: 0.11 * quad, stretch: 0.33 * quad, shrink: 0.07 * quad, from, to, look });
+        continue;
+      }
+      if (source === '\\/' || source === '\\relax') {
+        const last = pieces.at(-1);
+        const lean = source === '\\/' && last?.kind === 'box' && last.text && last.look ? last.look.font.slant(last.text) : 0;
+        const mark: Piece = { kind: 'kern', width: lean, from, to, look };
+        if (source === '\\relax') spaced = mark;
+        pieces.push(mark);
+        continue;
+      }
       const rule = latexInlineRule(source, look.font.quad);
       if (rule) {
         const width = typeof rule.width === 'number' ? rule.width : rule.width.fraction * context.measure;
@@ -509,6 +530,7 @@ export type ParagraphShape = {
   align?: 'left' | 'center' | 'right' | undefined;
   tolerance?: number;
   emergencyStretch?: number;
+  evenStops?: boolean;
 };
 /** A heading that opens a paragraph's first line. Its offsets come before the paragraph's own. */
 export type Lead = {
@@ -525,6 +547,9 @@ export type Lead = {
 const emptyCell = ({ from, to, look, node, extent }: Piece, x: number): Cell =>
   ({ x, width: 0, from, to, look: look!, ...(node && extent ? { kind: 'object', node, extent } : { kind: 'space' }) });
 const endless: Skip = { width: 0, stretch: 0, shrink: 0, fill: 1 };
+
+/** Fixed spaces no line breaks at, in ems. */
+const thinSpaces: ReadonlyMap<string, number> = new Map([['\\,', 1 / 6], ['\\thinspace', 1 / 6], ['\\:', 2 / 9], ['\\;', 5 / 18], ['\\!', -1 / 6], ['\\enspace', 0.5], ['\\negthinspace', -1 / 6]]);
 
 /** Set a paragraph in lines. Offsets in the result count from the start of its content. */
 export function setParagraph(content: readonly Node[], shape: ParagraphShape, context: InlineContext, lead?: Lead): Line[] {

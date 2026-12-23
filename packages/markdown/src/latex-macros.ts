@@ -1,7 +1,7 @@
 import { readLatexColours, resolveLatexColour } from './latex-colour';
 import { latexDeclarations } from './latex-presentation';
 import { latexLength } from './latex-lengths';
-import { latexSymbols, latexTextWrappers } from './latex-symbols';
+import { latexAccent, latexSymbols, latexTextWrappers } from './latex-symbols';
 import { usesLatexPackage } from './latex-preamble';
 import { commandEnd, groupAt, latexCommands, lineEnd, verbatimEnd, whitespaceEnd, type Group } from "./latex-syntax";
 
@@ -174,7 +174,7 @@ export function interpretLatexText(
     const text = source.slice(5 + Number(source[5] === '*'), -1);
     if (verbatimEnd(source, 5) === source.length) return [{ style: 'mono', content: [text.slice(1).replace(/ /g, '\u00a0')] }];
   }
-  if (!macros.has(command) && !styles.has(command) && !latexSymbols.has(command) && !latexTextWrappers.has(command) && !['textcolor', 'href'].includes(command)) return;
+  if (!macros.has(command) && !styles.has(command) && !latexSymbols.has(command) && !latexTextWrappers.has(command) && !latexAccent('\\' + command, source, command.length + 1) && !['textcolor', 'href'].includes(command)) return;
   return interpretLatexTextFragment(source, macros, colours);
 }
 
@@ -219,6 +219,12 @@ export function interpretLatexTextFragment(
       if (--remaining < 0) return;
       const end = commandEnd(input, position);
       const command = input.slice(position + 1, end);
+      const accent = macros.has(command) ? undefined : latexAccent('\\' + command, input, end);
+      if (accent) {
+        result.push(accent.label);
+        position = accent.to;
+        continue;
+      }
       const word = /^[A-Za-z@]/.test(command);
       position = word ? whitespaceEnd(input, end) : end;
       const macro = macros.get(command);

@@ -78,7 +78,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
     const notes = [...sheet.footnotes];
     // The page closes up where the screen keeps room for a caption.
     let hints = 0;
-    for (const set of sheet.blocks) {
+    for (const set of sheet.blocks.flatMap((block) => (block.divides ? block.parts! : [block]))) {
       const { parts, hint = 0, ...bare } = set;
       const table = hint ? parts?.filter(({ bars }) => bars).map((part) => lowered(part, set.top - part.top)) : undefined;
       const block: SetBlock = hint ? { ...bare, bottom: set.bottom - hint, ...(table?.length && { parts: table }) } : set;
@@ -125,7 +125,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
             ? {
                 origin: row.baseline - Math.max(topSkip, line!.height),
                 stretch: 0, shrink: 0, within: rigid,
-                penalty: Math.min(never, penalties!.line + (index === 1 ? penalties!.club : 0) + (last ? 150 : 0) + (hyphenated ? 100 : 0)),
+                penalty: Math.min(never, penalties!.line + (index === 1 ? penalties!.club : 0) + (last ? (penalties!.widow ?? 150) : 0) + (hyphenated ? 100 : 0)),
               }
             : { ...opening, origin: opening.origin - raised, boundary: pending, explicit }),
         });
@@ -205,7 +205,8 @@ export function printPages(
     const top = queue.tops.get(slot) ?? 0;
     const above = title && slot < columns ? titleRoom : 0;
     const goal = () => body - above - (queue.tops.get(slot) ?? 0) - (queue.bottoms.get(slot) ?? 0);
-    const kept: { index: number; row: Row }[] = [];
+    /** What is on the page, with what it holds and the give in it down to there. */
+    const kept: { index: number; row: Row; filled: number; above: Flex; give: Flex }[] = [];
     const inText = { count: 0, room: 0 };
     let shift = 0;
     let started = false;
@@ -215,6 +216,8 @@ export function printPages(
     let cut = items.length;
     /** A break that a removed figure was not to be separated from. */
     let held = false;
+    /** The page ends where the writer or the document does, so nothing stretches to fill it. */
+    let forced = false;
     const capacity = () => shrink + (notes ? 2 * texPoint : 0);
     /** Close the text over a figure that leaves it. */
     const lift = ({ row: { block: { float } }, penalty, stretch: more, shrink: less }: Item) => {
@@ -236,6 +239,7 @@ export function printPages(
       // The title has left the column, but a break below it still ends its page.
       if (boundary && (started || (title && slot === 0))) {
         cut = index;
+        forced = true;
         break;
       }
       if (started) {
@@ -271,13 +275,14 @@ export function printPages(
         if (item.heading) {
           const { top, bottom } = item.heading;
           shift += bottom - top;
-          kept.push({ index, row: moved(wholeRows([item.heading], 0)[0]!, -top) });
+          kept.push({ index, row: moved(wholeRows([item.heading], 0)[0]!, -top), filled: 0, above: rigid, give: rigid });
         }
       }
       else {
         stretch += item.stretch;
         shrink += item.shrink;
       }
+      const before: Flex = [stretch, shrink];
       stretch += item.within[0];
       shrink += item.within[1];
       started = true;
@@ -285,16 +290,22 @@ export function printPages(
       for (const note of item.notes) notes += note.bottom - note.top + (notes ? 0 : noteGap);
       used = reach + shift;
       usedBottom = row.bottom + shift;
-      kept.push({ index, row: moved(row, shift) });
+      kept.push({ index, row: moved(row, shift), filled: used + notes, above: before, give: [stretch + (notes ? 4 * texPoint : 0), capacity()] });
     }
     // The last line of a document can overfill its page too.
     if (cut === items.length && best !== undefined && usedBottom + notes - capacity() > goal()) cut = best;
     // A figure can claim the top of the page its text is on.
     const first = kept[0] && items[kept[0].index];
     const down = layout.top + above + Math.max(top, queue.tops.get(slot) ?? 0) + (first ? sink(first, goal() - used - notes) : 0);
-    for (const { index, row } of kept) {
+    // Its gaps close up to fit one more line, or open to reach the foot of the page.
+    const ending = kept.findLast(({ index }) => index < cut);
+    const spare = ending ? goal() - ending.filled : 0;
+    const side = spare < 0 ? 1 : 0;
+    const give = ending?.give[side] ?? 0;
+    const share = !give || (!side && (forced || cut === items.length || !layout.flushBottom)) ? 0 : Math.max(-1, spare / give);
+    for (const { index, row, above } of kept) {
       if (index >= cut) break;
-      column.rows.push(...partRows(moved(row, down)));
+      column.rows.push(...partRows(moved(row, down + share * above[side])));
       column.notes.push(...items[index]!.notes);
     }
     return cut;
@@ -319,7 +330,7 @@ export function printPages(
     const { boundary, explicit, row } = item;
     const { position } = row.block;
     // A page that starts inside a paragraph starts at the words themselves.
-    const start = row.line?.from ? row.block.start + row.line.from : position;
+    const start = row.line?.from && row.block.node.isTextblock ? row.block.start + row.line.from : position;
     if (boundary && boundary !== 'column') turn(position, true);
     if (filled.length % columns === 0) {
       turn(start, false);

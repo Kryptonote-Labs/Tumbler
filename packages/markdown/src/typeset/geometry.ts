@@ -39,8 +39,8 @@ export const rowsOf = (blocks: readonly SetBlock[], origin: number): Row[] =>
 
 /** The rows of a figure and its caption, wherever the figure was moved to. */
 export const partRows = (row: Row): Row[] => row.block.parts
-  // A table is there for its rules, under the lines of its cells.
-  ? [...(row.block.bars ? [row] : []), ...rowsOf(row.block.parts, row.top - row.block.top)] : [row];
+  // A table is there for its rules, under the lines of its cells, and a list of sources to be selected.
+  ? [...(row.block.bars || row.block.divides ? [row] : []), ...rowsOf(row.block.parts, row.top - row.block.top)] : [row];
 
 /** The lines of some blocks, with a figure and its caption as one row, which no page divides. */
 export function wholeRows(blocks: readonly SetBlock[], origin: number) {
