@@ -42,7 +42,7 @@ function stateCommand(source: string, start: number) {
 export function readLatexStateMacro(source: string, macros: Macros, start = 0) {
   const end = commandEnd(source, start);
   const macro = macros.get(source.slice(start + 1, end));
-  if (!macro || macro.optional !== undefined) return;
+  if (!macro || macro.print || macro.optional !== undefined) return;
   const call = argumentsAt(source, end, macro.count);
   if (!call) return;
   let expansion = macro.replacement.replace(/(?<!\\)%[^\r\n]*/g, '');

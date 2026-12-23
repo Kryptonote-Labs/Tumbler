@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { interpretLatexText, latexPlainMaths, readLatexTextMacros, type LatexPrintedText } from '../src/latex';
+import { interpretLatexText, latexPlainMaths, parseLatex, readLatexTextMacros, serializeLatex, type LatexPrintedText } from '../src/latex';
 
 const prefix = String.raw`\usepackage{siunitx}\usepackage[version=4]{mhchem}
 \DeclareSIUnit\molar{M}
@@ -38,4 +38,14 @@ test('a formula gets its quantities in plain maths, inside commands of the write
   expect(latexPlainMaths(String.raw`\ce{H2O} + \nosuch{1}`, macros)).toBe(String.raw`{\mathrm{H}_{2}\mathrm{O}} + \nosuch{1}`);
   expect(latexPlainMaths(String.raw`\ce{H2O}`, macros, { chemistry: false })).toBe(String.raw`\ce{H2O}`);
   expect(latexPlainMaths(String.raw`\ce{A ->[heat][Pt] B}`, macros)).toBe(String.raw`{\mathrm{A}\xrightarrow[\mathrm{Pt}]{\text{heat}}\mathrm{B}}`);
+});
+
+test('chemistry and quantities stay in the sentence they are written in', () => {
+  const source = prefix + String.raw`\begin{document}
+Water \ce{H2O} and \ce{A ->[heat] B} at \SI{3}{\metre} deep.
+\end{document}`;
+  const document = parseLatex(source);
+  expect(document.childCount).toBe(1);
+  expect(document.firstChild!.type.name).toBe('paragraph');
+  expect(serializeLatex(document)).toBe(source);
 });
