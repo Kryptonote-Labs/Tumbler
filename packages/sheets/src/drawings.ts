@@ -172,6 +172,22 @@ export function spreadsheetDrawingBounds(
   return Object.freeze({ x: from.x, y: from.y, width: Math.max(0, to.x - from.x), height: Math.max(0, to.y - from.y) });
 }
 
+/** The cell holding a point, and how far into the cell it is. A point off the sheet takes the nearest edge. */
+export function spreadsheetDrawingMarker(
+  point: { readonly x: number; readonly y: number },
+  rows: SparseAxisGeometry,
+  columns: SparseAxisGeometry,
+): SpreadsheetDrawingMarker {
+  const x = Math.max(0, point.x), y = Math.max(0, point.y);
+  const column = columns.indexAt(x), row = rows.indexAt(y);
+  return Object.freeze({
+    column: column - 1,
+    row: row - 1,
+    columnOffsetEmu: Math.round((x - columns.start(column)) * 9_525),
+    rowOffsetEmu: Math.round((y - rows.start(row)) * 9_525),
+  });
+}
+
 /** ECMA-376 DrawingML uses 914,400 EMUs per inch; CSS uses 96 px per inch. */
 export function emuToCssPixels(emu: number): number {
   if (!Number.isFinite(emu)) throw new RangeError("EMU coordinate must be finite.");

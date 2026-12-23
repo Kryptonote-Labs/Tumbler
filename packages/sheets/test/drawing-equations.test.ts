@@ -7,6 +7,7 @@ import {
   openSpreadsheetArtifact,
   readSpreadsheetDrawingObjects,
   type SpreadsheetArtifact,
+  spreadsheetDrawingBounds,
 } from '../src/index.ts';
 
 const equation = typeMathText(createMathEditor(emptyEquation), 'x^2+1/n').equation;
@@ -31,7 +32,7 @@ test('an inserted equation saves as Excel Office Math, keeps its place and leave
   const [frame] = objects(reopened);
   expect(frame!.object.equation?.math).toEqual(edited);
   expect(frame!.object.text).toBe('');
-  expect(frame!.anchor).toMatchObject({ kind: 'absolute', xEmu: 150 * 9525, yEmu: 60 * 9525, widthEmu: 90 * 9525, heightEmu: 30 * 9525 });
+  expect(spreadsheetDrawingBounds(frame!.anchor, reopened.worksheet.rowGeometry(), reopened.worksheet.columnGeometry())).toEqual({ x: 150, y: 60, width: 90, height: 30 });
   const xml = drawingXml(reopened);
   expect(xml).toMatch(/<mc:AlternateContent[^>]*><mc:Choice Requires="a14"><xdr:sp[ >][^]*<a14:m [^>]*><m:oMathPara [^>]*><m:oMath>/);
   expect(xml).toMatch(/<m:r><a:rPr[^>]*><a:latin typeface="Cambria Math"\/>/);

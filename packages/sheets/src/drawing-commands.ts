@@ -8,12 +8,13 @@ import { beginPackageTransaction, PartName, relationshipItemName } from '@tumble
 import { SpreadsheetArtifact } from './artifact.ts';
 import { openSpreadsheet } from './workbook.ts';
 import { parseCellRange } from './references.ts';
-import { spreadsheetDrawingBounds, spreadsheetDrawingObjectId } from './drawings.ts';
+import { spreadsheetDrawingBounds, spreadsheetDrawingMarker, spreadsheetDrawingObjectId, type SpreadsheetDrawingAnchor, type SpreadsheetDrawingMarker } from './drawings.ts';
 import { isMathEquation, reconcileDrawingEquationShape, type MathEquation } from '@tumblerjs/core/math';
 import { drawingContent, editedEquationShape, equationShapeMarkup, equationZone } from './drawing-equations.ts';
 
 const id = z.string().min(1);
 const position = { x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive() };
+const marker = z.object({ column: z.number().int().nonnegative(), row: z.number().int().nonnegative(), columnOffsetEmu: z.number().int(), rowOffsetEmu: z.number().int() }).strict();
 const chartContent = z.object({ xml: z.string(), workbook: z.string().optional(), resources: chartResourcesSchema.optional() }).strict();
 const target = { sheetId: id, objectId: z.number().int().nonnegative() };
 const equation = z.custom<MathEquation>(isMathEquation).describe('Structured equation {body:[nodes]} as in @tumblerjs/core/math.');
@@ -27,7 +28,8 @@ export const spreadsheetDrawingCommand = z.discriminatedUnion('name', [
   z.object({ name: z.literal('insert-image'), sheetId: id, ...position, data: id, contentType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml']), alt: z.string().optional() }).strict(),
   z.object({ name:z.literal('align-drawing'), ...target, range:id, action:z.enum(['left','center','right','top','middle','bottom']) }).strict(),
   z.object({ name: z.literal('style-drawing'), ...target, fill: z.string().optional(), stroke: z.string().optional(), strokeWidth: z.number().finite().nonnegative().optional() }).strict(),
-  z.object({ name: z.literal('move-drawing'), ...target, ...position }).strict(),
+  /** `from` is the exact cell to pin the object to, for a host whose columns are drawn at other widths than `columnGeometry()`. */
+  z.object({ name: z.literal('move-drawing'), ...target, ...position, from: marker.optional() }).strict(),
   z.object({ name: z.literal('delete-drawing'), ...target }).strict(),
   z.object({ name: z.literal('duplicate-drawing'), ...target }).strict(),
   z.object({ name: z.literal('order-drawing'), ...target, action: z.enum(['front', 'forward', 'backward', 'back']) }).strict(),
@@ -79,7 +81,7 @@ export function applySpreadsheetDrawingCommand(artifact: SpreadsheetArtifact, in
     const bounds=spreadsheetDrawingBounds(anchor,rows,columns);
     const left=columns.start(range.start.column),top=rows.start(range.start.row),right=columns.start(range.end.column)+columns.size(range.end.column),bottom=rows.start(range.end.row)+rows.size(range.end.row);
     const patch=command.action==='left'?{x:left}:command.action==='center'?{x:(left+right-bounds.width)/2}:command.action==='right'?{x:right-bounds.width}:command.action==='top'?{y:top}:command.action==='middle'?{y:(top+bottom-bounds.height)/2}:{y:bottom-bounds.height};
-    return applySpreadsheetDrawingCommand(artifact,{name:'move-drawing',sheetId:command.sheetId,objectId:command.objectId,...bounds,...patch});
+    return applySpreadsheetDrawingCommand(artifact,{name:'move-drawing',sheetId:command.sheetId,objectId:command.objectId,...bounds,...patch,from:spreadsheetDrawingMarker({...bounds,...patch},rows,columns)});
   }
   const workbook = artifact.workbook;
   const ns = OOXML_NAMESPACES[workbook.conformance];
@@ -106,10 +108,19 @@ export function applySpreadsheetDrawingCommand(artifact: SpreadsheetArtifact, in
   const scan = (e: LosslessXmlElement) => { if (e.localName === 'cNvPr') allIds.push(Number(e.attributes.find(a => a.localName === 'id')?.value ?? 0)); children(e).forEach(scan); };
   scan(document.root);
   let nextId = Math.max(0, ...allIds) + 1;
-  const anchorMarkup = (bounds: { x: number; y: number; width: number; height: number }, content: string, original?: LosslessXmlElement) => {
+  type AnchorPlace = { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly from?: SpreadsheetDrawingMarker | undefined };
+  // Objects are pinned to a cell, as Excel pins them, so they stay beside it whatever width a
+  // font gives the columns. One already pinned to the sheet stays so until it is given a cell.
+  const anchorMarkup = (place: AnchorPlace, content: string, original?: LosslessXmlElement, anchor?: SpreadsheetDrawingAnchor) => {
     const attributes=original?.attributes.filter(a=>a.qualified!=='editAs'&&!['xmlns:xdr','xmlns:a','xmlns:r'].includes(a.qualified)).map(a=>`${a.qualified}="${escape(a.value)}"`).join(' ') ?? '';
     const clientData=original && children(original).find(e=>e.localName==='clientData');
-    return `<xdr:absoluteAnchor xmlns:xdr="${ns.spreadsheetDrawing}" xmlns:a="${ns.drawing}" xmlns:r="${rel}" ${attributes}><xdr:pos x="${emu(bounds.x)}" y="${emu(bounds.y)}"/><xdr:ext cx="${emu(bounds.width)}" cy="${emu(bounds.height)}"/>${content}${clientData?raw(clientData):'<xdr:clientData/>'}</xdr:absoluteAnchor>`;
+    const absolute = anchor?.kind === 'absolute' && !place.from;
+    const name = absolute ? 'xdr:absoluteAnchor' : 'xdr:oneCellAnchor';
+    const from = place.from ?? spreadsheetDrawingMarker(place, worksheet.rowGeometry(), worksheet.columnGeometry());
+    const position = absolute
+      ? `<xdr:pos x="${emu(place.x)}" y="${emu(place.y)}"/>`
+      : `<xdr:from><xdr:col>${from.column}</xdr:col><xdr:colOff>${from.columnOffsetEmu}</xdr:colOff><xdr:row>${from.row}</xdr:row><xdr:rowOff>${from.rowOffsetEmu}</xdr:rowOff></xdr:from>`;
+    return `<${name} xmlns:xdr="${ns.spreadsheetDrawing}" xmlns:a="${ns.drawing}" xmlns:r="${rel}" ${attributes}>${position}<xdr:ext cx="${emu(place.width)}" cy="${emu(place.height)}"/>${content}${clientData?raw(clientData):'<xdr:clientData/>'}</${name}>`;
   };
   // The equation shape whose Office Math fallback must follow this edit.
   let equationShape: number | undefined;
@@ -170,12 +181,12 @@ export function applySpreadsheetDrawingCommand(artifact: SpreadsheetArtifact, in
     if (command.name === 'edit-equation') {
       if (!shape) throw new Error('Select an equation to edit it.');
       const edited = editedEquationShape(document, shape, command.equation);
-      if (anchor.kind !== 'absolute' || command.width === undefined || command.height === undefined) editor.replaceElementMarkup(shape, edited);
+      if (anchor.kind === 'two-cell' || command.width === undefined || command.height === undefined) editor.replaceElementMarkup(shape, edited);
       else {
         // Resizing rewrites the anchor, so the edited shape goes in with the anchor's other content.
         const markup = anchorContent(element).map(e => e === shape ? edited : e.span.start <= shape.span.start && e.span.end >= shape.span.end ? raw(e).replace(raw(shape), edited) : raw(e)).join('');
         const bounds = spreadsheetDrawingBounds(anchor, worksheet.rowGeometry(), worksheet.columnGeometry());
-        editor.replaceElementMarkup(element, anchorMarkup({ ...bounds, width: command.width, height: command.height }, markup, element));
+        editor.replaceElementMarkup(element, anchorMarkup({ ...bounds, width: command.width, height: command.height, from: anchor.kind === 'one-cell' ? anchor.from : undefined }, markup, element, anchor));
       }
     } else if(command.name === 'style-drawing') {
       const object = drawingContent(element).find(e=>e.localName==='sp'||e.localName==='cxnSp');
@@ -237,8 +248,8 @@ export function applySpreadsheetDrawingCommand(artifact: SpreadsheetArtifact, in
         const cloneDocument = parseLosslessXml(cloneEditor.commit().bytes);
         const cloneElement = cloneDocument.element(element.id)!;
         const clone = anchorContent(cloneElement).map(e=>cloneDocument.source.slice(e.span.start,e.span.end)).join('');
-        insertAfter(element, anchorMarkup({ ...bounds, x: bounds.x + 16, y: bounds.y + 16 }, clone, element));
-      } else editor.replaceElementMarkup(element, anchorMarkup(bounds, content, element));
+        insertAfter(element, anchorMarkup({ ...bounds, x: bounds.x + 16, y: bounds.y + 16 }, clone, element, anchor));
+      } else editor.replaceElementMarkup(element, anchorMarkup(bounds, content, element, anchor));
     }
   }
   let bytes = editor.commit().bytes;
