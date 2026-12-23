@@ -11,6 +11,7 @@ import { latexParagraphBoundary } from '../latex-prose';
 import { latexRomanNumber } from '../latex-number-format';
 import { isLatexLetter, latexLetterPart, latexLetterPreamble, readLatexLetterSetting } from '../latex-letter';
 import { isLatexHeading } from '../latex-spec';
+import { isLatexTitle } from '../latex-title';
 import { parseLatexFragment, readLatexInlineField } from '../latex';
 import { texPoint } from '../latex-size-table';
 import { latexFillShares, latexVerticalSpace, type LatexFill } from '../latex-vertical-space';
@@ -25,6 +26,7 @@ import { classRules, sections, type ClassRules, type ListSpacing } from './class
 import { createColumn, never, rigid, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
 import { setLetter } from './letter';
+import { setTitle } from './title';
 import { setDisplay, type SetDisplay } from './display';
 import type { Maths } from './maths';
 import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
@@ -63,6 +65,8 @@ export type Sheet = {
   /** Positions of the commands, and what they print. Heights count from the top of the notes. */
   footnotes: SetBlock[];
   notesHeight: number;
+  /** The title as a page of two columns prints it, across both of them. */
+  across?: { blocks: SetBlock[]; height: number };
 };
 
 export type DocumentContext = {
@@ -310,6 +314,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     ...extra,
   });
 
+  /** Whether the caret is in a block with nothing in it. */
+  const writingIn = (node: Node, position: number) => context.writing !== undefined && context.writing >= position && context.writing <= position + node.nodeSize;
+
   /** An empty paragraph closes up, unless it is the `only` place to write in its block. */
   function paragraph(node: Node, position: number, given: State, joined: boolean, only: boolean) {
     const start = position + 1;
@@ -317,9 +324,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
     if (own) state = declared({ ...given, align: own, indent: 0 }, String(node.attrs.open), true);
     if (!only && !prints(node, context.prefix) && !runIn && !label) {
-      const { writing } = context;
-      const caret = writing !== undefined && writing >= position && writing <= position + node.nodeSize;
-      if (!caret) {
+      if (!writingIn(node, position)) {
         sheet.blocks.push({ node, position, start, lines: [], baselines: [], marks: [], top: column.bottom, bottom: column.bottom, x: state.left, width: 0 });
         return;
       }
@@ -621,11 +626,12 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       add(block) {
         sheet.blocks.push({
           ...block, x: Math.min(...block.lines.map(({ x }) => x)), width: Math.max(...block.lines.map(({ width }) => width)), opening: column.open(),
+          penalties: { club: never, line: never },
         });
       },
       visit: (take) => visit(node, position + 1, state, take),
       notes: footnotes,
-      writing: (part, at) => context.writing !== undefined && context.writing >= at && context.writing <= at + part.nodeSize,
+      writing: writingIn,
       look: { font: fonts(type), rise: 0 },
       measure,
       leading: leadingOf(state),
@@ -634,8 +640,44 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     closed = true;
   }
 
+  /** A title, on a sheet of its own where the class gives it a page. */
+  function title(node: Node, position: number, state: State) {
+    if (rules.titlePage) turn(state);
+    else settle(state);
+    const { size: titleSize, leading: titleLeading } = rules.size('LARGE');
+    const { size, leading } = rules.size('large');
+    const { top, partial, flex } = rules.list(0, undefined, state.paragraphGap, em(state));
+    const set = (column: Column, blocks: SetBlock[], width: number, screen: boolean) => setTitle(node, position, {
+      column,
+      lines: (part, start, size) => lines(part, start, { left: 0, width, indent: 0, align: 'center' }, { ...face(state), size }),
+      height: (size) => fonts({ ...face(state), size }).measure('x').height,
+      add: (block) => blocks.push({
+        ...block, x: block.lines.length ? Math.min(...block.lines.map(({ x }) => x)) : 0, width: Math.max(0, ...block.lines.map(({ width }) => width)),
+        opening: block.lines.length ? column.open() : undefined, penalties: { club: never, line: never },
+      }),
+      notes: (part, start) => screen && footnotes(part, start),
+      writing: (part, at) => screen && writingIn(part, at),
+      fill: (weight) => screen && fill({ order: 1, weight }),
+      sizes: { title: { size: titleSize, leading: titleLeading * state.stretch }, byline: { size, leading: leading * state.stretch }, leading: leadingOf(state) },
+      page: rules.titlePage,
+      em: em(state),
+      around: { gap: top + partial + state.paragraphGap, flex: flex.top },
+    });
+    if (layout.columns === 2) {
+      const blocks: SetBlock[] = [];
+      const column = createColumn(rules.titlePage ? topSkip : 0);
+      set(column, blocks, layout.width - layout.left - layout.right, false);
+      if (!rules.titlePage) column.anchor();
+      sheet.across = { blocks, height: column.bottom };
+    }
+    set(column, sheet.blocks, measure, true);
+    afterHeading = false;
+    closed = rules.titlePage;
+  }
+
   function container(node: Node, position: number, state: State, joined: boolean) {
     if (isLatexLetter(node)) return letter(node, position, state);
+    if (isLatexTitle(node)) return title(node, position, state);
     const name = latexEnvironmentName(String(node.attrs.open ?? '').trim());
     const region = regions.get(position);
     if (region) {

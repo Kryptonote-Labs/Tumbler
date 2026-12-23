@@ -71,8 +71,8 @@ export const latexNodes = {
     toDOM: (node) => ['h' + node.attrs.level, { 'data-latex-heading': '' }, 0],
   },
   // Text whose source is the argument of a preamble command. It is written there, not in the body.
+  // Only a container holds one, so no list or quotation can form around it.
   latex_field: {
-    group: 'block',
     content: 'inline*',
     defining: true,
     attrs: { command: { validate: 'string' } },
@@ -97,14 +97,15 @@ export const latexNodes = {
   },
   latex_container: {
     group: 'block',
-    content: 'block+',
+    content: '(block | latex_field)+',
     defining: true,
-    attrs: latexBlockAttrs,
+    // Without a default, no edit can invent a container to hold a field it has moved.
+    attrs: { ...latexBlockAttrs, open: { validate: 'string|null' } },
     toDOM: (node) => ['div', {
       class: 'latex-container',
       'data-latex-container': /^\\begin\s*\{([^}]+)\}/.exec(node.attrs.open ?? '')?.[1] ?? '',
     }, 0],
-    parseDOM: [{ tag: 'div[data-latex-container]' }],
+    parseDOM: [{ tag: 'div[data-latex-container]', attrs: { open: null } }],
   },
   latex_contents_line: {
     group: 'block',

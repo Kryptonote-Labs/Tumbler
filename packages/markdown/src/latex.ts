@@ -56,6 +56,8 @@ import { readLatexTheorems, latexBoxTitle, latexEnvironmentName } from './latex-
 import { isLatexLetter, latexLetterNamesRecipient, latexLetterCommandAt, latexLetterPart } from './latex-letter';
 import { isLatexField, latexFieldDefault, writeLatexFields } from './latex-fields';
 export { isLatexField, latexFields } from './latex-fields';
+import { createLatexTitle, isLatexTitle } from './latex-title';
+export { isLatexTitle, latexTitlePart, type LatexTitlePart } from './latex-title';
 export { latexColourDefinition } from './latex-colour';
 export { isLatexLetter, latexLetterPart, type LatexLetterPart } from './latex-letter';
 import { usesLatexPackage } from './latex-preamble';
@@ -1076,7 +1078,33 @@ function parseDocument(
       nodes,
     );
   }
-  return schema.topNodeType.create({ format: 'latex', prefix, suffix }, context.letter ? withLetterFields(nodes, prefix, context) : nodes);
+  return schema.topNodeType.create({ format: 'latex', prefix, suffix }, context.letter ? withLetterFields(nodes, prefix, context) : withTitleFields(nodes, prefix, context));
+}
+
+/** Read words the preamble holds as a line of text, when they can be written back unchanged. */
+function field(command: string, source: string, context: SourceContext) {
+  const node = schema.nodes.latex_field!.create({ command }, inline(source, context));
+  return !/\n\s*\n/.test(source) && inlineSource(node) === source ? node : undefined;
+}
+
+/** Show the words the preamble holds for a title where `\maketitle` prints them. */
+function withTitleFields(nodes: Node[], prefix: string, context: SourceContext) {
+  const index = nodes.findIndex((node) => node.type.name === 'latex_raw' && node.attrs.source === '\\maketitle');
+  const title = index < 0 ? undefined : createLatexTitle(
+    { prefix, effectivePrefix: context.prefix, before: nodes[index]!.attrs.before, above: nodes.slice(0, index) },
+    (command, source) => field(command, source, context),
+  );
+  return title ? nodes.with(index, title) : nodes;
+}
+
+/** A title for a document to print at `position`, as text wherever its class allows. */
+export function latexTitleBlock(document: Node, position: number, before: string | null = null) {
+  const prefix = latexAuthoredPrefix(document);
+  const context = sourceContext(latexEffectivePrefix(document.type.create({ ...document.attrs, prefix }, document.content)));
+  return createLatexTitle(
+    { prefix, effectivePrefix: context.prefix, before, above: document.children.slice(0, document.resolve(position).index(0)) },
+    (command, source) => field(command, source, context),
+  ) ?? schema.nodes.latex_raw!.create({ before, source: '\\maketitle' });
 }
 
 /** Show the words the preamble holds for a letter where its first page prints them. */
@@ -1085,16 +1113,15 @@ function withLetterFields(nodes: Node[], prefix: string, context: SourceContext)
   const letter = nodes[index];
   if (!letter || !prefix) return nodes;
   const read = (command: string) => latexPreambleCommand(prefix, command)?.source;
-  function field(command: string) {
+  function line(command: string) {
     const source = read(command) ?? latexFieldDefault(command);
     // A project's own files can have the last word.
     if ((latexPreambleCommand(context.prefix, command)?.source ?? latexFieldDefault(command)) !== source) return [];
-    const node = schema.nodes.latex_field!.create({ command }, inline(source, context));
-    return !/\n\s*\n/.test(source) && inlineSource(node) === source ? [node] : [];
+    return field(command, source, context) ?? [];
   }
   const closing = letter.children.findIndex((node) => latexLetterPart(node) === 'closing');
-  const body = letter.children.toSpliced(closing + 1, 0, ...(closing < 0 ? [] : field(!read('signature') && read('name') ? 'name' : 'signature')));
-  return nodes.with(index, letter.copy(Fragment.fromArray([...field('address'), ...field('date'), ...body])));
+  const body = letter.children.toSpliced(closing + 1, 0, ...(closing < 0 ? [] : [line(!read('signature') && read('name') ? 'name' : 'signature')].flat()));
+  return nodes.with(index, letter.copy(Fragment.fromArray([line('address'), line('date'), body].flat())));
 }
 
 /** Load literal included files as editable nodes in the same Notes document. */
@@ -2160,7 +2187,7 @@ export function latexSourceMap(document: Node) {
               (node.type.name === 'paragraph' && node.children.some(child =>
                 child.type.name === 'latex_inline' && /^\\bibliography\s*\{/.test(String(child.attrs.source))))) &&
               { bibliography: true as const }),
-            ...(node.type.name === 'latex_raw' && /^\\maketitle\b/.test(String(node.attrs.source)) && { title: true as const }),
+            ...((isLatexTitle(node) || (node.type.name === 'latex_raw' && /^\\maketitle\b/.test(String(node.attrs.source)))) && { title: true as const }),
             ...(paragraphs.length && { paragraphs }),
             ...(node.type.name === 'latex_container' && String(node.attrs.open).startsWith('\\iftoggle{') && { conditional: true as const }),
             ...(node.type.name === 'latex_container' && String(node.attrs.open).includes('{proof}') && { proof: true as const }),

@@ -5,7 +5,7 @@ import { LatexRangeSelection, latexRangeSelection, noteState } from '../src/edit
 import { parseLatex, serializeLatex } from '../src/latex';
 import { notePresenceKey } from '../src/presence';
 
-const titled = parseLatex(String.raw`\documentclass{article}
+const titled = parseLatex(String.raw`\documentclass{memoir}
 \title{Results}
 \begin{document}
 \maketitle

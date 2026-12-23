@@ -9,6 +9,7 @@ import { latexEmptyVersos } from '../latex-page-start';
 import { decodeLatexRunningText, latexPageFurniture } from '../latex-page-style';
 import { latexPageMarks } from '../latex-running-marks';
 import { texPoint } from '../latex-size-table';
+import { isLatexTitle } from '../latex-title';
 import { classRules } from './class-rules';
 import type { Mark, SetBlock, Sheet } from './document';
 import type { Fonts } from './fonts';
@@ -82,7 +83,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
         if (effect.kind === 'break') {
           pending = stronger(pending, effect.boundary);
           explicit = true;
-        } else if (effect.kind === 'content' && (position >= block.position || latexComposedPageNode(document.nodeAt(position)))) {
+        } else if (effect.kind === 'content' && (position >= block.position || latexComposedPageNode(document.nodeAt(position)) || isLatexTitle(document.nodeAt(position)))) {
           pending = stronger(pending, effect.before);
           const boundary = stronger(after?.boundary, effect.after);
           const end = position + (document.nodeAt(position)?.nodeSize ?? 0);
@@ -145,7 +146,7 @@ export function printPages(
   const starts: number[] = [];
   const blanks = new Set<number>();
   /** Both columns start below a title set across them. */
-  const title = columns === 2 && items[0]?.row.block.object && isMakeTitle(items[0].row.block.node) ? items[0] : undefined;
+  const title = columns === 2 ? titleAcross() : undefined;
   /** A title page leaves a third of its empty space above what it holds. */
   const sink = ({ row: { block: { node } } }: Item, room: number) => {
     if (!rules.titlePage) return 0;
@@ -155,7 +156,25 @@ export function printPages(
     const { top, partial } = rules.list(0, undefined, layout.paragraphSpacing, rules.quad);
     return Math.max(0, (room + layout.leading + 2 * (top + partial)) / 3);
   };
-  const titleRoom = title && items[1] ? items[1].row.top - title.row.top : 0;
+  const titleRoom = title?.room ?? 0;
+
+  /** The title that opens a document, how many items it takes from the text, and the room it needs. */
+  function titleAcross() {
+    const [first] = items;
+    if (!first) return;
+    const { across } = sheets[0]!;
+    if (across && isLatexTitle(document.resolve(first.row.block.position).parent)) {
+      const end = document.resolve(first.row.block.position).after();
+      const down = layout.top + (rules.titlePage ? Math.max(0, body - across.height) / 3 : 0);
+      return { count: items.filter(({ row }) => row.block.position < end).length, room: across.height, rows: rowsOf(across.blocks, down) };
+    }
+    const { row } = first;
+    if (!row.block.object || !isMakeTitle(row.block.node)) return;
+    // It was set in one column, and stands in the middle of the page.
+    const at = moved(row, layout.top - row.top + sink(first, body - (row.bottom - row.top)));
+    const left = (layout.width - layout.left - layout.right - latexColumnWidth(layout)) / 2;
+    return { count: 1, room: items[1] ? items[1].row.top - row.top : 0, rows: [{ ...at, block: { ...at.block, x: at.block.x + left } }] };
+  }
 
   /** Fill one column from an item on, and return the item the next one starts with. */
   function fill(from: number): number {
@@ -188,7 +207,7 @@ export function printPages(
       const item = items[index]!;
       const { row, origin, boundary, reach } = item;
       const { float, node, position } = row.block;
-      if (item === title && slot === 0) continue;
+      if (title && slot === 0 && index < title.count) continue;
       if (floating.has(position)) {
         lift(item);
         continue;
@@ -296,13 +315,7 @@ export function printPages(
     if (!row || !column) continue;
     column.rows.push(moved(row, layout.top + (title && slot < columns ? titleRoom : 0) + offset + height - row.bottom));
   }
-  if (title) {
-    // It was set in one column, and stands in the middle of the page.
-    const { top, bottom } = title.row;
-    const row = moved(title.row, layout.top - top + sink(title, body - (bottom - top)));
-    const across = (layout.width - layout.left - layout.right - latexColumnWidth(layout)) / 2;
-    filled[0]!.rows.unshift({ ...row, block: { ...row.block, x: row.block.x + across } });
-  }
+  if (title) filled[0]!.rows.unshift(...title.rows);
 
   const folios = latexPageNumbers(flow, starts, undefined, latexEmptyVersos(prefix) ? blanks : undefined);
   const furniture = latexPageFurniture(prefix);

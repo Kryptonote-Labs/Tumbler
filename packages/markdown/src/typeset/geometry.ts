@@ -1,3 +1,4 @@
+import { isLatexField } from '../latex-fields';
 import type { LatexPageLayout } from '../latex-layout';
 import { noteGap, type Mark, type SetBlock, type Sheet } from './document';
 import type { Cell, Line } from './inline';
@@ -172,7 +173,9 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     /** One line or object up or down, keeping to a column. */
     vertical(position: number, after: boolean, step: -1 | 1, x: number) {
       let index = rowAt(position, after) + step;
-      while (reach[index] && !reach[index]!.line && !reach[index]!.block.object) index += step;
+      // Nothing shows where a title has no date, and the caret still stops there to write one.
+      const stops = ({ line, block }: Row) => line || block.object || isLatexField(block.node);
+      while (reach[index] && !stops(reach[index]!)) index += step;
       const row = reach[index];
       return row && { ...across(row, x - left), object: !!row.block.object };
     },

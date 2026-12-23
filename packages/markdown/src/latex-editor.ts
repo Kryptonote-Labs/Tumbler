@@ -44,8 +44,11 @@ import {
   serializeLatex,
 } from './latex';
 import { latexNumberingPlugin } from './latex-numbering-view';
+import { isLatexField } from './latex-fields';
 import { latexLetterPart } from './latex-letter';
 import { letterEdge, letterEnter } from './latex-letter-keys';
+import { keepLatexFields } from './latex-field-upkeep';
+import { titleEdge, titleEnter } from './latex-title-keys';
 import { pageEdge } from './latex-composed-keys';
 import { latexObjectSelection } from './latex-selection';
 export { latexHeldReferences, latexNumberSpec, type LatexNumberSpec } from './latex-numbering-view';
@@ -84,7 +87,7 @@ export function latexHeading(level: number, command?: 'part' | 'chapter'): Comma
     const tr = state.tr;
     state.doc.nodesBetween(from, to, (node, position) => {
       if (!node.isTextblock) return;
-      if (latexLetterPart(node)) return false;
+      if (latexLetterPart(node) || isLatexField(node)) return false;
       setLatexHeadingLevel(tr, position, level, command);
       return false;
     });
@@ -454,9 +457,9 @@ export function latexState(
         'Mod-Shift-j': setLatexAlignment('justify'),
         'Mod-m': insertLatexMath(false),
         'Shift-Mod-m': insertLatexMath(true),
-        Backspace: chainCommands(undoInputRule, letterEdge(true), pageEdge(true), joinSourceParagraphs(true)),
-        Delete: chainCommands(letterEdge(false), pageEdge(false), joinSourceParagraphs(false)),
-        Enter: chainCommands(letterEnter, continueParagraph),
+        Backspace: chainCommands(undoInputRule, titleEdge(true), letterEdge(true), pageEdge(true), joinSourceParagraphs(true)),
+        Delete: chainCommands(titleEdge(false), letterEdge(false), pageEdge(false), joinSourceParagraphs(false)),
+        Enter: chainCommands(titleEnter, letterEnter, continueParagraph),
         Tab: sinkListItem(schema.nodes.list_item!),
         'Shift-Tab': liftListItem(schema.nodes.list_item!),
         ...Object.fromEntries(
@@ -493,6 +496,7 @@ export function latexState(
             for (const item of transactions) mapping.appendMapping(item.mapping);
             mapping.appendMapping(transaction.mapping);
             separateLatexParagraphs(transaction, previous.doc, mapping);
+            keepLatexFields(transaction, previous.doc);
           }
           syncLatexIncludes(transaction, previous.doc);
           retainDetachedLatexFiles(transaction, previous.doc);
