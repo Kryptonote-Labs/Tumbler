@@ -88,3 +88,12 @@ test('a table saved as an object becomes text when its document opens', () => {
     schema.nodes.latex_raw!.create({ before: '\n\n', source: plain })).doc;
   expect(isLatexTable(block(materializeLatexStructures(old).doc))).toBe(true);
 });
+
+test('a long table keeps its cells and caption as text when its source changes', () => {
+  const document = parseLatex(article(longTable));
+  const position = document.firstChild!.nodeSize;
+  const next = longTable.replace('\nb \\\\', '\nb \\\\\nc \\\\');
+  const { doc } = updateLatexNodeSource(new Transform(document), position, next);
+  expect(words(latexTextTable(block(doc))!.table)).toEqual([['H'], ['a'], ['b'], ['c']]);
+  expect(serializeLatex(doc)).toBe(article(next));
+});

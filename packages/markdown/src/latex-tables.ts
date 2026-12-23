@@ -444,11 +444,15 @@ function resizeRowSpans(rows: readonly Row[], at: number, change: -1 | 1) {
         index + Number(count) > at ? command + (Number(count) + change) : written);
 }
 
+const ruled = ({ rules }: Row) => /\\hline\b/.test(rules);
+
 /** Add an empty row before or after `row`, counted as the table shows them. */
 export function insertLatexTableRow(source: string, row: number, after: boolean) {
   const table = readLatexTabular(source);
   if (!table?.resizable) return source;
   const shown = shownRows(table);
+  // The first rule can belong to the heading alone, so it takes a second one to show a lined table.
+  const lined = shown.length > 2 && shown.slice(1).every((entry) => ruled(entry) || entry.skipped);
   const at = Math.min(shown.length, row + (after ? 1 : 0));
   resizeRowSpans(shown, at, 1);
   const template = shown[Math.min(row, shown.length - 1)];
@@ -462,6 +466,9 @@ export function insertLatexTableRow(source: string, row: number, after: boolean)
   if (following && (at === 0 || (at === 1 && after)) && following.rules.trim()) {
     [inserted.rules, following.rules] = [following.rules, inserted.rules];
   }
+  if (lined)
+    for (const entry of [at > 0 && inserted, following])
+      if (entry && !ruled(entry)) entry.rules = '\n\\hline' + (entry.rules || '\n');
   if (following?.skipped) [inserted.skipped, following.skipped] = [following.skipped, ''];
   table.rows.splice(following ? table.rows.indexOf(following) : table.rows.length, 0, inserted);
   return writeLatexTabular(source, table);
@@ -549,13 +556,44 @@ export function growLatexTable(source: string, rows: number, columns: number) {
   return writeLatexTabular(next, table);
 }
 
+/** A column of the document's own kind, such as `L{…}`, is as wide as its argument says too. */
+const paragraphWidth = /^((?:[@!<>]\{[^}]*\}|[|\s])*[pmbA-Z]\{\s*)(\d*\.?\d+)(\s*\\(?:text|line|column)width\s*\})/;
+
+/** Narrow columns set as parts of the text's width, so that one more of them still fits. */
+function shareWidth(columns: string[], added: number) {
+  const parts = columns.map((column) => Number(paragraphWidth.exec(column)?.[2]));
+  const total = parts.reduce((sum, part) => sum + part, 0);
+  const before = total - parts[added]!;
+  // A sum over a column of another kind is not a number, which leaves the widths alone.
+  // The usual gap beside each column takes about this much of the text's width.
+  if (!(total + parts.length * 0.035 > 1)) return;
+  for (const [index, part] of parts.entries())
+    columns[index] = columns[index]!.replace(paragraphWidth, (_, open: string, _width, close: string) =>
+      open + Number(((part * before) / total).toFixed(3)) + close);
+}
+
 /** Add an empty column before or after `column`, aligned like the column beside it. */
 export function insertLatexTableColumn(source: string, column: number, after: boolean) {
   const table = readLatexTabular(source);
   if (!table?.resizable || !table.spec.columns[column]) return source;
   const at = column + (after ? 1 : 0);
   const like = table.spec.columns[column]!.replace(/[|]+/g, '').replace(/^[@!<>]\{[^}]*\}/, '');
-  table.spec.columns.splice(at, 0, /^[lcr]/.test(like) ? like[0]! : like);
+  const { columns } = table.spec;
+  const first = columns[0]!;
+  const last = columns.length - 1;
+  let written = /^[lcr]/.test(like) ? like[0]! : like;
+  // Lines between all the columns go on around the new one.
+  if (columns.every((spec, index) => index === last ? last > 0 || /\|\s*$/.test(spec) : /\|\s*$/.test(spec))) {
+    if (at <= last || /\|\s*$/.test(columns[last]!)) written += '|';
+    else columns[last] += '|';
+    const edge = at === 0 ? /^[|\s]+/.exec(first)?.[0] : undefined;
+    if (edge) {
+      written = edge + written;
+      columns[0] = first.slice(edge.length);
+    }
+  }
+  columns.splice(at, 0, written);
+  shareWidth(columns, at);
   for (const { cells } of table.rows) {
     const found = cellAt(cells, at);
     // A cell on both sides of the new column stretches over it.
