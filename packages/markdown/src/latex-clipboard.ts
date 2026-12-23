@@ -8,7 +8,9 @@ import {
   type Schema,
   type TagParseRule,
 } from 'prosemirror-model';
+import { NodeSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import type { EditorProps, EditorView } from 'prosemirror-view';
+import { isLatexFloat } from './latex-float';
 import { pasteLatexQuotes, quotedLatexSlice } from './latex-paste-quotes';
 import { pasteInLatexTable, pasteLatexTables } from './latex-table-paste';
 import { latexLetterPart } from './latex-letter';
@@ -103,6 +105,18 @@ function pasteLatexIncludes(slice: Slice, view: EditorView) {
   return new Slice(content, Math.min(slice.openStart, max.openStart), Math.min(slice.openEnd, max.openEnd));
 }
 
+/** Paste content that ends in a figure or table and select that, so typing goes on below it. */
+function pasteEndingInFloat(state: EditorState, slice: Slice): Transaction | undefined {
+  if (!isLatexFloat(slice.content.lastChild)) return;
+  const tr = state.tr.replaceSelection(slice);
+  let float: number | undefined;
+  tr.mapping.maps.at(-1)?.forEach((_from, _to, start, end) => tr.doc.nodesBetween(start, end, (node, position) => {
+    if (isLatexFloat(node) && position + node.nodeSize <= end) float = position;
+    return !node.isTextblock;
+  }));
+  return float === undefined ? tr : tr.setSelection(NodeSelection.create(tr.doc, float));
+}
+
 export function latexClipboard(schema: Schema, parseText: (text: string) => Fragment) {
   const literalPastes = new WeakSet<Node>();
   const base = DOMSerializer.fromSchema(schema);
@@ -194,9 +208,10 @@ export function latexClipboard(schema: Schema, parseText: (text: string) => Frag
     // Paste as plain text explicitly requests literal input.
     handlePaste: (view, event, slice) => {
       const text = event.clipboardData?.getData('text/plain') ?? '';
-      const cells = pasteInLatexTable(view.state, quotedLatexSlice(slice, literalPastes), text);
-      if (!cells) return pasteLatexQuotes(view, slice, literalPastes);
-      view.dispatch(cells.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
+      const quoted = quotedLatexSlice(slice, literalPastes);
+      const pasted = pasteInLatexTable(view.state, quoted, text) ?? pasteEndingInFloat(view.state, quoted);
+      if (!pasted) return pasteLatexQuotes(view, slice, literalPastes);
+      view.dispatch(pasted.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
       return true;
     },
     transformPasted: (slice, view) => pasteLatexTables(pasteLatexIncludes(slice, view), parseText),
