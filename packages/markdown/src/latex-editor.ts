@@ -44,8 +44,10 @@ import {
   serializeLatex,
 } from './latex';
 import { latexNumberingPlugin } from './latex-numbering-view';
+import { latexLetterPart } from './latex-letter';
+import { letterEdge, letterEnter } from './latex-letter-keys';
 import { latexObjectSelection } from './latex-selection';
-export { latexHeldReferences, latexLetterPartSpec, latexNumberSpec, type LatexNumberSpec } from './latex-numbering-view';
+export { latexHeldReferences, latexNumberSpec, type LatexNumberSpec } from './latex-numbering-view';
 import { notePresencePlugin } from './presence';
 import { noteProofreadingPlugin } from './proofreading';
 
@@ -81,6 +83,7 @@ export function latexHeading(level: number, command?: 'part' | 'chapter'): Comma
     const tr = state.tr;
     state.doc.nodesBetween(from, to, (node, position) => {
       if (!node.isTextblock) return;
+      if (latexLetterPart(node)) return false;
       setLatexHeadingLevel(tr, position, level, command);
       return false;
     });
@@ -450,9 +453,9 @@ export function latexState(
         'Mod-Shift-j': setLatexAlignment('justify'),
         'Mod-m': insertLatexMath(false),
         'Shift-Mod-m': insertLatexMath(true),
-        Backspace: chainCommands(undoInputRule, joinSourceParagraphs(true)),
-        Delete: joinSourceParagraphs(false),
-        Enter: continueParagraph,
+        Backspace: chainCommands(undoInputRule, letterEdge(true), joinSourceParagraphs(true)),
+        Delete: chainCommands(letterEdge(false), joinSourceParagraphs(false)),
+        Enter: chainCommands(letterEnter, continueParagraph),
         Tab: sinkListItem(schema.nodes.list_item!),
         'Shift-Tab': liftListItem(schema.nodes.list_item!),
         ...Object.fromEntries(

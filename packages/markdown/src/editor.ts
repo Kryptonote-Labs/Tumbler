@@ -6,7 +6,6 @@ export {
   insertLatexMath,
   latexHeading,
   latexHeldReferences,
-  latexLetterPartSpec,
   latexNumberSpec,
   type LatexNumberSpec,
 } from './latex-editor';

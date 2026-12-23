@@ -1,11 +1,8 @@
-import { latexBaseClass } from './latex-class';
 import { latexEffectivePrefix } from './latex-project';
 import type { Node } from 'prosemirror-model';
 import { Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { ReplaceStep } from 'prosemirror-transform';
 import { Decoration, DecorationSet } from 'prosemirror-view';
-import { readLatexClass } from './latex-flow';
-import { readLatexLetterParts, type LatexLetterPart } from './latex-letter';
 import { latexNumbering } from './latex-numbering';
 import { latexPrintedReference, readLatexReferenceNames } from './latex-cleveref';
 
@@ -58,11 +55,6 @@ function decorate(document: Node) {
     decorations.push(
       Decoration.node(position, position + document.nodeAt(position)!.nodeSize, {}, spec),
     );
-  if (latexBaseClass(readLatexClass(latexEffectivePrefix(document)).name) === 'letter')
-    for (const [position, part] of readLatexLetterParts(document)) {
-      const node = document.nodeAt(position);
-      if (node) decorations.push(Decoration.node(position, position + node.nodeSize, {}, { latexLetterPart: part }));
-    }
   if (numbers) {
     for (const [position, { title, kind, style }] of numbers.containers) {
       const node = document.nodeAt(position);
@@ -159,14 +151,6 @@ export function latexNumberSpec(decorations: readonly Decoration[]) {
       'latexFootnote' in spec || 'latexListing' in spec
     )
       return spec as LatexNumberSpec;
-  }
-}
-
-export function latexLetterPartSpec(decorations: readonly Decoration[]): LatexLetterPart | undefined {
-  for (const decoration of decorations) {
-    const part: unknown = decoration.spec.latexLetterPart;
-    if (part && typeof part === 'object' && 'kind' in part)
-      return decoration.spec.latexLetterPart;
   }
 }
 

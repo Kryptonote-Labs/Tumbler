@@ -70,6 +70,15 @@ export const latexNodes = {
     },
     toDOM: (node) => ['h' + node.attrs.level, { 'data-latex-heading': '' }, 0],
   },
+  // Text whose source is the argument of a preamble command. It is written there, not in the body.
+  latex_field: {
+    group: 'block',
+    content: 'inline*',
+    defining: true,
+    attrs: { command: { validate: 'string' } },
+    // Copied elsewhere, it is an ordinary paragraph.
+    toDOM: () => ['p', 0],
+  },
   latex_include: {
     group: 'block',
     content: 'block+',

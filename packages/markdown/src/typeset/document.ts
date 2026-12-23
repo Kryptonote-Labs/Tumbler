@@ -9,6 +9,7 @@ import { latexItemLabel, latexListOptions } from '../latex-list';
 import type { LatexNumbering } from '../latex-numbering';
 import { latexParagraphBoundary } from '../latex-prose';
 import { latexRomanNumber } from '../latex-number-format';
+import { isLatexLetter, latexLetterPart, latexLetterPreamble, readLatexLetterSetting } from '../latex-letter';
 import { isLatexHeading } from '../latex-spec';
 import { parseLatexFragment, readLatexInlineField } from '../latex';
 import { texPoint } from '../latex-size-table';
@@ -19,6 +20,7 @@ import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
 import { createColumn, never, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
+import { setLetter } from './letter';
 import { setDisplay, type SetDisplay } from './display';
 import type { Maths } from './maths';
 import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
@@ -80,6 +82,8 @@ export const createCache = () => ({
   paragraphs: new WeakMap<Node, CachedParagraph>(),
   /** Footnotes read from their commands. */
   notes: new WeakMap<Node, Node>(),
+  /** Words the page prints that stand nowhere in the document. */
+  printed: new Map<string, Node>(),
   /** The source of commands in notes that nothing can read. */
   unread: new WeakMap<Node, InlineLabel>(),
 });
@@ -127,6 +131,12 @@ const noteStrut = { 10: 6.65, 11: 7.7, 12: 8.4 } as const;
 /** Whether a paragraph puts anything on the page. */
 const prints = (node: Node, prefix: string) => node.children.some((child) => child.isText ? /\S/.test(child.text!) :
   child.type.name !== 'latex_inline' || !silent.test(resolveLatexConditionals(String(child.attrs.source), prefix).trim()));
+/** Whether a paragraph is all that stands between the greeting of a letter and its closing. */
+function opensLetter(parent: Node, node: Node) {
+  if (!isLatexLetter(parent)) return false;
+  const index = parent.children.indexOf(node);
+  return latexLetterPart(parent.children[index - 1]!) === 'opening' && latexLetterPart(parent.children[index + 1]!) === 'closing';
+}
 /** Commands that leave nothing on the page. */
 const silent = /^(?:\\label\s*\{[^{}]*\}|\\(?:set|addto)counter\s*\{[^{}]*\}\s*\{[^{}]*\}|%[^\n]*)?$/;
 
@@ -530,7 +540,47 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     sheet.blocks.push({ node, position, start: position + 1, lines: [], baselines: [], marks: [printed!], top: printed!.baseline - look.font.size, bottom: printed!.baseline, x: state.left, width, opening: column.open() });
   }
 
+  /** A letter starts a sheet, and so does what follows it. */
+  function letter(node: Node, position: number, state: State) {
+    turn(state);
+    const type = face(state);
+    const preamble = latexLetterPreamble(context.prefix);
+    const above = new Map(preamble);
+    document.nodesBetween(0, position, (block, at) => {
+      if (at < position) readLatexLetterSetting(block, above);
+      return block.type.name === 'latex_include';
+    });
+    setLetter(node, position, { preamble, above }, {
+      column: () => column,
+      lines: (part, start, width) => lines(part, start, { left: 0, width, indent: 0, align: 'left' }, type, undefined,
+        start > position ? undefined : (inner) => inNote(inner, position)),
+      printed(source) {
+        let set = cache.printed.get(source);
+        if (!set) {
+          const { schema } = node.type;
+          set = readLatexInlineField(document, source) ?? schema.nodes.paragraph!.create(null, schema.text(source));
+          cache.printed.set(source, set);
+        }
+        return set;
+      },
+      add(block) {
+        sheet.blocks.push({
+          ...block, x: Math.min(...block.lines.map(({ x }) => x)), width: Math.max(...block.lines.map(({ width }) => width)), opening: column.open(),
+        });
+      },
+      visit: (take) => visit(node, position + 1, state, take),
+      notes: footnotes,
+      writing: (part, at) => context.writing !== undefined && context.writing >= at && context.writing <= at + part.nodeSize,
+      look: { font: fonts(type), rise: 0 },
+      measure,
+      leading: leadingOf(state),
+      paragraphGap: state.paragraphGap,
+    });
+    closed = true;
+  }
+
   function container(node: Node, position: number, state: State, joined: boolean) {
+    if (isLatexLetter(node)) return letter(node, position, state);
     const name = latexEnvironmentName(String(node.attrs.open ?? '').trim());
     const region = regions.get(position);
     if (region) {
@@ -625,10 +675,15 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: short ? { ...extent, short } : extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) });
   }
 
-  function visit(parent: Node, from: number, outer: State) {
+  /** Set the blocks inside a node, other than those the caller takes. */
+  function visit(parent: Node, from: number, outer: State, take?: (node: Node, position: number) => boolean) {
     let previous: Node | undefined;
     parent.forEach((node, offset) => {
       const position = from + offset;
+      if (take?.(node, position)) {
+        previous = undefined;
+        return;
+      }
       const state = { ...outer, stretch: spacing.get(position) ?? initial };
       // Text straight above without a blank line keeps the paragraph going.
       const equation = previous?.type.name === 'latex_display_math';
@@ -642,7 +697,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       if (isLatexHeading(node)) return heading(node, position, state);
       switch (node.type.name) {
         case 'paragraph':
-          return paragraph(node, position, state, joined && equation, parent.childCount === 1);
+          return paragraph(node, position, state, joined && equation, parent.childCount === 1 || opensLetter(parent, node));
         case 'bullet_list':
         case 'ordered_list':
           return bulleted(node, position, state, joined);
@@ -655,6 +710,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           return visit(node, position + 1, state);
         case 'latex_raw': {
           const source = String(node.attrs.source).trim();
+          if (rules.letter && readLatexLetterSetting(node)) return;
           const boundary = latexBreakCommand(source);
           if (boundary) {
             closed = false;

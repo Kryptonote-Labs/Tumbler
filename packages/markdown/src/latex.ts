@@ -47,14 +47,16 @@ export { latexTitleAuthorClearance } from './latex-title-page-list';
 export type { LatexTitleItem, LatexTitleRun, LatexTitleStyle } from './latex-title-page';
 import { readLatexTitledEnvironments } from './latex-titled-environments';
 export { readLatexTitledEnvironments } from './latex-titled-environments';
-import { readLatexTitleSetter } from './latex-metadata';
+import { latexPreambleCommand, readLatexTitleSetter } from './latex-metadata';
 import { latexBreakCommand, readLatexBookMatter, readLatexClass, readLatexForcedPageBreak, readLatexPageDirective } from './latex-flow';
 import { readLatexLayoutChange } from './latex-geometry';
 import { latexColourDefinition, readLatexColours } from './latex-colour';
 import { readLatexTheorems, latexBoxTitle, latexEnvironmentName } from './latex-environments';
-import { latexLetterCommandAt } from './latex-letter';
+import { isLatexLetter, latexLetterNamesRecipient, latexLetterCommandAt, latexLetterPart } from './latex-letter';
+import { isLatexField, latexFieldDefault, writeLatexFields } from './latex-fields';
+export { isLatexField, latexFields } from './latex-fields';
 export { latexColourDefinition } from './latex-colour';
-export type { LatexLetterPart } from './latex-letter';
+export { isLatexLetter, latexLetterPart, type LatexLetterPart } from './latex-letter';
 import { usesLatexPackage } from './latex-preamble';
 export { withLatexPackage } from './latex-preamble';
 import { latexFormattingAlias, readLatexParagraphMacro, readLatexTextMacros } from './latex-macros';
@@ -649,6 +651,19 @@ function listItems(source: string, context: SourceContext, depth: number): { ite
   if (items.length) return { items, tail };
 }
 
+/** Give a letter with nothing written yet a line to write on, between its greeting and its closing. */
+function letterBody(nodes: Node[]) {
+  const opening = nodes.findIndex((node) => latexLetterPart(node) === 'opening');
+  const next = nodes[opening + 1];
+  if (opening < 0 || !next || latexLetterPart(next) !== 'closing') return nodes;
+  const gap = String(next.attrs.before ?? '');
+  const split = Math.max(0, gap.lastIndexOf('\n'));
+  return nodes.toSpliced(opening + 1, 1,
+    schema.nodes.paragraph!.create({ before: gap.slice(0, split) }),
+    next.type.create({ ...next.attrs, before: gap.slice(split) }, next.content),
+  );
+}
+
 function environmentBlock(source: string, position: number, before: string, context: SourceContext, depth: number) {
   if (source.slice(position, commandEnd(source, position)) !== '\\begin') return;
   const environment = environmentAt(source, position);
@@ -692,11 +707,12 @@ function environmentBlock(source: string, position: number, before: string, cont
     const recipient = groupAt(source, whitespaceEnd(source, from));
     if (recipient && recipient.end <= to) {
       const body = blocks(source.slice(recipient.end, to), { ...context, colours: new Map(context.colours) }, depth + 1);
-      if (!body.nodes.length) body.nodes.push(schema.nodes.paragraph!.create({ before: '' }));
+      const name = schema.nodes.paragraph!.create(
+        { before: source.slice(from, recipient.from - 1), open: '{', close: '}' },
+        inline(source.slice(recipient.from, recipient.to), context),
+      );
       return {
-        node: schema.nodes.latex_container!.create({
-          before, open: source.slice(position, recipient.end), close: body.tail + close,
-        }, body.nodes),
+        node: schema.nodes.latex_container!.create({ before, open, close: body.tail + close }, [name, ...letterBody(body.nodes)]),
         end,
       };
     }
@@ -963,7 +979,10 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     }
     const letterCommand = context.letter && latexLetterCommandAt(source, start);
     if (letterCommand) {
-      nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, letterCommand.end) }));
+      const { from, to, end } = letterCommand;
+      nodes.push(letterCommand.prints
+        ? schema.nodes.paragraph!.create({ before, open: source.slice(start, from), close: source.slice(to, end) }, inline(source.slice(from, to), context))
+        : schema.nodes.latex_raw!.create({ before, source: source.slice(start, end) }));
       position = letterCommand.end;
       continue;
     }
@@ -1046,7 +1065,25 @@ function parseDocument(
       nodes,
     );
   }
-  return schema.topNodeType.create({ format: 'latex', prefix, suffix }, nodes);
+  return schema.topNodeType.create({ format: 'latex', prefix, suffix }, context.letter ? withLetterFields(nodes, prefix, context) : nodes);
+}
+
+/** Show the words the preamble holds for a letter where its first page prints them. */
+function withLetterFields(nodes: Node[], prefix: string, context: SourceContext) {
+  const index = nodes.findIndex(isLatexLetter);
+  const letter = nodes[index];
+  if (!letter || !prefix) return nodes;
+  const read = (command: string) => latexPreambleCommand(prefix, command)?.source;
+  function field(command: string) {
+    const source = read(command) ?? latexFieldDefault(command);
+    // A project's own files can have the last word.
+    if ((latexPreambleCommand(context.prefix, command)?.source ?? latexFieldDefault(command)) !== source) return [];
+    const node = schema.nodes.latex_field!.create({ command }, inline(source, context));
+    return !/\n\s*\n/.test(source) && inlineSource(node) === source ? [node] : [];
+  }
+  const closing = letter.children.findIndex((node) => latexLetterPart(node) === 'closing');
+  const body = letter.children.toSpliced(closing + 1, 0, ...(closing < 0 ? [] : field(!read('signature') && read('name') ? 'name' : 'signature')));
+  return nodes.with(index, letter.copy(Fragment.fromArray([...field('address'), ...field('date'), ...body])));
 }
 
 /** Load literal included files as editable nodes in the same Notes document. */
@@ -1241,6 +1278,8 @@ const environments: Record<string, string> = {
 
 /** The source a container begins with, before its children. */
 function containerOpen(node: Node): string {
+  // A letter needs someone to go to, even after its first line is deleted.
+  if (isLatexLetter(node) && !latexLetterNamesRecipient(node)) return node.attrs.open + '{}';
   if (node.attrs.open != null) return node.attrs.open;
   if (node.type.name === 'list_item') return '\\item ';
   return '\\begin{' + (environments[node.type.name] ?? 'quote') + '}\n';
@@ -1251,9 +1290,13 @@ function containerClose(node: Node): string {
   if (node.type.name === 'list_item') return '';
   const ending: string = node.attrs.close ?? '\n\\end{' + (environments[node.type.name] ?? 'quote') + '}';
   // A comment ending the last block would hide the closing source on its line.
-  const endComment = node.lastChild && endsInComment(node.lastChild) && !/^\r?\n/.test(ending) ? '\n' : '';
+  const last = node.children.findLast(inBody);
+  const endComment = last && endsInComment(last) && !/^\r?\n/.test(ending) ? '\n' : '';
   return endComment + ending;
 }
+
+/** Whether a block's source stands where the block does. A field's is in the preamble. */
+const inBody = (node: Node) => !isLatexField(node);
 
 /** Container types whose source is their opening, children and closing source. */
 const wrappers = new Set(['bullet_list', 'ordered_list', 'latex_landscape', 'latex_container', 'blockquote', 'list_item']);
@@ -1275,6 +1318,9 @@ function blockSource(node: Node): string {
       break;
     case 'latex_raw':
       result = node.attrs.source;
+      break;
+    case 'latex_field':
+      result = '';
       break;
     case 'latex_display_math':
       result = mathSource(node);
@@ -1358,10 +1404,13 @@ function withBlankLine(before: string) {
  */
 function separatorSource(parent: Node, index: number, authored: string | null = parent.child(index).attrs.before) {
   const node = parent.child(index);
-  let before = authored ?? (index === 0 ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
+  if (!inBody(node)) return '';
+  let above = index - 1;
+  while (above >= 0 && !inBody(parent.child(above))) above--;
+  const previous = above < 0 ? undefined : parent.child(above);
+  let before = authored ?? (!previous ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
   // Replacing an image after a bare \par with prose must not form a new control word.
   if (before.endsWith('\\par') && /^[a-zA-Z@]/.test(blockSource(node))) before += ' ';
-  const previous = index ? parent.child(index - 1) : undefined;
   if (!previous || parent.type.name === 'latex_contents_line') return before;
   if (previous.type.name === 'paragraph' && previous.attrs.before == null && joinsParagraph(node))
     return withBlankLine(before);
@@ -1431,8 +1480,11 @@ function reopensApart({ parent, ancestors, index, repaired, context }: ReparseWi
   const separator = (at: number) =>
     separatorSource(parent, at, at === index ? before : repaired.get(at));
   const joined = (at: number) => !blankLine(separator(at + 1));
+  // What a letter begins with belongs to its opening.
+  const start = isLatexLetter(parent) ? parent.children.findIndex((child) => latexLetterPart(child) === 'recipient') + 1 : 0;
+  if (index < start) return true;
   let first = index;
-  while (first > 0 && index - first < 8 && joined(first - 1)) first--;
+  while (first > start && index - first < 8 && joined(first - 1)) first--;
   let last = index;
   while (last + 1 < parent.childCount && last - index < 8 && joined(last)) last++;
   let source = '';
@@ -1447,17 +1499,19 @@ function reopensApart({ parent, ancestors, index, repaired, context }: ReparseWi
     // The checked block's comment would otherwise hide the close, which other blocks follow.
     if (depth === wrapping.length - 1 && endsInComment(parent.child(last)) && !/^\r?\n/.test(close))
       close = '\n' + close;
-    source = containerOpen(container) + source + close;
+    source = containerOpen(container) + (isLatexLetter(container) && latexLetterNamesRecipient(container) ? '{}' : '') + source + close;
   }
   let parsed = Fragment.fromArray(blocks(source, context).nodes);
   for (const container of wrapping) {
     if (parsed.childCount !== 1 || parsed.firstChild!.type !== container.type) return false;
     parsed = parsed.firstChild!.content;
+    if (isLatexLetter(container)) parsed = Fragment.fromArray(parsed.content.slice(1));
   }
-  if (parsed.childCount !== last - first + 1) return false;
-  for (let at = first; at <= last; at++) {
-    const shown = parent.child(at).type.name;
-    const reopened = parsed.child(at - first).type.name;
+  const shownBlocks = parent.children.slice(first, last + 1).filter(inBody);
+  if (parsed.childCount !== shownBlocks.length) return false;
+  for (const [at, { type }] of shownBlocks.entries()) {
+    const shown = type.name;
+    const reopened = parsed.child(at).type.name;
     // Without the project's files, an include reparses as its raw command.
     if (reopened !== shown && !(shown === 'latex_include' && reopened === 'latex_raw')) return false;
   }
@@ -1530,9 +1584,14 @@ function childrenSource(parent: Node) {
 export function serializeLatex(document: Node) {
   const suffix: string = document.attrs.suffix;
   // A comment ending the last block would hide the document's closing source on its line.
-  const last = document.lastChild;
+  const last = document.children.findLast(inBody);
   const endComment = last && suffix && endsInComment(last) && !/^\r?\n/.test(suffix) ? '\n' : '';
-  return document.attrs.prefix + childrenSource(document) + endComment + suffix;
+  return latexAuthoredPrefix(document) + childrenSource(document) + endComment + suffix;
+}
+
+/** The preamble as it is saved. Words the page shows for it are newer than `attrs.prefix`. */
+export function latexAuthoredPrefix(document: Node) {
+  return writeLatexFields(document, inlineSource);
 }
 
 /** Replace included files with the blocks they contain, as if written in one file. */
@@ -1973,14 +2032,6 @@ export function replaceLatexSource(document: Node, source: string, file?: string
   return transform.replaceWith(start, stop, Fragment.fromArray(replacement));
 }
 
-const containerDefaults: Record<string, string> = {
-  bullet_list: '\\begin{itemize}\n',
-  ordered_list: '\\begin{enumerate}\n',
-  blockquote: '\\begin{quote}\n',
-  latex_landscape: '\\begin{landscape}\n',
-  list_item: '\\item ',
-};
-
 type SourceBlock = { position: number; node: Node; offset: number; end: number; depth: number };
 export type LatexSourcePoint = { file?: string | undefined; offset: number };
 
@@ -2006,13 +2057,14 @@ export function latexSourceMap(document: Node) {
           visit(node, at + 1, 0, depth + 1, path);
         }
       } else if (!node.isTextblock && !node.isAtom && node.childCount) {
-        const open = node.attrs.open ?? containerDefaults[node.type.name] ?? '';
+        const open = wrappers.has(node.type.name) ? containerOpen(node) : String(node.attrs.open ?? '');
         visit(node, at + 1, offset + open.length, depth + 1, file);
       }
       offset = end;
     });
   }
-  visit(document, 0, String(document.attrs.prefix).length, 0, entry);
+  const prefix = latexAuthoredPrefix(document);
+  visit(document, 0, prefix.length, 0, entry);
 
   function blockAt({ file = entry, offset }: LatexSourcePoint) {
     return files.get(file)?.findLast(block => offset >= block.offset && offset < block.end);
@@ -2101,6 +2153,10 @@ export function latexSourceMap(document: Node) {
         }
       }
       if (!match) return;
+      if (isLatexField(match.node)) {
+        const written = latexPreambleCommand(prefix, String(match.node.attrs.command));
+        match = { ...match, offset: written?.from ?? 0 };
+      }
       const offsets = match.node.isTextblock ? inlineOffsets(match) : [];
       return { file, offset: offsets[position - match.position - 1] ?? match.offset };
     },

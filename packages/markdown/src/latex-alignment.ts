@@ -1,3 +1,4 @@
+import { latexLetterPart } from './latex-letter';
 import type { Node } from 'prosemirror-model';
 import { latexEnvironmentName } from './latex-environments';
 import type { Command, EditorState } from 'prosemirror-state';
@@ -34,11 +35,11 @@ export function latexAlignedParagraph(source: string, start: number) {
 function visitParagraphs(state: EditorState, visit: (position: number, attrs: Record<string, unknown>) => void) {
   const { from, to, $from } = state.selection;
   if (state.selection.empty) {
-    if ($from.parent.type.name === 'paragraph') visit($from.before(), $from.parent.attrs);
+    if ($from.parent.type.name === 'paragraph' && !latexLetterPart($from.parent)) visit($from.before(), $from.parent.attrs);
     return;
   }
   state.doc.nodesBetween(from, to, (node, position) => {
-    if (node.type.name === 'paragraph') visit(position, node.attrs);
+    if (node.type.name === 'paragraph' && !latexLetterPart(node)) visit(position, node.attrs);
     return !node.isTextblock;
   });
 }
