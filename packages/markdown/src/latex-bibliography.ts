@@ -252,7 +252,7 @@ export function* latexCitationArguments(source: string) {
     skip: ({ name, end }) =>
       name === 'url' || name === 'href' ? latexUrlArgument(source, end)?.end : undefined,
   })) {
-    if (!/^(?:no)?cite[a-zA-Z]*$/.test(command.name)) continue;
+    if (!/^(?:nocite|[cC]ite)[a-zA-Z]*$/.test(command.name)) continue;
     let at = whitespaceEnd(source, command.end + Number(source[command.end] === '*'));
     for (let index = 0; index < 2; index++) {
       const note = groupAt(source, at, '[', ']');

@@ -1,4 +1,5 @@
 import { readLatexBibliography } from './latex-bibliography';
+import { readLatexCitationStyle, type LatexCitationStyle } from './latex-citation-style';
 import { readLatexTextMacros } from './latex-macros';
 import { readLatexPackages } from './latex-preamble';
 import { groupAt, whitespaceEnd } from './latex-syntax';
@@ -24,24 +25,23 @@ export type LatexReferenceList = {
 const lengthIn = (prefix: string, name: string) =>
   Array.from(prefix.matchAll(new RegExp(String.raw`^[^%\n]*\\setlength\s*(?:\{\s*\\${name}\s*\}|\\${name})\s*\{([^{}]*)\}`, 'gm'))).at(-1)?.[1]?.trim();
 
-/** Whether natbib prints authors and years, which leaves the list without labels. */
-export function latexAuthorYear(prefix: string, labels: readonly string[]) {
-  const natbib = readLatexPackages(prefix).find(({ name }) => name === 'natbib');
-  if (!natbib || !labels.length) return false;
-  const mode = natbib.options.findLast((option) => /^(?:numbers|super|authoryear)$/.test(option));
-  // It turns to numbers when the labels do not hold a year.
-  return mode !== 'numbers' && mode !== 'super' && labels.every((label) => /\([^()]*\)/.test(label));
+/** Split what natbib and apalike styles write in a label: `Authors(Year)All authors` or `Authors, Year`. */
+function namesAndDate(label: string) {
+  const natural = /^([^(]*)\(([^()]*)\)(.*)$/s.exec(label);
+  if (natural) return { authors: natural[1]!.trim(), date: natural[2]!.trim(), ...(natural[3]!.trim() && { allAuthors: natural[3]!.trim() }) };
+  const comma = /^(.*?), +([^,]+)$/s.exec(label);
+  if (comma) return { authors: comma[1]!.trim(), date: comma[2]!.trim() };
 }
 
 /** Commands every reader of the list knows. A definition the style adds for them is only a fallback. */
 const known = new Set(['url', 'href', 'urlprefix', 'bysame', 'em', 'emph']);
 
 /** Write out the short commands a style defines for its own labels and entries, such as natbib's `\natexlab`. */
-function expander(own: string, prefix: string, numbered: boolean) {
+function expander(own: string, prefix: string, style: LatexCitationStyle) {
   const authored = readLatexTextMacros(prefix);
   const macros = readLatexTextMacros('\\newcommand{\\etalchar}[1]{\\textsuperscript{#1}}\n' + own);
   // The letter after a year only tells sources apart where years are cited.
-  if (numbered && macros.has('natexlab')) macros.set('natexlab', { count: 1, replacement: '' });
+  if (style.kind === 'natbib') macros.set('natexlab', { count: 1, replacement: style.numbers ? '' : '#1' });
   if (macros.has('doi')) macros.set('doi', { count: 1, replacement: 'doi: #1' });
   for (const name of [...known, ...authored.keys()]) macros.delete(name);
   const names = Array.from(macros.keys()).join('|');
@@ -77,15 +77,35 @@ function expander(own: string, prefix: string, numbered: boolean) {
   };
 }
 
-/** Read a `thebibliography` environment, whether the writer or BibTeX wrote it, as the document prints it. */
-export function readLatexReferenceList(source: string, prefix: string): LatexReferenceList | undefined {
+/** The entries of a `thebibliography` environment with a style's own commands written out. */
+function readEntries(source: string, prefix: string, bibliographyStyle: string | undefined) {
   const start = source.search(/\\begin\s*\{thebibliography\}/);
   const list = start < 0 ? undefined : readLatexBibliography(source.slice(start).trimEnd());
   if (!list) return;
+  const style = readLatexCitationStyle(prefix, bibliographyStyle, list.entries.every(({ label }) => namesAndDate(label)));
+  const natbib = style.kind === 'natbib';
+  const authorYear = natbib && !style.numbers;
+  const expand = expander(source.slice(0, source.search(/\\bibitem(?![A-Za-z@])/)), prefix, style);
+  return { list, natbib, authorYear, expand };
+}
+
+/** What a citation can print of a source. */
+export type LatexBibliographyLabel = { key: string; number: number; label: string; authors?: string; date?: string; allAuthors?: string };
+
+export function readLatexBibliographyLabels(source: string, prefix: string, bibliographyStyle?: string): LatexBibliographyLabel[] {
+  const read = readEntries(source, prefix, bibliographyStyle);
+  return read?.list.entries.map(({ key, label }, index) => {
+    const printed = read.expand(label);
+    return { key, number: index + 1, label: printed, ...namesAndDate(printed) };
+  }) ?? [];
+}
+
+/** Read a `thebibliography` environment, whether the writer or BibTeX wrote it, as the document prints it. */
+export function readLatexReferenceList(source: string, prefix: string, bibliographyStyle?: string): LatexReferenceList | undefined {
+  const read = readEntries(source, prefix, bibliographyStyle);
+  if (!read) return;
+  const { list, natbib, authorYear, expand } = read;
   const packages = readLatexPackages(prefix);
-  const natbib = packages.some(({ name }) => name === 'natbib');
-  const authorYear = latexAuthorYear(prefix, list.entries.map(({ label }) => label));
-  const expand = expander(source.slice(0, source.search(/\\bibitem(?![A-Za-z@])/)), prefix, natbib && !authorYear);
   const entries = list.entries.map(({ label, source }, index) => ({
     label: expand(label), named: label !== String(index + 1),
     // The rule AMS styles print for the authors of the entry above.
