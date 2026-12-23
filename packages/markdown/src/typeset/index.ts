@@ -5,3 +5,4 @@ export { placeSheets, type Caret, type PlacedDocument, type PlacedSheet, type Ro
 export { paintPage, paintRows, type PaintOptions } from './paint';
 export { printPages, type PrintedDocument, type PrintedPage } from './pages';
 export { setMaths, type Maths, type MathsMark, type MathsNode, type MathsPart } from './maths';
+export { latexIntertextRows } from './intertext';
