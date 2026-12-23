@@ -6,6 +6,7 @@ import { latexFontSize, texPoint } from '../latex-size-table';
 import type { LatexPrintedText } from '../latex-macros';
 import { breakLines, type BreakOptions, type Item, type Skip } from './break-lines';
 import type { Extent, Font, Fonts, TextFace } from './fonts';
+import type { Maths, MathsMark } from './maths';
 
 /** How a stretch of text looks. Runs that look the same share one object. */
 export type Look = {
@@ -19,11 +20,8 @@ export type Look = {
   strike?: boolean;
 };
 
-/** A box the host draws: an equation, a citation, a picture in the text. */
-export type InlineObject = Extent & {
-  /** Where the equation may break across lines, as widths of the parts on either side. */
-  parts?: readonly { width: number; penalty: number; gap: number }[];
-};
+/** A box the host draws: a picture in the text, or an equation being written. */
+export type InlineObject = Extent;
 
 export type InlineContext = {
   fonts: Fonts;
@@ -40,13 +38,14 @@ export type InlineContext = {
   /** The raised mark a footnote leaves in the text. */
   note?(node: Node, offset: number): string | undefined;
   object?(node: Node, offset: number): InlineObject | undefined;
+  maths?(node: Node, offset: number): Maths | undefined;
 };
 
 /** Something placed on a line. Offsets count from the start of the paragraph's content. */
 export type Cell = { x: number; width: number; from: number; to: number; /** Printed by a command, which holds no caret inside. */ atom?: true } & (
   | { kind: 'text'; text: string; look: Look }
   | { kind: 'space'; look: Look }
-  | { kind: 'object'; node: Node; look: Look; extent: Extent; part?: number }
+  | { kind: 'object'; node: Node; look: Look; extent: Extent; /** Drawn with the text, not by the host. */ maths?: readonly MathsMark[] }
   | { kind: 'rule'; look: Look; rise: number; height: number }
 );
 export type Line = {
@@ -62,7 +61,7 @@ export type Line = {
   after?: number;
 };
 
-type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; part?: number; rule?: { rise: number; height: number }; printed?: boolean; /** Printed by a command, which holds no caret inside. */ atom?: true };
+type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; maths?: readonly MathsMark[]; rule?: { rise: number; height: number }; printed?: boolean; /** Printed by a command, which holds no caret inside. */ atom?: true };
 /** What a mark or a command does to the text inside it. */
 type Style = { style: string; size?: string; colour?: string; href?: string };
 
@@ -296,18 +295,21 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         continue;
       }
     }
+    const maths = context.maths?.(child, from);
+    if (maths) {
+      const { size } = look.font;
+      for (const [index, { width, height, depth, marks, gap, penalty }] of maths.parts.entries()) {
+        const extent = { width: width * size, height: height * size, depth: depth * size };
+        pieces.push({ kind: 'box', width: extent.width, from, to, look, node: child, extent, maths: marks, atom: true });
+        if (index < maths.parts.length - 1) pieces.push({ kind: 'penalty', cost: penalty, from, to });
+        if (gap) pieces.push({ kind: 'kern', width: gap * size, from, to });
+      }
+      factor = 1000;
+      continue;
+    }
     const object = context.object?.(child, from);
     if (!object) continue;
-    const { parts } = object;
-    if (parts?.length)
-      for (const [part, { width, penalty, gap }] of parts.entries()) {
-        pieces.push({ kind: 'box', width, from, to, look, node: child, extent: object, part });
-        if (part < parts.length - 1) {
-          pieces.push({ kind: 'penalty', cost: penalty, from, to });
-          pieces.push({ kind: 'kern', width: gap, from, to });
-        }
-      }
-    else pieces.push({ kind: 'box', width: object.width, from, to, look, node: child, extent: object });
+    pieces.push({ kind: 'box', width: object.width, from, to, look, node: child, extent: object });
     factor = 1000;
   }
   return { segments, noIndent, size: offset };
@@ -453,9 +455,9 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
         if (!look || (piece.kind === 'glue' && piece.fill)) continue;
         if (piece.kind === 'glue') cells.push({ kind: 'space', ...place, look });
         else if (piece.node) {
-          cells.push({ kind: 'object', ...place, look, node: piece.node, extent: piece.extent!, ...(piece.part !== undefined && { part: piece.part }) });
-          height = Math.max(height, piece.extent!.height);
-          depth = Math.max(depth, piece.extent!.depth);
+          cells.push({ kind: 'object', ...place, look, node: piece.node, extent: piece.extent!, ...(piece.maths && { maths: piece.maths, atom: true }) });
+          height = Math.max(height, piece.extent!.height + look.rise);
+          depth = Math.max(depth, piece.extent!.depth - look.rise);
         } else if (piece.rule) {
           cells.push({ kind: 'rule', ...place, look, ...piece.rule });
           height = Math.max(height, piece.rule.rise + piece.rule.height);

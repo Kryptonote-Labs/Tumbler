@@ -18,6 +18,8 @@ import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
 import { createColumn, never, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
+import { setDisplay, type SetDisplay } from './display';
+import type { Maths } from './maths';
 import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
 
 /** Text the page prints that the document does not hold: list markers, numbers, names. */
@@ -38,6 +40,8 @@ export type SetBlock = {
   marks: readonly Mark[];
   /** Drawn by the host in the space from `top` to `bottom`. */
   object?: Extent;
+  /** The marks of an equation, which are drawn with the text instead. */
+  maths?: SetDisplay;
   /** Where a page can start. Blocks that print nothing have none. */
   opening?: Opening | undefined;
   /** What TeX charges for a break after the first line, and between the others. */
@@ -59,9 +63,9 @@ export type DocumentContext = {
   layout: LatexPageLayout;
   fonts: Fonts;
   numbering: LatexNumbering | undefined;
-  /** The size of a block the host draws, such as an equation or a table. */
-  block(node: Node, position: number, width: number): Extent | undefined;
-  inline(node: Node, position: number): { label?: InlineLabel; note?: string; object?: ReturnType<NonNullable<InlineContext['object']>> };
+  /** The size of a block the host draws, such as a table, or an equation to draw with the text. */
+  block(node: Node, position: number, width: number): Extent | { maths: Maths } | undefined;
+  inline(node: Node, position: number): { label?: InlineLabel; note?: string; object?: ReturnType<NonNullable<InlineContext['object']>>; maths?: Maths };
   /** An empty paragraph prints nothing. Only the one being written keeps a line. */
   writing?: number;
   cache: ReturnType<typeof createCache>;
@@ -186,7 +190,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const saved = cache.paragraphs.get(node);
     if (saved?.shape === key && saved.lead === lead?.node && saved.inline.every(({ node, offset, value }) => {
       const next = context.inline(node, start + offset);
-      return next.label === value.label && next.note === value.note && next.object === value.object;
+      return next.label === value.label && next.note === value.note && next.object === value.object && next.maths === value.maths;
     })) return saved.lines;
     const inline: CachedParagraph['inline'] = [];
     const seen = new Map<Node, Map<number, Inline>>();
@@ -210,6 +214,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       label: (child, offset) => read(child, offset).label,
       note: (child, offset) => read(child, offset).note,
       object: (child, offset) => read(child, offset).object,
+      maths: (child, offset) => read(child, offset).maths,
     }, lead);
     cache.paragraphs.set(node, { shape: key, lead: lead?.node, inline, lines: result });
     return result;
@@ -225,7 +230,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     ...extra,
   });
 
-  function paragraph(node: Node, position: number, given: State) {
+  function paragraph(node: Node, position: number, given: State, joined: boolean) {
     const start = position + 1;
     let state = given;
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
@@ -238,7 +243,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
         return;
       }
     }
-    column.skip(state.paragraphGap, state.paragraphFlex);
+    if (!joined) column.skip(state.paragraphGap, state.paragraphFlex);
     const marks: Omit<Mark, 'baseline'>[] = [];
     let extra: Extent | undefined;
     if (label) {
@@ -254,7 +259,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
         face: { ...face(state), size: normal.size, bold: true }, ...(number && { number }),
       };
     }
-    const indent = runIn ? runIn.indent : label || afterHeading ? 0 : state.indent;
+    const indent = runIn ? runIn.indent : label || afterHeading || joined ? 0 : state.indent;
     label = runIn = undefined;
     afterHeading = false;
     const set = lines(node, start, shaped(state, { indent }), face(state), lead);
@@ -527,11 +532,15 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   }
 
   /** A block the host draws. Floats, equations and front matter differ in the room around them. */
-  function object(node: Node, position: number, state: State) {
+  function object(node: Node, position: number, state: State, joined: boolean) {
     const source = String(node.attrs.source ?? '');
     const width = measure - state.left - state.right;
-    const extent = context.block(node, position, width);
-    if (!extent) return;
+    const found = context.block(node, position, width);
+    if (!found) return;
+    const equation = 'maths' in found
+      ? setDisplay(found.maths, { size: state.size, width, leading: leadingOf(state), indent: layout.mathIndent })
+      : undefined;
+    const extent = equation?.extent ?? (found as Extent);
     let top: number;
     let float: SetBlock['float'];
     const floats = /^\\begin\s*\{(?:figure|table|algorithm)\*?\}/.test(resolveLatexConditionals(source, context.prefix).trimStart());
@@ -545,16 +554,35 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       top = column.float(height, gap, state.paragraphGap, [give, give], state.paragraphFlex);
       float = { gap, room: height + 2 * gap - state.paragraphGap, flex: [2 * give - stretch, 2 * give - shrink] };
     } else if (node.type.name === 'latex_display_math') {
-      const gap = rules.points * texPoint;
-      const flex: Flex = [(rules.points > 10 ? 3 : 2) * texPoint, (rules.points > 11 ? 7 : rules.points > 10 ? 6 : 5) * texPoint];
+      const above = sheet.blocks.at(-1)?.lines.at(-1);
+      const last = above?.cells.at(-1);
       // Text never leaves the equation it leads into.
-      if (sheet.blocks.at(-1)?.lines.length) column.penalty(never);
-      // Starting a paragraph with an equation leaves the paragraph's own empty line above it.
-      column.skip(state.paragraphGap, state.paragraphFlex);
-      column.line(0, 0, leadingOf(state));
-      column.skip(gap, flex);
-      top = column.line(extent.height, extent.depth, leadingOf(state)) - extent.height;
-      column.skip(gap, flex);
+      if (above) column.penalty(never);
+      let end = joined && last ? last.x + last.width - state.left : undefined;
+      if (!joined) {
+        column.skip(state.paragraphGap, state.paragraphFlex);
+        if (!afterHeading) {
+          // Starting a paragraph with an equation leaves the paragraph's own empty line above it.
+          column.line(0, 0, leadingOf(state));
+          end = state.indent;
+        }
+      }
+      const rows = /^\\begin\s*\{(?:align|gather|multline)/.test(String(node.attrs.open));
+      const short = equation && !rows && (end === undefined || (layout.mathIndent === undefined && equation.left > end + 2 * em(state)));
+      const big = rules.points > 10;
+      const gap = rules.points * texPoint;
+      const flex: Flex = [(big ? 3 : 2) * texPoint, (rules.points > 11 ? 7 : big ? 6 : 5) * texPoint];
+      if (short) column.skip(0, [3 * texPoint, 0]);
+      else column.skip(gap, flex);
+      if (rows) {
+        // The first and last rows hold a strut, which the lines around them are spaced from.
+        const [strut, below] = [0.7 * state.leading, 0.3 * state.leading];
+        const rest = Math.max(0, extent.height + extent.depth - strut - below);
+        top = column.line(strut, 0, leadingOf(state)) - strut;
+        column.line(rest, below, rest);
+      } else top = column.line(extent.height, extent.depth, leadingOf(state)) - extent.height;
+      if (short) column.skip((big ? 6.5 : 6) * texPoint, [(big ? 3.5 : 3) * texPoint, 3 * texPoint]);
+      else column.skip(gap, flex);
       afterHeading = false;
     } else {
       column.space(leadingOf(state) / 2);
@@ -562,7 +590,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       column.skip(leadingOf(state) / 2);
       afterHeading = false;
     }
-    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: extent, opening: column.open(), ...(float && { float }) });
+    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) });
   }
 
   function visit(parent: Node, from: number, outer: State) {
@@ -571,12 +599,14 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       const position = from + offset;
       const state = { ...outer, stretch: spacing.get(position) ?? initial };
       // Text straight above without a blank line keeps the paragraph going.
-      const joined = previous?.type.name === 'paragraph' && prints(previous, context.prefix) && !latexParagraphBoundary(node.attrs.before as string | null);
+      const equation = previous?.type.name === 'latex_display_math';
+      const follows = equation || (previous?.type.name === 'paragraph' && prints(previous, context.prefix));
+      const joined = follows && !latexParagraphBoundary(node.attrs.before as string | null);
       previous = node;
       if (isLatexHeading(node)) return heading(node, position, state);
       switch (node.type.name) {
         case 'paragraph':
-          return paragraph(node, position, state);
+          return paragraph(node, position, state, joined && equation);
         case 'bullet_list':
         case 'ordered_list':
           return bulleted(node, position, state, joined);
@@ -606,7 +636,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           }
         }
       }
-      if (node.isAtom) object(node, position, state);
+      if (node.isAtom) object(node, position, state, joined);
       else visit(node, position + 1, state);
     });
   }
