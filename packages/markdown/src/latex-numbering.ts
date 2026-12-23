@@ -3,6 +3,7 @@ import { latexHeadings } from './latex-headings';
 import { latexNodeSource } from './latex';
 import { resolveLatexConditionals } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
+import { isLatexLetter } from './latex-letter';
 import { isLatexCaption } from './latex-float';
 import { latexTextTable } from './latex-table-text';
 import { isLatexHeading } from './latex-spec';
@@ -126,14 +127,14 @@ function* sectionDepthAssignments(source: string): Generator<string | undefined>
 }
 
 /**
- * Number headings, equations, figures and tables the way the standard article, report and book
- * classes do, and resolve labels. Returns undefined when the source changes counters in ways the
+ * Number headings, equations, figures and tables the way the standard article, report, book
+ * and letter classes do, and resolve labels. Returns undefined when the source changes counters in ways the
  * editor does not model, so callers show no number rather than a wrong one.
  */
 export function latexNumbering(document: Node): LatexNumbering | undefined {
   const prefix = latexEffectivePrefix(document);
   const documentClass = latexBaseClass(readLatexClass(prefix).name);
-  if (documentClass && !['article', 'report', 'book'].includes(documentClass.trim())) return;
+  if (documentClass && !['article', 'report', 'book', 'letter'].includes(documentClass.trim())) return;
   const theoremDefinitions = readLatexTheorems(prefix);
   const theoremCounters = new Set([...theoremDefinitions.values()].map(({ counter }) => counter));
   const changesTheoremNumber = (source: string) =>
@@ -287,6 +288,8 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     }
     if (type === 'latex_container') {
       const open = String(node.attrs.open ?? '');
+      // Each letter starts its footnotes afresh.
+      if (isLatexLetter(node)) bodyFootnotes.count = 0;
       const name = latexEnvironmentName(open);
       const theorem = name && theoremDefinitions.get(name);
       const option = latexEnvironmentOption(open);
@@ -320,7 +323,8 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       const open = String(node.attrs.open ?? '');
       const [, name = latexHeadings[node.attrs.level - 1] ?? 'section', star] =
         /^\\([a-z]+)(\*)?/.exec(open) ?? [];
-      if (star || !counters.has(name)) return true;
+      // Headings in a letter carry no numbers.
+      if (star || !counters.has(name) || documentClass === 'letter') return true;
       if (name === 'chapter' && !mainMatter) {
         result.headings.set(position, { number: '', command: name });
         return true;

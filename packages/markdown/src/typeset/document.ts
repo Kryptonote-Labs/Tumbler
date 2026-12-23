@@ -884,7 +884,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const strut = printed.some(({ height }) => height) ? { width: 0, height: 0, depth: 0 } : fonts(face(set)).measure('x');
     const place = stackCaption(object, printed, {
       first: strut, leading: set.leading, over: captionAbove(float),
-      apart: rules.letter && !isUnwrittenCaption(node) ? state.paragraphGap : 0,
+      apart: rules.letter ? state.paragraphGap : 0,
       axis: /\\begin\s*\{(?:tabular|sub(?:figure|table))/.test(source) ? rules.points * texPoint / 4 : undefined,
     });
     return {

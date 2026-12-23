@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Transform } from 'prosemirror-transform';
-import { enableLatexLetterFloats, fitLatexBodyToClass, parseLatex, serializeLatex } from '../src/latex';
+import { defineLatexLetterParts, fitLatexBodyToClass, parseLatex, serializeLatex } from '../src/latex';
 
 function change(from: string, to: string, body: string) {
   const tr = new Transform(parseLatex(`\\documentclass{${to}}\n\\begin{document}\n${body}\n\\end{document}`));
@@ -26,12 +26,20 @@ test('contents entries move to a level the class has', () => {
   expect(change('report', 'article', '\\addcontentsline{toc}{chapter}{\\bibname}')).toContain('{toc}{section}{\\refname}');
 });
 
-test('only letters gain their own figures and tables, once', () => {
-  const enable = (name: string) => {
-    const tr = new Transform(parseLatex(`\\documentclass{${name}}\n\\begin{document}\nA\n\\end{document}`));
-    enableLatexLetterFloats(tr);
-    enableLatexLetterFloats(tr);
-    return serializeLatex(tr.doc).split('\\newenvironment{figure}').length - 1;
+test('a letter gains the headings, references and floats it uses, once', () => {
+  const define = (name: string, body: string) => {
+    const tr = new Transform(parseLatex(`\\documentclass{${name}}\n\\usepackage{natbib}\n\\begin{document}\n${body}\n\\end{document}`));
+    defineLatexLetterParts(tr);
+    defineLatexLetterParts(tr);
+    return serializeLatex(tr.doc);
   };
-  expect([enable('letter'), enable('article')]).toEqual([1, 0]);
+  const count = (source: string, part: string) => source.split(part).length - 1;
+  const table = '\\begin{table}\n\\begin{tabular}{l}\nA \\\\\n\\end{tabular}\n\\end{table}';
+  const full = define('letter', '\\section{A}\n\n' + table);
+  expect([count(full, '\\providecommand\\section'), count(full, '\\newenvironment{figure}')]).toEqual([1, 1]);
+  // natbib replaces the class's references, so they have to be there first.
+  expect(full.indexOf('\\newenvironment{thebibliography}')).toBeLessThan(full.indexOf('\\usepackage{natbib}'));
+  expect(define('letter', '\\bibliography{refs}')).toContain('\\newenvironment{thebibliography}');
+  expect(define('letter', 'Words.')).not.toContain('\\makeatletter');
+  expect(define('article', '\\section{A}\n\n' + table)).not.toContain('\\makeatletter');
 });

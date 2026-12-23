@@ -1,3 +1,4 @@
+import { defineLatexLetterParts } from './latex-class-change';
 import { latexCellSelection } from './latex-cell-selection';
 import { insideText, tabbedText } from './latex-table-copy';
 import { tableEdge, tableEnter, tableEscape, tableTab } from './latex-table-keys';
@@ -494,11 +495,13 @@ export function latexState(
       new Plugin({
         appendTransaction(transactions, previous, current) {
           const transaction = current.tr;
-          if (transactions.some(item => item.docChanged && !inheritsFormatting(item)))
+          if (transactions.some(item => item.docChanged && !inheritsFormatting(item))) {
+            defineLatexLetterParts(transaction);
             addLatexFormattingPackages(transaction, previous.doc, {
               rebased: transactions.some(item => item.getMeta('rebased')),
               pasted: transactions.some(item => item.getMeta('uiEvent') === 'paste'),
             });
+          }
           const { $from } = previous.selection;
           if ($from.depth && isLatexHeading($from.parent) &&
               !transactions.some(item => item.getMeta('rebased') || item.getMeta('latexSourceEdit'))) {

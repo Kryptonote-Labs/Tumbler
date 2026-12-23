@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import {
-  enableLatexLetterFloats,
+  defineLatexLetterParts,
   interpretLatexText,
   latexDocumentFont,
   latexEffectivePrefix,
@@ -341,7 +341,7 @@ After.
 \end{letter}
 \end{document}
 `));
-    enableLatexLetterFloats(tr);
+    defineLatexLetterParts(tr);
     const [page] = typeset(tr.doc).print().pages;
     const found = new Map(page!.columns[0]!.sheet.rows.flatMap(({ line, baseline }) =>
       (line?.cells ?? []).flatMap((cell) => 'text' in cell ? [[cell.text, baseline * 72.27 / 96] as const] : [])));

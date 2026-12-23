@@ -80,6 +80,26 @@ export function fitLatexBodyToClass(tr: Transform, previous: string) {
   });
 }
 
+/**
+ * Headings as an article prints them, without numbers, and a list of references. A level past any
+ * secnumdepth keeps them from asking for counters the class does not have.
+ */
+const letterStructure = [
+  '\\makeatletter',
+  '\\providecommand\\section{\\@startsection{section}{9}{\\z@}{-3.5ex \\@plus -1ex \\@minus -.2ex}{2.3ex \\@plus.2ex}{\\normalfont\\Large\\bfseries}}',
+  '\\providecommand\\subsection{\\@startsection{subsection}{9}{\\z@}{-3.25ex\\@plus -1ex \\@minus -.2ex}{1.5ex \\@plus .2ex}{\\normalfont\\large\\bfseries}}',
+  '\\providecommand\\subsubsection{\\@startsection{subsubsection}{9}{\\z@}{-3.25ex\\@plus -1ex \\@minus -.2ex}{1.5ex \\@plus .2ex}{\\normalfont\\normalsize\\bfseries}}',
+  '\\providecommand\\paragraph{\\@startsection{paragraph}{9}{\\z@}{3.25ex \\@plus1ex \\@minus.2ex}{-1em}{\\normalfont\\normalsize\\bfseries}}',
+  '\\providecommand\\subparagraph{\\@startsection{subparagraph}{9}{\\parindent}{3.25ex \\@plus1ex \\@minus .2ex}{-1em}{\\normalfont\\normalsize\\bfseries}}',
+  '\\providecommand\\part{\\par\\addvspace{4ex}\\@afterindentfalse\\secdef\\@part\\@spart}',
+  '\\def\\@part[#1]#2{{\\parindent\\z@\\raggedright\\interlinepenalty\\@M\\normalfont\\huge\\bfseries #2\\par}\\nobreak\\vskip 3ex\\@afterheading}',
+  '\\def\\@spart#1{\\@part[]{#1}}',
+  '\\providecommand\\refname{References}',
+  '\\providecommand\\newblock{\\hskip .11em\\@plus.33em\\@minus.07em}',
+  '\\newenvironment{thebibliography}[1]{\\section*{\\refname}\\list{\\@biblabel{\\@arabic\\c@enumiv}}{\\settowidth\\labelwidth{\\@biblabel{#1}}\\leftmargin\\labelwidth\\advance\\leftmargin\\labelsep\\usecounter{enumiv}\\let\\p@enumiv\\@empty\\renewcommand\\theenumiv{\\@arabic\\c@enumiv}}\\sloppy\\clubpenalty4000\\widowpenalty4000\\sfcode`\\.\\@m}{\\def\\@noitemerr{\\@latex@warning{Empty `thebibliography\' environment}}\\endlist}',
+  '\\makeatother',
+].join('\n');
+
 const letterFloats = [
   '\\makeatletter',
   '\\newcounter{figure}\\newcounter{table}',
@@ -91,11 +111,33 @@ const letterFloats = [
   '\\makeatother',
 ].join('\n');
 
-/** The letter class has no figures or tables. Define them to print where they are written. */
-export function enableLatexLetterFloats(tr: Transform) {
-  if (latexBaseClass(readLatexClass(latexEffectivePrefix(tr.doc)).name) !== 'letter') return;
-  const prefix = String(tr.doc.attrs.prefix);
+const structureSource = /\\(?:(?:sub)*(?:section|paragraph)|part|bibliography|printbibliography)(?![A-Za-z@])|\\begin\s*\{thebibliography\}/;
+const floatSource = /\\begin\s*\{(?:figure|table)\}/;
+
+/**
+ * The letter class has no headings, references, figures or tables. Define those the letter uses.
+ * Headings and references go straight after the class, since packages such as natbib build on them.
+ */
+export function defineLatexLetterParts(tr: Transform) {
+  const effective = latexEffectivePrefix(tr.doc);
+  if (latexBaseClass(readLatexClass(effective).name) !== 'letter') return;
+  let structure = false;
+  let floats = false;
+  tr.doc.descendants((node) => {
+    const source = String(node.attrs.source ?? node.attrs.open ?? '');
+    structure ||= node.type.name === 'latex_heading' || structureSource.test(source);
+    floats ||= floatSource.test(source);
+    return !node.isTextblock;
+  });
+  let prefix = String(tr.doc.attrs.prefix);
+  const documentClass = /^[ \t]*\\documentclass\s*(?:\[[^\]]*\]\s*)?\{[^{}]*\}[^\n]*(?:\n|$)/m.exec(prefix);
+  // Whoever wrote their own headings also decided about references.
+  if (structure && documentClass && !structureSource.test(effective)) {
+    const at = documentClass.index + documentClass[0].length;
+    prefix = prefix.slice(0, at) + letterStructure + '\n' + prefix.slice(at);
+  }
   const begin = /\\begin\s*\{document\}\s*$/.exec(prefix);
-  if (!begin || prefix.includes('\\newenvironment{figure}')) return;
-  updateLatexBoundary(tr, 'prefix', prefix.slice(0, begin.index) + letterFloats + '\n' + prefix.slice(begin.index));
+  if (floats && begin && !effective.includes('\\newenvironment{figure}'))
+    prefix = prefix.slice(0, begin.index) + letterFloats + '\n' + prefix.slice(begin.index);
+  if (prefix !== tr.doc.attrs.prefix) updateLatexBoundary(tr, 'prefix', prefix);
 }

@@ -14,7 +14,7 @@ export { applyLatexRegionSpacing, insertLatexVerticalGap, latexParagraphGap, lat
 export { latexBodySpacing, latexSpacingRegionLayout } from './latex-body-spacing';
 import { latexComposedBody, latexComposedPageAt, latexComposedPageNode } from './latex-page-composition';
 import { heldLine, holdsLatexLine } from './latex-held-line';
-export { enableLatexLetterFloats, fitLatexBodyToClass } from './latex-class-change';
+export { defineLatexLetterParts, fitLatexBodyToClass } from './latex-class-change';
 import { latexAbstractAt, latexGeneratedListAt } from './latex-front-matter';
 export { isEditableLatexAbstract, latexFrontMatterBlocks, latexFrontMatterOrder, latexFrontMatterStartsRight, latexGeneratedListKind, moveLatexGeneratedList, setLatexFrontMatter, setLatexFrontMatterPageStart, type LatexFrontMatter } from './latex-front-matter';
 export { latexPageOpening, latexRightPageBreak, latexRightPagePrefix } from './latex-page-start';
