@@ -60,12 +60,13 @@ export type DocumentContext = {
   numbering: LatexNumbering | undefined;
   /** The size of a block the host draws, such as an equation or a table. */
   block(node: Node, position: number, width: number): Extent | undefined;
-  inline(node: Node, position: number): { label?: string; note?: string; object?: ReturnType<NonNullable<InlineContext['object']>> };
+  inline(node: Node, position: number): { label?: InlineLabel; note?: string; object?: ReturnType<NonNullable<InlineContext['object']>> };
   /** An empty paragraph prints nothing. Only the one being written keeps a line. */
   writing?: number;
   cache: ReturnType<typeof createCache>;
 };
 
+type InlineLabel = ReturnType<NonNullable<InlineContext['label']>>;
 type Inline = ReturnType<DocumentContext['inline']>;
 type CachedParagraph = { shape: string; lead: Node | undefined; inline: { offset: number; node: Node; value: Inline }[]; lines: Line[] };
 /** What an edit leaves alone. Start a new one when the fonts or the preamble change. */

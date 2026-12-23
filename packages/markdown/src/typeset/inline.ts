@@ -3,6 +3,7 @@ import { hyphenateLatexEnglish } from '../latex-hyphenation';
 import { latexHorizontalSpace, latexHorizontalWidth } from '../latex-horizontal-space';
 import { latexBreakPenalty, latexInlineFlow, latexInlineRule, latexLineBreakSkip } from '../latex-paragraph';
 import { latexFontSize, texPoint } from '../latex-size-table';
+import type { LatexPrintedText } from '../latex-macros';
 import { breakLines, type BreakOptions, type Item, type Skip } from './break-lines';
 import type { Extent, Font, Fonts, TextFace } from './fonts';
 
@@ -34,15 +35,15 @@ export type InlineContext = {
   measure: number;
   hyphenate: boolean;
   sentenceSpacing: boolean;
-  /** Text standing for a reference or citation. */
-  label?(node: Node, offset: number): string | undefined;
+  /** Text a command prints, such as a reference or a name the writer defined. */
+  label?(node: Node, offset: number): readonly LatexPrintedText[] | undefined;
   /** The raised mark a footnote leaves in the text. */
   note?(node: Node, offset: number): string | undefined;
   object?(node: Node, offset: number): InlineObject | undefined;
 };
 
 /** Something placed on a line. Offsets count from the start of the paragraph's content. */
-export type Cell = { x: number; width: number; from: number; to: number } & (
+export type Cell = { x: number; width: number; from: number; to: number; /** Printed by a command, which holds no caret inside. */ atom?: true } & (
   | { kind: 'text'; text: string; look: Look }
   | { kind: 'space'; look: Look }
   | { kind: 'object'; node: Node; look: Look; extent: Extent; part?: number }
@@ -61,7 +62,20 @@ export type Line = {
   after?: number;
 };
 
-type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; part?: number; rule?: { rise: number; height: number }; printed?: boolean };
+type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; part?: number; rule?: { rise: number; height: number }; printed?: boolean; /** Printed by a command, which holds no caret inside. */ atom?: true };
+/** What a mark or a command does to the text inside it. */
+type Style = { style: string; size?: string; colour?: string; href?: string };
+
+const stylesOf = (marks: readonly Mark[]) => marks.map(({ type, attrs }): Style => ({ ...attrs, style: attrs.style ?? type.name }));
+
+/** The words of printed text, each with the styles around it. */
+function flat(content: readonly LatexPrintedText[], around: readonly Style[]): { text: string; styles: readonly Style[] }[] {
+  return content.flatMap((part) => {
+    if (typeof part === 'string') return [{ text: part, styles: around }];
+    const own: Style[] = 'style' in part ? [{ style: part.style }] : 'colour' in part ? [{ style: 'colour', colour: part.colour }] : [];
+    return flat(part.content, [...around, ...own]);
+  });
+}
 
 const isSpace = /^[ \t\r\n\f]+/;
 /** Script sizes LaTeX pairs with each text size, in points. */
@@ -83,16 +97,15 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   /** The last letter, waiting to learn whether upright type follows it. */
   let slanted: { font: Font; text: string } | undefined;
 
-  function appearance(marks: readonly Mark[]) {
-    const key = marks.map(({ type, attrs }) => [type.name, attrs.style, attrs.size, attrs.colour, attrs.href].join()).join('|');
+  function appearance(styles: readonly Style[]) {
+    const key = styles.map(({ style, size, colour, href }) => [style, size, colour, href].join()).join('|');
     const known = looks.get(key);
     if (known) return known;
     const face = { ...context.face };
     const look: Omit<Look, 'font'> = { rise: 0 };
     let solid = false;
     let script = false;
-    for (const { type, attrs } of marks) {
-      const style: string = attrs.style ?? type.name;
+    for (const { style, ...attrs } of styles) {
       switch (style) {
         case 'normal':
           Object.assign(face, { family: 'roman', bold: false, italic: false });
@@ -109,14 +122,14 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
           face.family = style;
           break;
         case 'size':
-          face.size = latexFontSize(attrs.size, context.normalSize)?.size ?? face.size;
+          if (attrs.size) face.size = latexFontSize(attrs.size, context.normalSize)?.size ?? face.size;
           break;
         case 'colour':
         case 'highlight':
-          look[style] = attrs.colour;
+          if (attrs.colour) look[style] = attrs.colour;
           break;
         case 'link':
-          look.href = attrs.href;
+          if (attrs.href) look.href = attrs.href;
           break;
         case 'underline':
         case 'strike':
@@ -169,8 +182,8 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
     for (const character of text) follow(character);
   }
 
-  function text(value: string, start: number, marks: readonly Mark[]) {
-    const { look, solid, script } = appearance(marks);
+  function text(value: string, start: number, styles: readonly Style[]) {
+    const { look, solid, script } = appearance(styles);
     if (script) {
       const extent = look.font.measure(value);
       pieces.push({ kind: 'box', width: extent.width + scriptSpace, from: start, to: start + value.length, text: value, look });
@@ -200,11 +213,28 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
     }
   }
 
+  /** Text a command prints. It stands for the whole command, so it holds no caret inside. */
+  function printed(content: readonly LatexPrintedText[], from: number, to: number, marks: readonly Style[]) {
+    for (const { text, styles } of flat(content, marks)) {
+      const { look } = appearance(styles);
+      for (const part of text.split(/([ \t\r\n\f]+|\u00a0)/)) {
+        if (!part) continue;
+        if (part === '\u00a0') pieces.push({ kind: 'penalty', cost: 10_000, from, to: from });
+        if (/^[ \t\r\n\f\u00a0]/.test(part)) space(look, from, from);
+        else {
+          pieces.push({ kind: 'box', width: look.font.measure(part).width, from, to, text: part, look, atom: true });
+          for (const character of part) follow(character);
+        }
+      }
+    }
+  }
+
   let offset = 0;
   for (const child of content) {
     const from = offset;
     const to = (offset += child.nodeSize);
-    const { look } = appearance(child.marks);
+    const styles = stylesOf(child.marks);
+    const { look } = appearance(styles);
     if (slanted && !look.font.css.style.includes('italic')) {
       // \textit and \emph add this before anything but a full stop or comma.
       if (!/^[.,]/.test(child.text ?? '')) {
@@ -215,7 +245,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
       slanted = undefined;
     }
     if (child.isText) {
-      text(child.text!, from, child.marks);
+      text(child.text!, from, styles);
       if (look.font.css.style.includes('italic') && !context.face.italic) slanted = { font: look.font, text: child.text! };
       continue;
     }
@@ -260,14 +290,9 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         // The sentence space after the mark is the one the text before it asked for.
         continue;
       }
-      const label = child.attrs.label ?? context.label?.(child, from);
-      if (typeof label === 'string') {
-        // A label stands for the whole command, so it holds no caret inside.
-        for (const [index, part] of label.split(/\s+/).entries()) {
-          if (index) space(look, from, from);
-          if (part) pieces.push({ kind: 'box', width: look.font.measure(part).width, from, to, text: part, look });
-        }
-        follow(label.at(-1) ?? 'x');
+      const label = typeof child.attrs.label === 'string' ? [child.attrs.label] : context.label?.(child, from);
+      if (label) {
+        printed(label, from, to, styles);
         continue;
       }
     }
@@ -311,29 +336,31 @@ function hyphenated(pieces: readonly Piece[]) {
       result.push(piece);
       continue;
     }
+    // Every part of a command's text stands for the whole command.
+    const at = (offset: number) => (piece.atom ? {} : { from: piece.from + offset });
     const { font } = look;
     const width = (part: string) => font.measure(part).width;
     let start = 0;
     let used = 0;
     for (const cut of cuts) {
-      const at = lead + cut;
-      const before = text.slice(0, at);
+      const end = lead + cut;
+      const before = text.slice(0, end);
       const sum = width(before);
-      result.push({ ...piece, width: sum - used, from: piece.from + start, to: piece.from + at, text: text.slice(start, at) });
+      result.push({ ...piece, width: sum - used, ...at(start), ...(!piece.atom && { to: piece.from + end }), text: text.slice(start, end) });
       result.push({
         kind: 'hyphen',
         before: width(before + '-') - sum,
-        after: width(text.slice(at)) - (width(text) - sum),
+        after: width(text.slice(end)) - (width(text) - sum),
         mark: true,
-        from: piece.from + at,
-        to: piece.from + at,
+        from: piece.from + (piece.atom ? 0 : end),
+        to: piece.from + (piece.atom ? 0 : end),
         look,
       });
-      start = at;
+      start = end;
       used = sum;
     }
     // Keep an italic correction, or anything else added to the word's own width.
-    result.push({ ...piece, width: piece.width - used, from: piece.from + start, text: text.slice(start) });
+    result.push({ ...piece, width: piece.width - used, ...at(start), text: text.slice(start) });
   }
   return result;
 }
@@ -436,11 +463,12 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
         } else if (piece.text) {
           const previous = cells.at(-1);
           // Rejoin the halves of a word that was not broken after all.
-          if (previous?.kind === 'text' && previous.look === look && previous.to === from && from !== piece.to) {
+          const joins = previous?.atom ? previous.from === from && previous.to === piece.to : !piece.atom && previous?.to === from;
+          if (previous?.kind === 'text' && previous.look === look && joins && from !== piece.to) {
             previous.text += piece.text;
             previous.to = piece.to;
             previous.width += width;
-          } else cells.push({ kind: 'text', ...place, text: piece.text, look });
+          } else cells.push({ kind: 'text', ...place, text: piece.text, look, ...(piece.atom && { atom: true }) });
           const extent = look.font.measure(piece.text);
           height = Math.max(height, extent.height + look.rise);
           depth = Math.max(depth, extent.depth - look.rise);

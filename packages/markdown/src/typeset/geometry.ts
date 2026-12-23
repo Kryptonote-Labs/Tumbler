@@ -104,7 +104,9 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
   function xOf({ block, line }: Row, offset: number) {
     if (!line) return block.x;
     // Marks and hyphens hold no positions of their own.
-    const cell = line.cells.find(({ from, to }) => to > from && offset <= to);
+    const holds = ({ from, to }: Cell) => to > from && offset <= to;
+    // A command can print several words. The far side of it is the end of the last one.
+    const cell = line.cells.findLast((cell) => cell.atom && cell.to === offset) ?? line.cells.find(holds);
     if (cell) return cell.x + inside(cell, offset);
     return line.cells.length ? line.x + line.width : line.x;
   }

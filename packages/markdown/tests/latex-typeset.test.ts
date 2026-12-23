@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
 import type { Node } from 'prosemirror-model';
 import {
+  interpretLatexText,
   latexDocumentFont,
   latexEffectivePrefix,
   latexNumbering,
   latexPageLayout,
   parseLatex,
+  readLatexTextMacros,
 } from '../src/latex';
 import { createCache, createFonts, placeSheets, printPages, setDocument } from '../src/typeset';
 
@@ -16,6 +18,7 @@ function typeset(doc: Node, cache = createCache(), writing?: number) {
   const prefix = latexEffectivePrefix(doc);
   const layout = latexPageLayout(prefix);
   const numbering = latexNumbering(doc);
+  const macros = readLatexTextMacros(prefix);
   const fonts = createFonts({ body: latexDocumentFont(prefix), measure });
   const sheets = setDocument(doc, {
     prefix,
@@ -25,9 +28,11 @@ function typeset(doc: Node, cache = createCache(), writing?: number) {
     cache,
     // A rule stands in for a picture and states its own height in points.
     block: (node) => ({ width: 100, height: Number(/\{(\d+)pt\}\s*\\end/.exec(node.attrs.source)?.[1] ?? 30) * (96 / 72.27), depth: 0 }),
-    inline(_node, position) {
+    inline(node, position) {
       const note = numbering?.footnotes.get(position);
-      return note === undefined ? {} : { note };
+      if (note !== undefined) return { note };
+      const label = interpretLatexText(String(node.attrs.source), macros);
+      return label ? { label } : {};
     },
     ...(writing !== undefined && { writing }),
   });
@@ -169,4 +174,19 @@ test('a report abstract sits a third of the way down the space on its page', () 
   // Measured from pdfTeX, in PDF points from the top of the page.
   expect(baselines[0]).toBeCloseTo(334.3, 0);
   expect(baselines[1]).toBeCloseTo(356.3, 0);
+});
+
+test('text a command prints is set in line, and holds no caret inside', () => {
+  const doc = parseLatex('\\documentclass{article}\n\\newcommand{\\river}{\\textsc{Upper Severn}}\n\\begin{document}\nThe \\river{} is long.\n\\end{document}\n');
+  const { placed } = typeset(doc);
+  const [row] = placed.sheets[0]!.rows;
+  const cells = row!.line!.cells.filter((cell) => cell.kind === 'text');
+  expect(cells.map(({ text }) => text)).toEqual(['The', 'Upper', 'Severn', 'is', 'long.']);
+  expect(cells[1]!.look.font.css.family).toContain('Small Caps');
+  const from = row!.block.start + cells[1]!.from;
+  const right = row!.block.start + cells[2]!.to;
+  expect(right - from).toBe(1);
+  const severn = placed.sheets[0]!.rows[0]!.line!.cells.find((cell) => cell.kind === 'text' && cell.text === 'Severn')!;
+  const width = placed.caret(right)!.x - placed.caret(from)!.x;
+  expect(width).toBeCloseTo(severn.x + severn.width - cells[1]!.x, 1);
 });
