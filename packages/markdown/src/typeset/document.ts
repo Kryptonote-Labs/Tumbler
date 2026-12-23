@@ -10,7 +10,7 @@ import type { LatexNumbering } from '../latex-numbering';
 import { latexParagraphBoundary } from '../latex-prose';
 import { latexRomanNumber } from '../latex-number-format';
 import { isLatexHeading } from '../latex-spec';
-import { readLatexInlineField } from '../latex';
+import { parseLatexFragment, readLatexInlineField } from '../latex';
 import { texPoint } from '../latex-size-table';
 import { latexVerticalSpace } from '../latex-vertical-space';
 import { isEditableLatexAbstract } from '../latex-front-matter';
@@ -79,6 +79,8 @@ export const createCache = () => ({
   paragraphs: new WeakMap<Node, CachedParagraph>(),
   /** Footnotes read from their commands. */
   notes: new WeakMap<Node, Node>(),
+  /** The source of commands in notes that nothing can read. */
+  unread: new WeakMap<Node, InlineLabel>(),
 });
 
 /** The registers a paragraph reads. Environments hand their children a changed copy. */
@@ -134,6 +136,8 @@ const silent = /^(?:\\label\s*\{[^{}]*\}|\\(?:set|addto)counter\s*\{[^{}]*\}\s*\
 export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   const { layout, fonts, numbering, cache } = context;
   const rules: ClassRules = classRules(context.prefix, layout);
+  const urlStyle = /^[^%\n]*\\urlstyle\s*\{(tt|same|sf|rm)\}/m.exec(context.prefix)?.[1] ?? 'tt';
+  const url = urlStyle === 'same' ? undefined : urlStyle === 'sf' ? 'sans' : urlStyle === 'rm' ? 'roman' : 'mono';
   const { regions, spacing, initial } = latexBodySpacing(document);
   const measure = latexColumnWidth(layout);
   const normal = rules.size('normalsize');
@@ -185,22 +189,22 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   }
 
   /** Break a paragraph into lines, or reuse the last ones when nothing they depend on moved. */
-  function lines(node: Node, start: number, shape: ParagraphShape, type: TextFace, lead?: Lead & { node: Node }) {
+  function lines(node: Node, start: number, shape: ParagraphShape, type: TextFace, lead?: Lead & { node: Node }, inline = (child: Node, offset: number) => context.inline(child, start + offset)) {
     const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.bold, lead?.number, lead?.offset].join();
     const saved = cache.paragraphs.get(node);
     if (saved?.shape === key && saved.lead === lead?.node && saved.inline.every(({ node, offset, value }) => {
-      const next = context.inline(node, start + offset);
+      const next = inline(node, offset);
       return next.label === value.label && next.note === value.note && next.object === value.object && next.maths === value.maths;
     })) return saved.lines;
-    const inline: CachedParagraph['inline'] = [];
+    const held: CachedParagraph['inline'] = [];
     const seen = new Map<Node, Map<number, Inline>>();
     const read = (child: Node, offset: number) => {
       let known = seen.get(child);
       if (!known) seen.set(child, (known = new Map()));
       let value = known.get(offset);
       if (!value) {
-        known.set(offset, (value = context.inline(child, start + offset)));
-        inline.push({ node: child, offset, value });
+        known.set(offset, (value = inline(child, offset)));
+        held.push({ node: child, offset, value });
       }
       return value;
     };
@@ -211,12 +215,13 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       measure: shape.width,
       hyphenate: layout.typography?.hyphenation === 'english',
       sentenceSpacing: layout.typography?.sentenceSpacing ?? true,
+      ...(url && { url }),
       label: (child, offset) => read(child, offset).label,
       note: (child, offset) => read(child, offset).note,
       object: (child, offset) => read(child, offset).object,
       maths: (child, offset) => read(child, offset).maths,
     }, lead);
-    cache.paragraphs.set(node, { shape: key, lead: lead?.node, inline, lines: result });
+    cache.paragraphs.set(node, { shape: key, lead: lead?.node, inline: held, lines: result });
     return result;
   }
 
@@ -268,6 +273,18 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     footnotes(node, start);
   }
 
+  /** What a command inside a note prints. The document knows it by the note's position. */
+  function inNote(node: Node, position: number): Inline {
+    const { label, maths } = context.inline(node, position);
+    if (label || maths || node.type.name !== 'latex_inline') return { ...(label && { label }), ...(maths && { maths }) };
+    let source = cache.unread.get(node);
+    if (!source) {
+      const text = String(node.attrs.source);
+      cache.unread.set(node, (source = /^\s*(?:\\label\b|%)/.test(text) ? [] : [text]));
+    }
+    return { label: source };
+  }
+
   /** Set the notes a paragraph calls for, to stand at the foot of its sheet. */
   function footnotes(node: Node, start: number) {
     node.forEach((child, offset) => {
@@ -278,13 +295,14 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       let content = cache.notes.get(child);
       if (!content) {
         const { schema } = child.type;
-        content = readLatexInlineField(document, body) ?? schema.nodes.paragraph!.create(null, body ? schema.text(body) : null);
+        const line = readLatexInlineField(document, body) ?? parseLatexFragment(context.prefix, body).firstChild;
+        content = line?.type.name === 'paragraph' ? line : schema.nodes.paragraph!.create(null, body ? schema.text(body) : null);
         cache.notes.set(child, content);
       }
       const small = rules.size('footnotesize');
       const type: TextFace = { ...roman, size: small.size };
       const { quad } = fonts(type);
-      const set = lines(content, position, { left: 0, width: measure, indent: 1.8 * quad }, type);
+      const set = lines(content, position, { left: 0, width: measure, indent: 1.8 * quad }, type, undefined, (inner) => inNote(inner, position));
       const number = context.inline(child, position).note;
       const look: Look = { font: fonts({ ...type, size: small.size * 0.75 }), rise: 0.36 * small.size };
       let y = sheet.notesHeight;

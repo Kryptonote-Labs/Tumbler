@@ -33,6 +33,8 @@ export type InlineContext = {
   measure: number;
   hyphenate: boolean;
   sentenceSpacing: boolean;
+  /** The type \url prints in, or none for that of the text around it. */
+  url?: 'mono' | 'sans' | 'roman';
   /** Text a command prints, such as a reference or a name the writer defined. */
   label?(node: Node, offset: number): readonly LatexPrintedText[] | undefined;
   /** The raised mark a footnote leaves in the text. */
@@ -63,7 +65,7 @@ export type Line = {
 
 type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; maths?: readonly MathsMark[]; rule?: { rise: number; height: number }; printed?: boolean; /** Printed by a command, which holds no caret inside. */ atom?: true };
 /** What a mark or a command does to the text inside it. */
-type Style = { style: string; size?: string; colour?: string; href?: string };
+type Style = { style: string; size?: string; colour?: string; href?: string; open?: string };
 
 const stylesOf = (marks: readonly Mark[]) => marks.map(({ type, attrs }): Style => ({ ...attrs, style: attrs.style ?? type.name }));
 
@@ -76,6 +78,9 @@ function flat(content: readonly LatexPrintedText[], around: readonly Style[]): {
   });
 }
 
+const isUrl = (open: string | undefined) => /^\\url\b/.test(open ?? '');
+/** The places the url package breaks an address, and what each costs. */
+const urlBreak = /(?<=:)(?!:)|(?<=[.@\\/!_|;>\]),?&'+=#](?<!:\/))(?!$)/;
 const isSpace = /^[ \t\r\n\f]+/;
 /** Script sizes LaTeX pairs with each text size, in points. */
 const scripts = [[5, 5], [6, 5], [7, 5], [8, 6], [9, 6], [10, 7], [10.95, 8], [12, 8], [14.4, 10], [17.28, 12], [20.74, 14.4], [24.88, 20.74]] as const;
@@ -97,7 +102,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   let slanted: { font: Font; text: string } | undefined;
 
   function appearance(styles: readonly Style[]) {
-    const key = styles.map(({ style, size, colour, href }) => [style, size, colour, href].join()).join('|');
+    const key = styles.map(({ style, size, colour, href, open }) => [style, size, colour, href, isUrl(open)].join()).join('|');
     const known = looks.get(key);
     if (known) return known;
     const face = { ...context.face };
@@ -129,6 +134,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
           break;
         case 'link':
           if (attrs.href) look.href = attrs.href;
+          if (context.url && isUrl(attrs.open)) face.family = context.url;
           break;
         case 'underline':
         case 'strike':
@@ -179,6 +185,15 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         pieces.push({ kind: 'hyphen', before: 0, after: 0, mark: false, from: at, to: at, look, printed: true });
     }
     for (const character of text) follow(character);
+  }
+
+  /** An address stands for its whole command, and breaks between its parts. */
+  function address(value: string, from: number, to: number, look: Look) {
+    for (const [index, part] of value.split(urlBreak).entries()) {
+      if (index) pieces.push({ kind: 'penalty', cost: pieces.at(-1)!.text!.endsWith(':') ? 100 : 200, from, to: from });
+      pieces.push({ kind: 'box', width: look.font.measure(part).width, from, to, text: part, look, atom: true });
+    }
+    factor = 1000;
   }
 
   function text(value: string, start: number, styles: readonly Style[]) {
@@ -290,6 +305,10 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         continue;
       }
       const label = typeof child.attrs.label === 'string' ? [child.attrs.label] : context.label?.(child, from);
+      if (child.attrs.label && child.attrs.urlArgument) {
+        address(child.attrs.label, from, to, look);
+        continue;
+      }
       if (label) {
         printed(label, from, to, styles);
         continue;

@@ -29,7 +29,7 @@ function typeset(doc: Node, cache = createCache(), writing?: number) {
     // A rule stands in for a picture and states its own height in points.
     block: (node) => ({ width: 100, height: Number(/\{(\d+)pt\}\s*\\end/.exec(node.attrs.source)?.[1] ?? 30) * (96 / 72.27), depth: 0 }),
     inline(node, position) {
-      const note = numbering?.footnotes.get(position);
+      const note = doc.nodeAt(position) === node ? numbering?.footnotes.get(position) : undefined;
       if (note !== undefined) return { note };
       const label = interpretLatexText(String(node.attrs.source), macros);
       return label ? { label } : {};
@@ -195,4 +195,23 @@ test('text a command prints is set in line, and holds no caret inside', () => {
   const severn = placed.sheets[0]!.rows[0]!.line!.cells.find((cell) => cell.kind === 'text' && cell.text === 'Severn')!;
   const width = placed.caret(right)!.x - placed.caret(from)!.x;
   expect(width).toBeCloseTo(severn.x + severn.width - cells[1]!.x, 1);
+});
+
+test('a note prints what its commands do, and shows the source of one nothing can read', () => {
+  const doc = parseLatex(
+    '\\documentclass{article}\n\\newcommand{\\name}{Kept}\n\\begin{document}\nText\\footnote{\\label{n}\\name{} is \\emph{here}, \\unknown{x}.}\n\\end{document}\n',
+  );
+  const [note] = typeset(doc).sheets[0]!.footnotes;
+  const printed = note!.lines.flatMap(({ cells }) => cells.map((cell) => (cell.kind === 'text' ? cell.text : ' ')));
+  expect(printed.join('')).toBe('Kept is here, \\unknown{x}.');
+});
+
+test('an address breaks between its parts and prints in typewriter type', () => {
+  const address = 'https://example.com/a-long/path/to/some/place/that/does/not/fit/on/one/line/of/the/page.html';
+  const [block] = typeset(article(`See it at (\\url{${address}}) and go there today.`)).sheets[0]!.blocks;
+  const [first, second] = block!.lines;
+  const last = first!.cells.at(-1)!;
+  expect(last.kind === 'text' && last.text).toMatch(/\/$/);
+  expect(last.look.font.css.family).toContain('Mono');
+  expect(second!.width).toBeGreaterThan(0);
 });
