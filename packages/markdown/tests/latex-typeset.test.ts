@@ -86,6 +86,16 @@ test('a space typed at the end of a paragraph moves the caret by a space', () =>
   expect(two! - one!).toBeCloseTo(one! - before!);
 });
 
+test('moving down stops on a picture before the text below it', () => {
+  const doc = article('Above\n\n\\begin{figure}\\rule{10pt}{30pt}\\end{figure}\n\nBelow');
+  const { placed } = typeset(doc);
+  const x = placed.caret(1)!.x;
+  const picture = placed.vertical(1, false, 1, x)!;
+  expect(picture).toMatchObject({ position: doc.child(0).nodeSize, object: true });
+  const below = placed.vertical(picture.position, false, 1, x)!;
+  expect(doc.resolve(below.position).parent.textContent).toBe('Below');
+});
+
 test('a page break starts a sheet, and notes wait at the foot of their own', () => {
   const { sheets, placed } = typeset(article('One\\footnote{Early.}\n\n\\newpage\n\nTwo\\footnote{Late.}'));
   expect(sheets).toHaveLength(2);

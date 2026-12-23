@@ -169,12 +169,14 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     footnote: (x: number, y: number) =>
       placed.flatMap((sheet) => (y >= sheet.notes && y <= sheet.bottom ? sheet.footnotes : []))
         .find((row) => y >= row.top - 3 && y <= row.bottom + 3 && x >= left)?.block.position,
-    /** One line up or down, keeping to a column. */
+    /** The block the host draws at a position, if the page shows one. */
+    object: (position: number) => reach.find(({ block }) => block.object && block.position === position),
+    /** One line or object up or down, keeping to a column. */
     vertical(position: number, after: boolean, step: -1 | 1, x: number) {
       let index = rowAt(position, after) + step;
-      while (reach[index] && !reach[index]!.line) index += step;
+      while (reach[index] && !reach[index]!.line && !reach[index]!.block.object) index += step;
       const row = reach[index];
-      return row && across(row, x - left);
+      return row && { ...across(row, x - left), object: !!row.block.object };
     },
     /** The ends of the line a position stands on. */
     line(position: number, after: boolean) {
