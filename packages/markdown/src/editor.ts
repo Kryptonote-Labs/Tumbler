@@ -1,5 +1,6 @@
 export { applyLatexFormat, copyLatexFormat, latexLinkSelection, latexStyleActive, removeLatexStyle, setLatexLink, setLatexStyle, toggleLatexStyle } from './latex-format-commands';
-export { latexSelectionAlignment, setLatexAlignment, type LatexAlignment } from './latex-alignment';
+export { latexSelectionAlignment, setLatexAlignment } from './latex-alignment-commands';
+export type { LatexAlignment } from './latex-alignment';
 import { isLatex } from './latex';
 import { latexState } from './latex-editor';
 export {
@@ -9,6 +10,8 @@ export {
   latexNumberSpec,
   type LatexNumberSpec,
 } from './latex-editor';
+export { LatexCellSelection } from './latex-cell-selection';
+export { changeLatexTable, latexTableCell, selectLatexCell, type LatexTableCell } from './latex-table-commands';
 export { LatexRangeSelection, latexRangeSelection } from './latex-selection';
 import { noteCodeBlockView } from './code-block-view';
 import type { NoteEditorOptions } from './editor-options';

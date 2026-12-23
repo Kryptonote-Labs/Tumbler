@@ -1,4 +1,5 @@
 import { isLatexTitle } from './latex-title';
+import { isLatexFloat, latexFloatContents } from './latex-float';
 import { latexFloatPlacement } from './latex-float-queue';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
 import { latexComposedPageNode } from './latex-page-composition';
@@ -219,7 +220,7 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
         bounded.push({ node, position, before: explicit ?? 'page' });
     }
     const title = isLatexTitle(node);
-    const source = title ? '\\maketitle' : node.type.name === 'latex_raw' ? String(node.attrs.source).trim() : '';
+    const source = title ? '\\maketitle' : isLatexFloat(node) ? latexFloatContents(node) : node.type.name === 'latex_raw' ? String(node.attrs.source).trim() : '';
     if (source && (parent === document || parent?.type.name === 'latex_include')) {
       const directive = readLatexLayoutChange(source);
       if (directive?.end === source.length && (directive.change.kind === 'columns' || geometryLoaded)) {

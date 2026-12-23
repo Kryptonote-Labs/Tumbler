@@ -69,6 +69,8 @@ import { Transform, type Mapping } from 'prosemirror-transform';
 import { updateLatexBoundary, updateLatexNodeSource as updateNodeSource } from './latex-boundary-step';
 import { LatexProjectFileStep, updateLatexProjectFile } from './latex-project-step';
 export { updateLatexBoundary } from './latex-boundary-step';
+import { isLatexCell, isLatexTable, needsLatexShield, settableCell, splitLatexTable } from './latex-table-text';
+export { isLatexCell, isLatexTable, latexCellSpan, latexTableAround, latexTextTable } from './latex-table-text';
 import { captionClose, captionOpen, isLatexCaption, isLatexFloat, isUnwrittenCaption, splitLatexFloat } from './latex-float';
 export { isLatexCaption, isLatexFloat, isUnwrittenCaption, latexFloatContents } from './latex-float';
 import { noteSchema as schema } from './index';
@@ -173,6 +175,7 @@ export {
   deleteLatexTableColumn,
   deleteLatexTableRow,
   insertLatexTableColumn,
+  growLatexTable,
   insertLatexTableRow,
   latexTableCellSource,
   latexTableCellText,
@@ -783,7 +786,7 @@ function environmentBlock(source: string, position: number, before: string, cont
   }
   const block = source.slice(position, end);
   return {
-    node: floatBlock(block, before, context) ?? schema.nodes.latex_raw!.create({ before, source: block }),
+    node: floatBlock(block, before, context) ?? tabularBlock(block, before, context) ?? schema.nodes.latex_raw!.create({ before, source: block }),
     end,
   };
 }
@@ -795,8 +798,41 @@ function floatBlock(source: string, before: string | null, context: SourceContex
   const { open, close, body } = parts;
   const caption = schema.nodes.latex_caption!.create({ open, close }, inline(body, context));
   if (inlineSource(caption) !== body) return;
-  return schema.nodes.latex_float!.create({ before, open: parts.before, close: parts.after }, caption);
+  const float = (open: string, content: Node | Node[], close: string) =>
+    schema.nodes.latex_float!.create({ before, open, close }, content);
+  // A table keeps the source beside it up to its caption. The float keeps the rest.
+  const below = tableBlock(parts.after.replace(floatEnd, ''), null, context);
+  if (below) return float(parts.before, [caption, below], floatEnd.exec(parts.after)![0]);
+  const [begin = ''] = /^[\s\S]*(?=\\begin\s*\{tabularx?\})/.exec(parts.before) ?? [];
+  const above = begin && splitLatexTable(parts.before) && tableBlock(parts.before.slice(begin.length), null, context);
+  return above ? float(begin, [above, caption], parts.after) : float(parts.before, caption, parts.after);
 }
+const floatEnd = /\s*\\end\s*\{(?:table|figure)\*?\}$/;
+
+/** Read a table with its cells as text, when the page can set it and every cell writes back unchanged. */
+function tableBlock(source: string, before: string | null, context: SourceContext) {
+  const parts = splitLatexTable(source);
+  if (!parts) return;
+  const { latex_table: table, latex_row: row, latex_cell: cell } = schema.nodes;
+  const wide = /[pX]/.test(parts.open.slice(parts.open.lastIndexOf('\\begin')).replace(/^\\begin\s*\{tabularx?\}/, ''));
+  const rows: Node[] = [];
+  for (const { open, cells, close } of parts.rows) {
+    const read: Node[] = [];
+    for (const { body, ...attrs } of cells) {
+      const content = inline(body, context);
+      if (!settableCell(content.content, wide)) return;
+      const node = cell!.create(attrs, content);
+      if (inlineSource(node) !== body) return;
+      read.push(node);
+    }
+    rows.push(row!.create({ open, close }, read));
+  }
+  return table!.create({ before, open: parts.open, close: parts.close }, rows);
+}
+
+/** A table that stands in the text, without a float around it. */
+const tabularBlock = (source: string, before: string | null, context: SourceContext) =>
+  /^\\begin\s*\{tabularx?\}/.test(source) ? tableBlock(source, before, context) : undefined;
 
 /** A bare group can use an earlier break across whitespace, comments and page state. */
 function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {
@@ -1389,6 +1425,15 @@ function blockSource(node: Node): string {
     case 'latex_float':
       result = open + childrenSource(node) + close;
       break;
+    case 'latex_table':
+      result = open + tableRowsSource(node) + close;
+      break;
+    case 'latex_row':
+      result = open + childrenSource(node) + close;
+      break;
+    case 'latex_cell':
+      result = (open ?? (node.childCount ? ' ' : '')) + inlineSource(node) + close;
+      break;
     case 'latex_caption': {
       const ending = close ?? captionClose;
       result = isUnwrittenCaption(node) ? '' : (open ?? captionOpen) + inlineSource(node) + inlineEndComment(node, ending) + ending;
@@ -1476,7 +1521,8 @@ function withBlankLine(before: string) {
  */
 function separatorSource(parent: Node, index: number, authored: string | null = parent.child(index).attrs.before) {
   const node = parent.child(index);
-  if (!inBody(node)) return '';
+  // What a figure or table holds spells its own spacing.
+  if (!inBody(node) || /^latex_(?:float|table|row)$/.test(parent.type.name)) return '';
   let above = index - 1;
   while (above >= 0 && !inBody(parent.child(above))) above--;
   const previous = above < 0 ? undefined : parent.child(above);
@@ -1645,6 +1691,19 @@ function same(mapping: Mapping, old: Node, position: number, node: Node, at: num
   return !start.deleted && start.pos === at + 1;
 }
 
+/** The rows of a table. A bracket that opens a row would otherwise belong to the break before it. */
+function tableRowsSource(table: Node) {
+  let result = '';
+  table.forEach((row, _offset, index) => {
+    const source = blockSource(row);
+    const rules = String(row.attrs.open);
+    const words = source.slice(rules.length);
+    const above = index ? table.child(index - 1) : undefined;
+    result += !/\\/.test(rules) && needsLatexShield(above, words) ? rules + '{}' + words : source;
+  });
+  return result;
+}
+
 function childrenSource(parent: Node) {
   let result = '';
   parent.forEach((child, _offset, index) => {
@@ -1774,34 +1833,56 @@ function documentContext(document: Node) {
   return context;
 }
 
-/** The source of an object: a raw block, a command in text, or a figure or table with its caption. */
-export const latexNodeSource = (node: Node) => isLatexFloat(node) ? blockSource(node) : String(node.attrs.source ?? '');
+/** The source of an object: a raw block, a command in text, or a figure or table with what it holds. */
+export const latexNodeSource = (node: Node) => isLatexFloat(node) || isLatexTable(node) ? blockSource(node) : String(node.attrs.source ?? '');
 
 /**
  * Write the source of an object without overwriting separate concurrent edits to it. A figure or
- * table keeps its caption as text for as long as its source has one that can be.
+ * table keeps its caption and cells as text for as long as its source has some that can be.
  */
 export function updateLatexNodeSource<T extends Transform>(transform: T, position: number, value: string): T {
   const node = transform.doc.nodeAt(position);
-  if (!node || !isLatexFloat(node)) return updateNodeSource(transform, position, value);
+  if (!node || !(isLatexFloat(node) || isLatexTable(node))) return updateNodeSource(transform, position, value);
   if (blockSource(node) === value) return transform;
-  const next = floatBlock(value, node.attrs.before, documentContext(transform.doc));
+  const context = documentContext(transform.doc);
+  const next = (isLatexTable(node) ? tabularBlock : floatBlock)(value, node.attrs.before, context);
   if (!next) {
     const selected = transform instanceof Transaction && transform.selection instanceof NodeSelection && transform.selection.from === position;
     transform.replaceWith(position, position + node.nodeSize, schema.nodes.latex_raw!.create({ before: node.attrs.before, source: value }));
     if (selected) transform.setSelection(NodeSelection.create(transform.doc, position));
     return transform;
   }
-  updateNodeSource(transform, position, String(next.attrs.open), 'open');
-  updateNodeSource(transform, position, String(next.attrs.close), 'close');
-  const [caption, written] = [node.firstChild!, next.firstChild!];
-  if (!caption.eq(written)) transform.replaceWith(position + 1, position + 1 + caption.nodeSize, written);
+  updateTextObject(transform, position, next);
   return transform;
+}
+
+/** Bring a figure, table or row to `next`, replacing only the captions and cells that differ. */
+function updateTextObject(transform: Transform, position: number, next: Node) {
+  const node = transform.doc.nodeAt(position)!;
+  if (node.eq(next)) return;
+  const types = (parent: Node) => parent.children.map(({ type }) => type.name).join();
+  if (node.type !== next.type || node.isTextblock || (isLatexFloat(node) && types(node) !== types(next))) {
+    transform.replaceWith(position, position + node.nodeSize, next);
+    return;
+  }
+  for (const side of ['open', 'close'] as const) updateNodeSource(transform, position, String(next.attrs[side]), side);
+  // Children added or removed in the middle leave the ones around them alone.
+  const spare = Math.min(node.childCount, next.childCount);
+  let start = 0;
+  let end = 0;
+  while (start < spare && node.child(start).eq(next.child(start))) start++;
+  while (end < spare - start && node.child(node.childCount - end - 1).eq(next.child(next.childCount - end - 1))) end++;
+  const positions = [position + 1];
+  for (const child of node.children) positions.push(positions.at(-1)! + child.nodeSize);
+  if (node.childCount === next.childCount)
+    for (let index = node.childCount - end - 1; index >= start; index--) updateTextObject(transform, positions[index]!, next.child(index));
+  else
+    transform.replaceWith(positions[start]!, positions[node.childCount - end]!, next.children.slice(start, next.childCount - end));
 }
 
 /** The block some source makes in a document, such as a figure to insert. */
 export const latexObject = (document: Node, source: string, before: string | null = null) =>
-  floatBlock(source, before, documentContext(document)) ?? schema.nodes.latex_raw!.create({ source, before });
+  floatBlock(source, before, documentContext(document)) ?? tabularBlock(source, before, documentContext(document)) ?? schema.nodes.latex_raw!.create({ source, before });
 
 /**
  * A cell or caption owns its delimiters. Reuse the paragraph model for its contents
@@ -1838,7 +1919,7 @@ export function materializeLatexStructures(document: Node): Transform {
     const raw = node.type.name === 'latex_raw' && (
       !!latexContentsLineAt(node.attrs.source, context.macros) ||
       (context.composedPages && latexComposedPageAt(node.attrs.source)?.inheritedStart === false) || (!!environment && (
-      ['landscape', 'itemize', 'enumerate', 'description', 'figure', 'figure*', 'table', 'table*'].includes(environment) ||
+      ['landscape', 'itemize', 'enumerate', 'description', 'figure', 'figure*', 'table', 'table*', 'tabular', 'tabularx'].includes(environment) ||
       (context.letter && environment === 'letter') || (context.boxes && environment === 'tcolorbox') ||
       (context.proof && environment === 'proof') || context.theorems.has(environment) || latexTextEnvironments.has(environment) || context.titled.has(environment)
     )));
@@ -2191,7 +2272,8 @@ export function latexSourceMap(document: Node) {
     const heading = node.type.name === 'heading' || node.type.name === 'latex_heading';
     const start = block.offset + (heading
       ? (node.attrs.open ?? '\\' + (latexHeadings[node.attrs.level - 1] ?? latexHeadings[0]) + '{').length
-      : isLatexCaption(node) ? (node.attrs.open ?? captionOpen).length : node.attrs.open?.length ?? 0);
+      : isLatexCaption(node) ? (node.attrs.open ?? captionOpen).length
+      : isLatexCell(node) ? (node.attrs.open ?? (node.childCount ? ' ' : '')).length : node.attrs.open?.length ?? 0);
     const offsets = [start];
     inlineSource(node, (position, relative) => { offsets[position] = start + relative; });
     return offsets;

@@ -9,7 +9,7 @@ import { latexEmptyVersos } from '../latex-page-start';
 import { decodeLatexRunningText, latexPageFurniture } from '../latex-page-style';
 import { latexPageMarks } from '../latex-running-marks';
 import { texPoint } from '../latex-size-table';
-import { isLatexCaption } from '../latex-float';
+import { isLatexFloat } from '../latex-float';
 import { latexNodeSource } from '../latex';
 import { isLatexTitle } from '../latex-title';
 import { classRules } from './class-rules';
@@ -77,7 +77,8 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
     let hints = 0;
     for (const set of sheet.blocks) {
       const { parts, hint = 0, ...bare } = set;
-      const block: SetBlock = hint ? { ...bare, bottom: set.bottom - hint } : set;
+      const table = parts?.filter(({ bars }) => bars);
+      const block: SetBlock = hint ? { ...bare, bottom: set.bottom - hint, ...(table?.length && { parts: table }) } : set;
       const raised = hints;
       hints += hint;
       const { opening, penalties } = block;
@@ -378,10 +379,11 @@ export function printPages(
     };
   });
   const floats = new Map(queue.placed.map(({ position, sheet }) => [position, Math.floor(sheet / columns)]));
-  /** A caption goes wherever its figure went. */
+  /** The words of a figure or table go wherever it went. */
   const owner = (position: number) => {
     const $position = document.resolve(position);
-    return isLatexCaption($position.parent) ? $position.before(-1) : position;
+    for (let depth = $position.depth; depth > 0; depth--) if (isLatexFloat($position.node(depth))) return $position.before(depth);
+    return position;
   };
   return { pages, pageAt: (position) => floats.get(owner(position)) ?? starts.findLastIndex((start) => start <= position) + 1 };
 }

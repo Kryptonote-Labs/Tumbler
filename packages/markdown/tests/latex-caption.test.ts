@@ -117,7 +117,7 @@ function typeset(source: string) {
 }
 type Set = ReturnType<typeof typeset>['placed']['sheets'][number]['rows'];
 /** Baselines of the text in PDF points, from the top of the page. */
-const baselines = (rows: Set) => rows.filter(({ line }) => line).map(({ baseline }) => baseline * 0.75);
+const baselines = (rows: Set) => rows.filter(({ line, block }) => line && !block.frame).map(({ baseline }) => baseline * 0.75);
 
 const long = 'A caption that says rather a lot about the lamp, the gulls and the notebook, so that it needs more than one line of the page';
 /** What pdfTeX prints. */

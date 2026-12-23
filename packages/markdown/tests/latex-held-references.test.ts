@@ -4,7 +4,7 @@ import type { Decoration, DecorationSet } from 'prosemirror-view';
 import { parseLatex } from '../src/latex';
 import { latexHeldReferences, latexNumberingPlugin } from '../src/latex-numbering-view';
 
-test('a table hears when a number a cell refers to changes', () => {
+test('a table TeX draws hears when a number a cell refers to changes', () => {
   const plugin = latexNumberingPlugin();
   const doc = parseLatex(String.raw`\documentclass{article}
 \begin{document}
@@ -12,7 +12,7 @@ test('a table hears when a number a cell refers to changes', () => {
 \section{Two}\label{two}
 \begin{table}
 \caption{Results}
-\begin{tabular}{l}From \ref{two}\end{tabular}
+\begin{tabular}{l}\multirow{2}{*}{From \ref{two}}\end{tabular}
 \end{table}
 \end{document}`);
   let state = EditorState.create({ doc, plugins: [plugin] });

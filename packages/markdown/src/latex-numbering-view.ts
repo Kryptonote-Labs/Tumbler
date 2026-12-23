@@ -5,6 +5,7 @@ import { ReplaceStep } from 'prosemirror-transform';
 import { Decoration, DecorationSet } from 'prosemirror-view';
 import { latexNumbering } from './latex-numbering';
 import { isLatexCaption, isLatexFloat, latexFloatContents } from './latex-float';
+import { isLatexCell } from './latex-table-text';
 import { latexPrintedReference, readLatexReferenceNames } from './latex-cleveref';
 
 /**
@@ -121,7 +122,7 @@ function editsProse(tr: Transaction) {
   const start = tr.before.resolve(step.from);
   // The first and last words of a caption bring its number and take it away.
   const caption = isLatexCaption(start.parent) && start.parent.childCount > 0;
-  if (!(caption || start.parent.type.name === 'paragraph') || !start.sameParent(tr.before.resolve(step.to)))
+  if (!(caption || isLatexCell(start.parent) || start.parent.type.name === 'paragraph') || !start.sameParent(tr.before.resolve(step.to)))
     return false;
   const after = tr.doc.nodeAt(start.before());
   return !!after && !(caption && !after.childCount) && !isLabelParagraph(start.parent) && !isLabelParagraph(after) &&

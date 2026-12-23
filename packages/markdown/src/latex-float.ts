@@ -2,6 +2,7 @@ import type { Node } from 'prosemirror-model';
 import { outsidePanels, readLatexFigure } from './latex-figures';
 import { readLatexDrawing } from './latex-drawings';
 import { latexEnvironmentName } from './latex-environments';
+import { latexTableAround, latexTextTable } from './latex-table-text';
 import { environmentAt, latexCommands } from './latex-syntax';
 
 /** The caption commands an editor writes. An unwritten caption has none until it holds words. */
@@ -14,8 +15,11 @@ export const isLatexCaption = (node: Node | null | undefined) => node?.type.name
 /** Whether a caption is only a place to write one. It adds nothing to the source. */
 export const isUnwrittenCaption = (node: Node) => isLatexCaption(node) && node.attrs.open === null && !node.childCount;
 
-/** The object a caption belongs to, without the caption, as the page draws it. */
-export const latexFloatContents = (float: Node) => String(float.attrs.open) + String(float.attrs.close);
+/** The source a figure or table holds besides its caption and the rows of its table. */
+export function latexFloatContents(float: Node) {
+  const table = latexTextTable(float)?.table;
+  return String(float.attrs.open) + (table ? latexTableAround(table) : '') + String(float.attrs.close);
+}
 
 /** Whether the braces in some source all close, leaving out comments and escapes. */
 function balanced(source: string) {
@@ -69,6 +73,6 @@ export function splitLatexFloat(source: string) {
 }
 
 /** Whether a float prints its caption above what it holds. */
-export const captionAbove = (float: Node) =>
+export const captionAbove = (float: Node) => latexTextTable(float) ? isLatexCaption(float.firstChild) :
   !/\\(?:includegraphics|input|rule|f(?:rame)?box|begin\s*\{(?!center|figure|table\*?\}))/.test(
     String(float.attrs.open).replace(/(^|[^\\])%[^\n]*/g, '$1'));

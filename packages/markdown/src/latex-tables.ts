@@ -36,8 +36,10 @@ export type LatexTabular = {
   rowStarts: number[];
   /** Text after the last row, usually a closing rule. */
   tail: string;
-  /** Rows and columns can be added and removed only when every row is a plain grid. */
+  /** Every row is a plain grid, with a cell for each column. */
   grid: boolean;
+  /** Rows and columns can be added and removed. Cells that span rows are edited as LaTeX. */
+  resizable: boolean;
 };
 
 type NaturalColumn = { align: 'left' | 'center' | 'right'; padBefore: boolean; padAfter: boolean };
@@ -96,7 +98,7 @@ export function latexNaturalTableWidths(table: LatexTabular, typography: LatexTy
 }
 
 const rule =
-  /^(?:\s*(?:\\(?:hline|toprule|midrule|bottomrule)\b|\\(?:cline|cmidrule)\s*(?:\([^)]*\))?\s*(?:\[[^\]]*\])?\s*\{[^}]*\}))+\s*/;
+  /^(?:\s*(?:\\(?:hline|toprule|midrule|bottomrule)\b|\\addlinespace\b(?:\s*\[[^\]]*\])?|\\(?:cline|cmidrule)\s*(?:\([^)]*\))?\s*(?:\[[^\]]*\])?\s*\{[^}]*\}))+\s*/;
 
 /** Split column specification tokens such as `l`, `p{3cm}` or `|`, or undefined for `*{…}`. */
 function columnsOf(spec: string) {
@@ -191,6 +193,12 @@ function captionRow(source: string) {
   return false;
 }
 
+/** How many columns a cell covers. */
+const spanOf = ({ body }: Cell) => {
+  const span = readLatexCellSpan(body);
+  return span?.kind === 'column' ? span.count : 1;
+};
+
 /** Read a table's row source, including the separate roles that continue across pages. */
 export function readLatexTabular(source: string): LatexTabular | undefined {
   let environment: ReturnType<typeof environmentAt>;
@@ -271,6 +279,11 @@ export function readLatexTabular(source: string): LatexTabular | undefined {
   // A tabular outside a float has no caption slot. A center wrapper is still editable.
   const caption = /^\s*\\begin\s*\{(?:table|figure)\*?\}/.test(source);
   const width = columns?.length;
+  const resizable =
+    !continuing &&
+    !!width &&
+    rows.every(({ cells }) =>
+      !cells.some(({ body }) => /\\multirow\b/.test(body)) && cells.reduce((sum, cell) => sum + spanOf(cell), 0) <= width);
   const grid =
     !continuing &&
     !!width &&
@@ -293,6 +306,7 @@ export function readLatexTabular(source: string): LatexTabular | undefined {
     rowStarts,
     tail,
     grid,
+    resizable,
   };
 }
 
@@ -401,27 +415,21 @@ export function setLatexTableCell(source: string, row: number, column: number, v
   return splice(source, table.start, table.end, table.rows.map(rowSource).join('') + table.tail);
 }
 
-const blankRow = (columns: number, end: string): Row => ({
-  rules: '\n',
-  cells: Array.from({ length: columns }, (_, index) => ({
-    lead: index ? ' ' : '',
-    body: '',
-    trail: ' ',
-  })),
-  end,
-});
+/** One space, so words written in it are spaced like those in any other cell. */
+const blankCell = (): Cell => ({ lead: '', body: '', trail: ' ' });
+const blankRow = (columns: number, end: string): Row => ({ rules: '\n', cells: Array.from({ length: columns }, blankCell), end });
 
 /** Add an empty row before or after `row`. */
 export function insertLatexTableRow(source: string, row: number, after: boolean) {
   const table = readLatexTabular(source);
-  if (!table?.grid) return source;
+  if (!table?.resizable) return source;
   const at = Math.min(table.rows.length, row + (after ? 1 : 0));
   const template = table.rows[Math.min(row, table.rows.length - 1)];
   const end = template?.end || '\\\\';
   // The last row may have no `\\`; give it one so the new row starts on a row of its own.
   const lastRow = table.rows.at(-1);
   if (lastRow && !lastRow.end) lastRow.end = ' \\\\';
-  const inserted = blankRow(table.spec.columns.length, end.startsWith(' ') ? end : ' ' + end);
+  const inserted = blankRow(table.spec.columns.length, end.trimStart());
   const following = table.rows[at];
   // Keep the opening rule above the grid and the header rule above the first body row.
   if (following && (at === 0 || (at === 1 && after)) && following.rules.trim()) {
@@ -435,7 +443,7 @@ export function insertLatexTableRow(source: string, row: number, after: boolean)
 export function deleteLatexTableRow(source: string, row: number) {
   const table = readLatexTabular(source);
   const removed = table?.rows[row];
-  if (!table?.grid || !removed || table.rows.length < 2) return source;
+  if (!table?.resizable || !removed || table.rows.length < 2) return source;
   table.rows.splice(row, 1);
   const next = table.rows[row];
   if (next && removed.rules.trim() && !next.rules.trim()) next.rules = removed.rules;
@@ -460,14 +468,53 @@ function shiftColumnRules(table: LatexTabular, column: number, change: -1 | 1) {
   table.tail = shift(table.tail);
 }
 
+/** The cell that covers a column, and how far into it the column is. */
+function cellAt(cells: readonly Cell[], column: number) {
+  let start = 0;
+  for (const [index, cell] of cells.entries()) {
+    const end = start + spanOf(cell);
+    if (column < end) return { index, start, into: column - start };
+    start = end;
+  }
+  return { index: cells.length, start, into: 0 };
+}
+
+const resizeSpan = (cell: Cell, change: -1 | 1) => {
+  cell.body = cell.body.replace(/(\\multicolumn\s*\{\s*)(\d+)/, (_, command: string, count: string) => command + (Number(count) + change));
+};
+
+/** Give a table at least this many rows and columns, adding empty ones at its end. */
+export function growLatexTable(source: string, rows: number, columns: number) {
+  const { rows: { length }, spec: { columns: { length: width } }, resizable } = readLatexTabular(source) ?? { rows: [], spec: { columns: [] }, resizable: false };
+  if (!resizable) return source;
+  let next = source;
+  for (let column = width; column < columns; column++) next = insertLatexTableColumn(next, column - 1, true);
+  if (rows <= length) return next;
+  next = insertLatexTableRow(next, length - 1, true);
+  const table = readLatexTabular(next)!;
+  const blank = table.rows.at(-1)!;
+  // Repeating a row spares reading the whole table again for each one.
+  while (table.rows.length < rows) table.rows.push({ ...blank, cells: blank.cells.map((cell) => ({ ...cell })) });
+  return writeLatexTabular(next, table);
+}
+
 /** Add an empty column before or after `column`, aligned like the column beside it. */
 export function insertLatexTableColumn(source: string, column: number, after: boolean) {
   const table = readLatexTabular(source);
-  if (!table?.grid || !table.spec.columns[column]) return source;
+  if (!table?.resizable || !table.spec.columns[column]) return source;
   const at = column + (after ? 1 : 0);
   const like = table.spec.columns[column]!.replace(/[|]+/g, '').replace(/^[@!<>]\{[^}]*\}/, '');
   table.spec.columns.splice(at, 0, /^[lcr]/.test(like) ? like[0]! : like);
-  for (const row of table.rows) row.cells.splice(at, 0, { lead: ' ', body: '', trail: ' ' });
+  for (const { cells } of table.rows) {
+    const found = cellAt(cells, at);
+    // A cell on both sides of the new column stretches over it.
+    if (found.into) resizeSpan(cells[found.index]!, 1);
+    else if (found.start === at) {
+      const last = found.index === cells.length ? cells.at(-1) : undefined;
+      if (last) last.trail ||= ' ';
+      cells.splice(found.index, 0, blankCell());
+    }
+  }
   shiftColumnRules(table, at, 1);
   return writeLatexTabular(source, table);
 }
@@ -475,24 +522,31 @@ export function insertLatexTableColumn(source: string, column: number, after: bo
 /** Remove a column and its cells. */
 export function deleteLatexTableColumn(source: string, column: number) {
   const table = readLatexTabular(source);
-  if (!table?.grid || table.spec.columns.length < 2 || !table.spec.columns[column]) return source;
+  if (!table?.resizable || table.spec.columns.length < 2 || !table.spec.columns[column]) return source;
   table.spec.columns.splice(column, 1);
-  for (const row of table.rows) row.cells.splice(column, 1);
+  for (const { cells } of table.rows) {
+    const { index } = cellAt(cells, column);
+    const cell = cells[index];
+    if (!cell) continue;
+    if (spanOf(cell) > 1) resizeSpan(cell, -1);
+    else if (cells.length > 1) cells.splice(index, 1);
+    else cell.body = '';
+  }
   shiftColumnRules(table, column, -1);
   return writeLatexTabular(source, table);
 }
 
 /** A new table with a header row, ready for a caption. */
 export function latexTableSource(rows = 3, columns = 3) {
-  const row = (text: string) => Array.from({ length: columns }, () => text).join(' & ') + ' \\\\';
+  const row = Array.from({ length: columns }, () => ' ').join('&') + '\\\\';
   return [
     '\\begin{table}[htbp]',
     '\\centering',
     '\\begin{tabular}{' + 'l'.repeat(columns) + '}',
     '\\hline',
-    row(''),
+    row,
     '\\hline',
-    ...Array.from({ length: rows - 1 }, () => row('')),
+    ...Array.from({ length: rows - 1 }, () => row),
     '\\hline',
     '\\end{tabular}',
     '\\end{table}',

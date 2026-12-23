@@ -1,5 +1,9 @@
+import { latexCellSelection } from './latex-cell-selection';
+import { insideText, tabbedText } from './latex-table-copy';
+import { tableEdge, tableEnter, tableEscape, tableTab } from './latex-table-keys';
+import { isLatexCell } from './latex-table-text';
 import { addLatexFormattingPackages, toggleLatexStyle } from './latex-format-commands';
-import { setLatexAlignment } from './latex-alignment';
+import { setLatexAlignment } from './latex-alignment-commands';
 import {
   baseKeymap,
   chainCommands,
@@ -89,7 +93,7 @@ export function latexHeading(level: number, command?: 'part' | 'chapter'): Comma
     const tr = state.tr;
     state.doc.nodesBetween(from, to, (node, position) => {
       if (!node.isTextblock) return;
-      if (latexLetterPart(node) || isLatexField(node) || isLatexCaption(node)) return false;
+      if (latexLetterPart(node) || isLatexField(node) || isLatexCaption(node) || isLatexCell(node)) return false;
       setLatexHeadingLevel(tr, position, level, command);
       return false;
     });
@@ -101,7 +105,9 @@ export function latexHeading(level: number, command?: 'part' | 'chapter'): Comma
 
 export function insertLatexMath(display: boolean): Command {
   return (state, dispatch) => {
-    const type = schema.nodes[display ? 'latex_display_math' : 'latex_math']!;
+    // A cell or caption holds only what stands in a line.
+    const { parent } = state.selection.$from;
+    const type = schema.nodes[display && !isLatexCell(parent) && !isLatexCaption(parent) ? 'latex_display_math' : 'latex_math']!;
     const source = state.doc.textBetween(state.selection.from, state.selection.to, ' ');
     dispatch?.(state.tr.replaceSelectionWith(type.create({ source }), false).scrollIntoView());
     return true;
@@ -439,6 +445,7 @@ export function latexState(
       latexInputRules(),
       latexNumberingPlugin(),
       latexObjectSelection(),
+      latexCellSelection(),
       latexIncludeEditing(),
       notePresencePlugin(),
       noteProofreadingPlugin(),
@@ -459,12 +466,13 @@ export function latexState(
         'Mod-Shift-j': setLatexAlignment('justify'),
         'Mod-m': insertLatexMath(false),
         'Shift-Mod-m': insertLatexMath(true),
-        Backspace: chainCommands(undoInputRule, captionEdge(true), titleEdge(true), letterEdge(true), pageEdge(true), joinSourceParagraphs(true)),
-        Delete: chainCommands(captionEdge(false), titleEdge(false), letterEdge(false), pageEdge(false), joinSourceParagraphs(false)),
-        Enter: chainCommands(captionEnter, titleEnter, letterEnter, continueParagraph),
-        'Shift-Enter': captionEnter,
-        Tab: sinkListItem(schema.nodes.list_item!),
-        'Shift-Tab': liftListItem(schema.nodes.list_item!),
+        Backspace: chainCommands(undoInputRule, tableEdge(true), captionEdge(true), titleEdge(true), letterEdge(true), pageEdge(true), joinSourceParagraphs(true)),
+        Delete: chainCommands(tableEdge(false), captionEdge(false), titleEdge(false), letterEdge(false), pageEdge(false), joinSourceParagraphs(false)),
+        Enter: chainCommands(tableEnter(1), captionEnter, titleEnter, letterEnter, continueParagraph),
+        'Shift-Enter': chainCommands(tableEnter(-1), captionEnter),
+        Escape: tableEscape,
+        Tab: chainCommands(tableTab(1), sinkListItem(schema.nodes.list_item!)),
+        'Shift-Tab': chainCommands(tableTab(-1), liftListItem(schema.nodes.list_item!)),
         ...Object.fromEntries(
           [0, 1, 2, 3, 4, 5].map((level) => ['Mod-Alt-' + level, latexHeading(level)]),
         ),
@@ -516,7 +524,9 @@ export function latexState(
           handleDOMEvents: { mousedown: continueAfterLatexBlock },
           domParser: latexEditorDOMParser,
           ...latexClipboard(schema, (text) => parseLatex(pastedLatexText(text)).content),
-          clipboardTextSerializer: ({ content }) =>
+          // Words from inside a table or caption leave the figure around them behind.
+          transformCopied: insideText,
+          clipboardTextSerializer: ({ content, openStart }) => (openStart === 1 && tabbedText(content)) ||
             serializeLatex(
               schema.topNodeType.create(
                 null,
