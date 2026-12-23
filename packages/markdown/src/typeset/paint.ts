@@ -25,12 +25,33 @@ function shape(d: string) {
   return path;
 }
 
+/**
+ * Put a bar on whole pixels, so rules of one thickness look alike wherever they fall. Rules that meet still
+ * meet, and blocks side by side leave no seam. A rule thinner than a pixel fills one, drawn lighter the thinner it is.
+ */
+export function pixelBox({ x, y, width, height }: { x: number; y: number; width: number; height: number }) {
+  const thickness = Math.min(width, height);
+  const pixels = Math.max(1, Math.round(thickness));
+  const inset = pixels < 3 ? (thickness - pixels + 1) / 2 : 0.5;
+  const left = Math.floor(x + inset);
+  const top = Math.floor(y + inset);
+  return {
+    x: left,
+    y: top,
+    width: Math.floor(x + width - inset) + 1 - left,
+    height: Math.floor(y + height - inset) + 1 - top,
+    alpha: Math.min(1, Math.sqrt(thickness)),
+  };
+}
+
 /** Draw the rows between two heights. The context's transform decides the size, so text stays sharp at any zoom. */
 export function paintRows(context: Context, { sheets, marks = [] }: Pick<PlacedDocument, 'sheets'> & { marks?: readonly Mark[] }, top: number, bottom: number, { ink, left, width, colour: shade = (colour) => colour }: PaintOptions) {
   context.textBaseline = 'alphabetic';
   context.textAlign = 'left';
   context.fontKerning = 'normal';
   let font = '';
+  const { a, d, e, f } = context.getTransform();
+  const scale = { x: a, y: d, left: e, top: f };
 
   function text(value: string, look: Look, x: number, baseline: number) {
     const { css, size } = look.font;
@@ -44,8 +65,11 @@ export function paintRows(context: Context, { sheets, marks = [] }: Pick<PlacedD
     }
   }
   function bar(x: number, y: number, length: number, height: number, colour: string) {
+    const box = pixelBox({ x: x * scale.x + scale.left, y: y * scale.y + scale.top, width: length * scale.x, height: height * scale.y });
     context.fillStyle = colour;
-    context.fillRect(x, y, length, height);
+    context.globalAlpha = box.alpha;
+    context.fillRect((box.x - scale.left) / scale.x, (box.y - scale.top) / scale.y, box.width / scale.x, box.height / scale.y);
+    context.globalAlpha = 1;
   }
   function maths(marks: readonly MathsMark[], left: number, baseline: number, size: number, ink: string) {
     for (const mark of marks) {
