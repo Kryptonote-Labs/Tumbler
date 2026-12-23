@@ -17,7 +17,7 @@ import { createCache, createFonts, placeSheets, printPages, setDocument } from '
 
 const measure = (text: string) => ({ width: text.length * 6, height: 8, depth: 2 });
 
-function typeset(doc: Node) {
+function typeset(doc: Node, spread?: number) {
   const prefix = latexEffectivePrefix(doc);
   const layout = latexPageLayout(prefix);
   const macros = readLatexTextMacros(prefix);
@@ -28,7 +28,7 @@ function typeset(doc: Node) {
     cache: createCache(),
     block(node) {
       const references = readLatexReferenceList(latexNodeSource(node), prefix);
-      return references && { references };
+      return references && { references: { ...references, ...(spread && { spread }) } };
     },
     inline(node) {
       const source = String(node.attrs.source);
@@ -111,4 +111,13 @@ test('the commands a style defines are written out', () => {
     label: String.raw`{E\textsuperscript{+}01}`, named: true,
     source: String.raw`\rule{3em}{0.4pt}\,, \emph{Tides}, doi: 10.1/a\_b.`,
   });
+});
+
+test('a style can set its list with the lines further apart', () => {
+  const doc = article(list(entries));
+  const gap = (spread?: number) => {
+    const baselines = typeset(doc, spread).pages[0]!.columns[0]!.sheet.rows.filter(({ line }) => line).map(({ baseline }) => baseline);
+    return baselines[3]! - baselines[2]!;
+  };
+  expect(gap(2)).toBeCloseTo(2 * gap());
 });

@@ -19,6 +19,8 @@ export type LatexReferenceList = {
   hang?: string;
   /** The room between two entries, when it is not that of other lists. */
   gap?: string;
+  /** How far apart its lines stand, in lines of the text. */
+  spread?: number;
 };
 
 /** The last value a preamble gives a length. */

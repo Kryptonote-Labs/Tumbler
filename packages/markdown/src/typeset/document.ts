@@ -1002,7 +1002,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       list: (spacing, items) => list(state, spacing, false, items),
       place(lines, spacing) {
         column.skip(spacing.paragraph, spacing.flex.paragraph);
-        const { penalties } = place(node, position, position, lines, leadingOf(state), []);
+        const { penalties } = place(node, position, position, lines, leadingOf(state) * (printed.spread ?? 1), []);
         Object.assign(penalties!, { club: Math.max(penalties!.club, 4000), widow: 4000 });
         afterHeading = false;
       },
