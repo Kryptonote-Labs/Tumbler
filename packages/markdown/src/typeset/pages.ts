@@ -173,11 +173,12 @@ export function printPages(
         lift(item);
         continue;
       }
+      // The title has left the column, but a break below it still ends its page.
+      if (boundary && (started || (title && slot === 0))) {
+        cut = index;
+        break;
+      }
       if (started) {
-        if (boundary) {
-          cut = index;
-          break;
-        }
         const penalty = held ? never : item.penalty;
         const candidate = pageCost(goal() - used - notes, stretch + (notes ? 4 * texPoint : 0), capacity(), penalty);
         if (used + notes - capacity() > goal()) {

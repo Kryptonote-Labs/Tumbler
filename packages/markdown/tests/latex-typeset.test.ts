@@ -152,3 +152,12 @@ test('a heading that opens a page belongs to that page', () => {
   doc.descendants((node, position) => void (node.type.name.endsWith('heading') && (heading = position)));
   expect(typeset(doc).print().pageAt(heading)).toBe(1);
 });
+
+test('a chapter leaves a title set across two columns on its own page', () => {
+  const doc = parseLatex('\\documentclass[twocolumn]{report}\n\\title{Rivers}\n\\author{A. Writer}\n\\begin{document}\n\\maketitle\n\n\\chapter{Source}\n\nWater rises here.\n\\end{document}\n');
+  const { pages, pageAt } = typeset(doc).print();
+  let chapter = -1;
+  doc.descendants((node, position) => void (node.textContent === 'Source' && chapter < 0 && (chapter = position)));
+  expect(pages).toHaveLength(2);
+  expect(pageAt(chapter)).toBe(1);
+});
