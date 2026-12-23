@@ -11,7 +11,7 @@ import { readLatexSubfigures } from './latex-figures';
 import { readLatexCodeBlock } from './latex-code';
 import { latexBoxTitle, latexEnvironmentName, latexEnvironmentOption, readLatexTheorems, type LatexTheoremStyle } from './latex-environments';
 import { latexCommandDefinition, readLatexTextMacros } from './latex-macros';
-import { latexRomanNumber } from './latex-number-format';
+import { latexNoteSymbol, latexRomanNumber } from './latex-number-format';
 import { latexItemLabel, latexListOptions } from './latex-list';
 import { readLatexBookMatter, readLatexClass } from './latex-flow';
 import type { Node } from 'prosemirror-model';
@@ -27,6 +27,8 @@ export type LatexNumbering = {
   /** Label keys and the text `\ref` prints for them. */
   labels: Map<string, string>;
   labelTypes: Map<string, string>;
+  /** Where each label stands, and the heading or caption it names. */
+  labelPlaces: Map<string, { position: number; title: string }>;
   algorithms: Map<number, string>;
   listings: Map<number, string>;
   containers: Map<number, { title: string; kind: 'theorem' | 'proof' | 'box'; style?: LatexTheoremStyle }>;
@@ -206,7 +208,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
   const floatCount = { figure: 0, table: 0 };
   let appendix = false;
   let mainMatter = true;
-  let current: { number: string; type: string } | undefined;
+  let current: { number: string; type: string; title?: string } | undefined;
   let algorithm = 0;
   const theoremCounts = new Map<string, number>();
   const labelScopes: { end: number; previous: typeof current }[] = [];
@@ -219,12 +221,14 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     floats: new Map(),
     labels: new Map(),
     labelTypes: new Map(),
+    labelPlaces: new Map(),
     algorithms: new Map(),
     containers: new Map(),
     listings: new Map(),
     footnotes: new Map(),
   };
   // A footnote the editor cannot see, such as one in a caption, makes later marks unknown.
+  let thanks = 0;
   const bodyFootnotes = { count: 0, known: true };
 
   const value = (name: string): string => {
@@ -238,19 +242,22 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
   // Standard book and report formats guard the chapter prefix with \ifnum\c@chapter>0.
   const chapterNumber = (count: number) =>
     chapters && (counters.get('chapter') ?? 0) > 0 ? value('chapter') + '.' + count : String(count);
-  const recordLabel = (source: string, end: number, text: string, kind: string) => {
+  let at = 0;
+  const recordLabel = (source: string, end: number, text: string, kind: string, title = '') => {
     const key = argument(source, end)?.value;
     if (!key) return;
     result.labels.set(key, text);
     result.labelTypes.set(key, kind);
+    result.labelPlaces.set(key, { position: at, title });
   };
-  const labelsIn = (source: string, text: string, kind: string) => {
+  const labelsIn = (source: string, text: string, kind: string, title?: string) => {
     for (const command of numberingCommands(source))
-      if (command.name === 'label') recordLabel(source, command.end, text, kind);
+      if (command.name === 'label') recordLabel(source, command.end, text, kind, title);
   };
 
   document.descendants((node, position, parent) => {
     if (opaque) return false;
+    at = position;
     while (labelScopes.length && position >= labelScopes.at(-1)!.end)
       current = labelScopes.pop()!.previous;
     while (lists.length && position >= lists.at(-1)!.end) lists.pop();
@@ -329,7 +336,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         bodyFootnotes.count = 0;
         floatCount.figure = floatCount.table = 0;
       }
-      current = { number: value(name), type: appendix ? 'appendix' : name };
+      current = { number: value(name), type: appendix ? 'appendix' : name, title: node.textContent };
       result.headings.set(position, { number: current.number, command: name, ...(appendix && name === 'chapter' ? { appendix: true } : {}) });
       return true;
     }
@@ -364,19 +371,25 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       const source = resolveLatexIncludes(
         document, position, resolveLatexConditionals(latexNodeSource(node), prefix),
       ).trimStart();
-      const explicit = type === 'latex_inline' && /^\\footnote\s*\[\s*([+-]?\d+)\s*\]\s*\{/.exec(source);
+      if (type === 'latex_inline' && /^\\thanks\s*\{/.test(source)) {
+        result.footnotes.set(position, latexNoteSymbol(++thanks));
+        return false;
+      }
+      const explicit = type === 'latex_inline' && /^\\footnote(?:(?:text)?\s*\[\s*([+-]?\d+)\s*\]\s*\{|mark\s*\[\s*([+-]?\d+)\s*\]$)/.exec(source);
       if (explicit) {
-        const mark = Number(explicit[1]);
+        const mark = Number(explicit[1] ?? explicit[2]);
         result.footnotes.set(position, footnotes === bodyFootnotes ? String(mark) : alph(mark).toLowerCase());
         return false;
       }
-      if (type === 'latex_inline' && /^\\footnote\s*\{/.test(source)) {
+      const note = type === 'latex_inline' && /^\\footnote(?:(text)?\s*\{|mark(?:\{\})?$)/.exec(source);
+      if (note) {
         if (footnotes.known) {
-          footnotes.count++;
+          // The text of a note written apart belongs to the last mark.
+          if (!note[1]) footnotes.count++;
           result.footnotes.set(position, footnotes === bodyFootnotes
             ? String(footnotes.count) : alph(footnotes.count).toLowerCase());
         }
-        if (/\\footnote(?:mark|text)?\b/.test(source.slice(9))) footnotes.known = false;
+        if (/\\footnote(?:mark|text)?\b/.test(source.slice(note[0].length))) footnotes.known = false;
         return false;
       }
       // The notes of a table whose cells are text are counted one by one, below.
@@ -446,7 +459,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       if (kind) {
         const body = source.replace(subfloats, '');
         const long = environment === 'longtable' ? chapterNumber(++floatCount.table) : undefined;
-        const captions: { scope: LatexCommandScope | undefined; number: string }[] = [];
+        const captions: { scope: LatexCommandScope | undefined; number: string; title: string }[] = [];
         for (const command of numberingCommands(body)) {
           let scope = captions.at(-1)?.scope;
           while (scope && !withinScope(command.scope, scope)) {
@@ -455,13 +468,13 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
           }
           if (command.name === 'label') {
             const caption = captions.at(-1);
-            if (caption) recordLabel(body, command.end, caption.number, kind);
-            else if (current) recordLabel(body, command.end, current.number, current.type);
+            if (caption) recordLabel(body, command.end, caption.number, kind, caption.title);
+            else if (current) recordLabel(body, command.end, current.number, current.type, current.title);
             continue;
           }
           if (command.name !== 'caption' || body[whitespaceEnd(body, command.end)] === '*') continue;
           const number = long ?? chapterNumber(++floatCount[kind]);
-          captions.push({ scope: command.scope, number });
+          captions.push({ scope: command.scope, number, title: argument(body, command.end)?.value.replace(/\\label\s*\{[^{}]*\}/g, '').trim() ?? '' });
           if (!result.floats.has(position)) {
             result.floats.set(position, { kind, number });
             const panels = readLatexSubfigures(source).filter(panel => panel.caption);
@@ -477,7 +490,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         return false;
       }
       // A label in plain text refers to the most recent numbered heading.
-      if (type === 'latex_inline' && current && !isLatexCaption(parent)) labelsIn(source, current.number, current.type);
+      if (type === 'latex_inline' && current && !isLatexCaption(parent)) labelsIn(source, current.number, current.type, current.title);
       return false;
     }
     return true;

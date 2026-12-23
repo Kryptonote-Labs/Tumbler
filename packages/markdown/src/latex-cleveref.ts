@@ -14,6 +14,12 @@ const families = new Map([
 ]);
 const plurals = new Map([['appendix', 'appendices'], ['corollary', 'corollaries']]);
 
+/** What \autoref calls each type, where that is not its own name with a capital. */
+const autoNames = new Map([
+  ...['section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph', 'chapter'].map((type) => [type, type] as const),
+  ...['enumi', 'enumii', 'enumiii', 'enumiv'].map((type) => [type, 'item'] as const),
+]);
+
 function referenceNames(prefix: string) {
   const lower = new Map<string, readonly [string, string]>();
   const upper = new Map<string, readonly [string, string]>();
@@ -49,13 +55,27 @@ export function latexPrintedReference(
   source: string,
   numbers: LatexNumbering | undefined,
   names: ReturnType<typeof referenceNames>,
+  /** The number of the page a position prints on. */
+  page?: (position: number) => string | undefined,
 ) {
-  const match = /^\\(ref|eqref|cref|Cref)\s*\{([^{}]+)\}$/.exec(source.trim());
+  const match = /^\\(ref|eqref|cref|Cref|pageref|nameref|autoref)\*?\s*\{([^{}]+)\}$/.exec(source.trim());
   if (!match) return;
   const [, command, keys] = match;
   if (command === 'ref' || command === 'eqref') {
     const number = numbers?.labels.get(keys!.trim());
     return { text: number && (command === 'eqref' ? '(' + number + ')' : number) };
+  }
+  if (command === 'pageref' || command === 'nameref') {
+    const place = numbers?.labelPlaces.get(keys!.trim());
+    return { text: place && (command === 'nameref' ? place.title || undefined : page?.(place.position)) };
+  }
+  if (command === 'autoref') {
+    const type = numbers?.labelTypes.get(keys!.trim());
+    const number = numbers?.labels.get(keys!.trim());
+    if (!type || !number) return { text: undefined };
+    // Theorems and the like go by the name they were defined with.
+    const name = autoNames.get(type) ?? titleCase(type);
+    return { text: name + '\u00a0' + number };
   }
   if (!names) return;
   const grouped = new Map<string, string[]>();
