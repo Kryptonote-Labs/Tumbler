@@ -160,6 +160,7 @@ export {
   setLatexFigureImage,
   setLatexFigureWidth,
 } from './latex-figures';
+export { readLatexCaptionStyle } from './latex-caption-style';
 export {
   deleteLatexTableColumn,
   deleteLatexTableRow,
