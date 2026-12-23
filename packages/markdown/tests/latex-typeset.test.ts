@@ -180,11 +180,22 @@ test('a right-hand start leaves the page before it blank', () => {
   expect(typeset(doc).print().pages.map(({ number }) => number)).toEqual(['1', '2', '3']);
 });
 
+test('a title page after another page prints no header or footer, and counts from one', () => {
+  const doc = parseLatex('\\documentclass{book}\n\\title{Rivers}\n\\author{A. Writer}\n\\begin{document}\n\\begin{titlepage}\nCover\n\\end{titlepage}\n\n\\maketitle\n\n\\chapter{Source}\n\nWater rises here.\n\\end{document}\n');
+  const { pages } = typeset(doc).print();
+  expect(pages.map(({ number, marks }) => [number, marks.length > 0])).toEqual([['1', false], ['2', true], ['1', false], ['2', true], ['3', true]]);
+});
+
 test('a heading that opens a page belongs to that page', () => {
   const doc = article('One\n\n\\newpage\n\n\\section{Two}');
   let heading = 0;
   doc.descendants((node, position) => void (node.type.name.endsWith('heading') && (heading = position)));
   expect(typeset(doc).print().pageAt(heading)).toBe(1);
+});
+
+test('a caret past the end of the printed document is on its last page', () => {
+  const doc = article('One\n\n\\newpage\n\nTwo');
+  expect(typeset(doc).print().pageAt(doc.content.size + 5)).toBe(1);
 });
 
 test('a chapter leaves a title set across two columns on its own page', () => {

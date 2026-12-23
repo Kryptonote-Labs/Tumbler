@@ -36,7 +36,7 @@ export type PrintedPage = {
 };
 export type PrintedDocument = {
   pages: PrintedPage[];
-  /** The page that holds a document position, counting from 0. */
+  /** The page that holds a document position, counting from 0. Text written since it was printed is on the last page. */
   pageAt(position: number): number;
 };
 
@@ -322,20 +322,31 @@ export function printPages(
     while (queue.placePage(filled.length, clear)) blank(position);
   }
 
+  /** Where a page that opens with a block starts: before whatever the block is the first of, such as a title. */
+  function opening(position: number) {
+    const $position = document.resolve(position);
+    let { depth } = $position;
+    while (depth > 0 && $position.index(depth) === 0) depth--;
+    return depth === $position.depth ? position : $position.before(depth + 1);
+  }
+
   let index = 0;
   while (index < items.length) {
     index = fill(index);
     const item = items[index];
     if (!item) break;
     const { boundary, explicit, row } = item;
-    const { position } = row.block;
+    const position = opening(row.block.position);
     // A page that starts inside a paragraph starts at the words themselves.
     const start = row.line?.from && row.block.node.isTextblock ? row.block.start + row.line.from : position;
     if (boundary && boundary !== 'column') turn(position, true);
     if (filled.length % columns === 0) {
       turn(start, false);
       if (boundary === 'recto') {
-        const { number } = explicit ? { number: numbers(starts).at(-1)!.number + 1 } : numbers([...starts, position]).at(-1)!;
+        const effect = flow.get(position);
+        // A title page turns to a right-hand page before it starts the numbers again.
+        const restarts = effect?.kind === 'content' && effect.folio && !effect.numbering;
+        const { number } = explicit || restarts ? { number: numbers(starts).at(-1)!.number + 1 } : numbers([...starts, position]).at(-1)!;
         if (number % 2 === 0) {
           blanks.add(filled.length / columns);
           blank(position);
@@ -416,5 +427,6 @@ export function printPages(
     for (let depth = $position.depth; depth > 0; depth--) if (isLatexFloat($position.node(depth))) return $position.before(depth);
     return position;
   };
-  return { pages, pageAt: (position) => floats.get(owner(position)) ?? starts.findLastIndex((start) => start <= position) + 1 };
+  const { size } = document.content;
+  return { pages, pageAt: (position) => floats.get(owner(Math.min(position, size))) ?? starts.findLastIndex((start) => start <= position) + 1 };
 }
