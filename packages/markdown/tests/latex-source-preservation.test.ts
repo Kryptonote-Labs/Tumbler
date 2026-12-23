@@ -106,3 +106,13 @@ test('bibliography settings follow included chapters and ignore unused files', (
   expect(latexDocumentBibliography(doc)).toEqual({ style: 'unsrt', files: ['used.bib'] });
   expect(serializeLatex(doc)).toBe(main);
 });
+
+test('letters typed straight after a command do not join its name', () => {
+  const wrap = (body: string) => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
+  const document = parseLatex(wrap('On \\today.'));
+  let after = 0;
+  document.descendants((node, position) => { if (node.type.name === 'latex_inline') after = position + node.nodeSize; });
+  const saved = serializeLatex(new Transform(document).insert(after, document.type.schema.text('ish')).doc);
+  expect(saved).toBe(wrap('On \\today{}ish.'));
+  expect(serializeLatex(parseLatex(saved))).toBe(saved);
+});

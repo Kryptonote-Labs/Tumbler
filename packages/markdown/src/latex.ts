@@ -1257,6 +1257,8 @@ function latexMarkOrder(mark: Mark) {
 function inlineSource(node: Node, record?: (position: number, offset: number) => void) {
   let result = '';
   let active: readonly Mark[] = [];
+  /** The command just written, if its name is all of it. */
+  let command: string | undefined;
   function write(content: string, next: readonly Mark[], position?: number, text = false) {
     let keep = 0;
     while (keep < active.length && keep < next.length && active[keep]!.eq(next[keep]!)) keep++;
@@ -1271,6 +1273,8 @@ function inlineSource(node: Node, record?: (position: number, offset: number) =>
     if (inner?.attrs.style === 'size' && result.endsWith(inner.attrs.open) &&
         ((/[A-Za-z]$/.test(inner.attrs.open) && /^[A-Za-z@]/.test(content)) ||
          (!inner.attrs.open.endsWith('{}') && /^\s/.test(content)))) result += '{}';
+    // Letters written straight after a command would otherwise become part of its name.
+    else if (text && command && /^[A-Za-z]/.test(content) && result.endsWith(command)) result += '{}';
     if (position !== undefined) record?.(position, result.length);
     if (text && record && position !== undefined) {
       for (let index = 0; index < content.length; index++) {
@@ -1301,12 +1305,14 @@ function inlineSource(node: Node, record?: (position: number, offset: number) =>
       } else {
         write(text, next, position, true);
       }
+      command = undefined;
       return;
     }
     if (child.attrs.urlArgument && !next.some(isLatexUrlMark)) write(escapedLatexText(child.attrs.label), next, position);
     else if (child.type.name === 'latex_math') write(mathSource(child), next, position);
     else if (child.type.name === 'hard_break') write('\\\\\n', next, position);
     else write(child.attrs.source ?? child.textContent, next, position);
+    command = /^\\[A-Za-z]+$/.exec(child.attrs.source)?.[0];
     record?.(position + child.nodeSize, result.length);
   });
   write('', []);

@@ -1,4 +1,4 @@
-export { latexLinkSelection, latexStyleActive, removeLatexStyle, setLatexLink, setLatexStyle, toggleLatexStyle } from './latex-format-commands';
+export { applyLatexFormat, copyLatexFormat, latexLinkSelection, latexStyleActive, removeLatexStyle, setLatexLink, setLatexStyle, toggleLatexStyle } from './latex-format-commands';
 export { latexSelectionAlignment, setLatexAlignment, type LatexAlignment } from './latex-alignment';
 import { isLatex } from './latex';
 import { latexState } from './latex-editor';
@@ -33,7 +33,9 @@ export { noteCodeLanguages, noteCodeLanguage } from './code-highlighting';
 import { taskItemView } from './task-item';
 import { notePresencePlugin } from './presence';
 import { noteProofreadingPlugin } from './proofreading';
-export { noteProseSnapshot, setNoteProofreading } from './proofreading';
+export { noteProofreadingSpans, noteProseSnapshot, setNoteProofreading } from './proofreading';
+export { findNoteText, replaceNoteText, type NoteTextMatch, type NoteTextSearch } from './text-search';
+export { latexLetterLine, writeLatexLetterLine, type LatexLetterLine } from './latex-letter-keys';
 export {
   mapNoteRange,
   noteRangeToConfirmed,
@@ -74,7 +76,7 @@ import {
 export { EditorView } from 'prosemirror-view';
 export { getVersion, sendableSteps, receiveTransaction } from 'prosemirror-collab';
 export { Step } from 'prosemirror-transform';
-export { closeHistory, undo, redo, toggleMark, setBlockType, wrapIn, wrapInList, TextSelection };
+export { closeHistory, undo, redo, toggleMark, setBlockType, wrapIn, wrapInList, liftListItem, sinkListItem, TextSelection };
 export type { Command, EditorState };
 
 // Replace only the completed syntax; selection and undo are handled by ProseMirror.

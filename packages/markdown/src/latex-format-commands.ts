@@ -72,6 +72,37 @@ export function toggleLatexStyle(style: LatexToggleStyle): Command {
   return (state, dispatch) => (latexStyleActive(state, style) ? removeLatexStyle(style) : apply)(state, dispatch);
 }
 
+/** How the selected text is formatted. A link is where text goes rather than how it looks. */
+export function copyLatexFormat(state: EditorState): readonly Mark[] {
+  const { empty, from, to, $from } = state.selection;
+  let marks: readonly Mark[] | undefined = empty ? (state.storedMarks ?? $from.marks()) : undefined;
+  if (!empty)
+    state.doc.nodesBetween(from, to, (node) => {
+      if (!marks && formattableLatexText(node)) marks = node.marks;
+      return !marks;
+    });
+  return (marks ?? []).filter((mark) => !hasStyle(mark, 'link'));
+}
+
+/** Give a range the formatting copied from elsewhere, in place of its own. */
+export function applyLatexFormat(marks: readonly Mark[], { from, to }: { from: number; to: number }): Command {
+  return (state, dispatch) => {
+    const tr = state.tr;
+    state.doc.nodesBetween(from, to, (node, position) => {
+      if (!node.isInline) return;
+      const start = Math.max(from, position);
+      const end = Math.min(to, position + node.nodeSize);
+      for (const mark of node.marks) if (!hasStyle(mark, 'link')) tr.removeMark(start, end, mark);
+      if (formattableLatexText(node))
+        for (const mark of marks)
+          tr.addMark(start, end, isLatexStyleMark(mark) ? mark.type.create({ ...mark.attrs, order: authoredLatexStyleOrder }) : mark);
+    });
+    if (!tr.docChanged) return false;
+    dispatch?.(tr);
+    return true;
+  };
+}
+
 /** A caret inside a link edits its whole marked range. */
 export function latexLinkSelection(state: EditorState) {
   const { from, to, $from, $to, empty } = state.selection;
