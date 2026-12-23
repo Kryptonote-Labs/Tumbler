@@ -28,6 +28,8 @@ import { readLatexColours } from '../latex-colour';
 import { readLatexColumnTypes } from '../latex-column-types';
 import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments';
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
+import { columnsFlex, columnsGap, columnItems, newPage, fillColumns, type ColumnBox, type ColumnText } from './columns';
+import { isLatexColumns, readLatexColumns, readLatexColumnStyle } from '../latex-columns';
 import { createColumn, never, rigid, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
 import { isLatexCaption, isLatexFloat, isUnwrittenCaption, captionAbove } from '../latex-float';
@@ -83,6 +85,12 @@ export type SetBlock = {
   owner?: number;
   /** The box of a cell. Its lines can take less. */
   frame?: Frame;
+  /** The lines of a `multicols` in one long column, for pages to divide again. Its parts are what the screen shows. */
+  columns?: ColumnText;
+  /** The column it stands in, beside others. */
+  box?: ColumnBox;
+  /** The block this is part of, when a column ends inside it. */
+  whole?: SetBlock;
   /** Room kept on the screen for a caption nobody has written, which does not print. */
   hint?: number;
 };
@@ -149,6 +157,8 @@ type State = {
   colour?: string | undefined;
   /** The paragraph that ends a group without a blank line, and the baseline skip outside the group. */
   trailing?: { node: Node; leading: number } | undefined;
+  /** How many columns stand side by side, inside a `multicols`. */
+  columns?: number;
 };
 /** How undecorated text looks. */
 type Type = TextFace & { colour?: string };
@@ -182,6 +192,7 @@ export function lowered(block: SetBlock, by: number): SetBlock {
     baselines: block.baselines.map((baseline) => baseline + by),
     marks: block.marks.map((mark) => ({ ...mark, baseline: mark.baseline + by })),
     ...(block.frame && { frame: { ...block.frame, top: block.frame.top + by, bottom: block.frame.bottom + by } }),
+    ...(block.box && { box: { ...block.box, top: block.box.top + by, bottom: block.box.bottom + by } }),
     ...(block.parts && { parts: block.parts.map((part) => lowered(part, by)) }),
     ...(block.opening && block.opening.origin > 0.01 && { opening: { ...block.opening, origin: block.opening.origin + by } }),
   };
@@ -202,6 +213,8 @@ function opensLetter(parent: Node, node: Node) {
 const longTables = /^\\begin\s*\{longtable\}/;
 /** The room between the text of a sheet and its notes. */
 export const noteGap = 9 * texPoint;
+const endsList = (node: Node) => ['bullet_list', 'ordered_list', 'blockquote'].includes(node.type.name) ||
+  (node.type.name === 'latex_container' && /^\\begin\s*\{(?:center|flush(?:left|right))\}/.test(String(node.attrs.open)));
 /** Whether a command leaves nothing on the page. */
 const silent = (source: string) => !source || isLatexDeclaration(source) || !!latexHiddenCommand(source) || !!latexParagraphSkip(source, 0, 0);
 
@@ -241,6 +254,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   /** End a sheet that holds something, and start the next. */
   function turn(state: State) {
     settle(state);
+    if (state.columns) return column.penalty(newPage);
     if (column.empty) return;
     finish();
     open();
@@ -417,14 +431,15 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     ...(state.align && { align: state.align }),
     // Two columns set the text \sloppy.
     ...(rules.narrow && { tolerance: 9999, emergencyStretch: 3 * rules.quad }),
+    ...(state.columns && { tolerance: 9999, emergencyStretch: 4 * texPoint * state.columns }),
     ...extra,
   });
 
   /** Whether the caret is in a block with nothing in it. */
   const writingIn = (node: Node, position: number) => context.writing !== undefined && context.writing >= position && context.writing <= position + node.nodeSize;
 
-  /** An empty paragraph closes up, unless it is the `only` place to write in its block. */
-  function paragraph(node: Node, position: number, given: State, joined: boolean, only: boolean) {
+  /** An empty paragraph closes up, unless it is the `only` place to write in its block. One that is `flush` has no indent. */
+  function paragraph(node: Node, position: number, given: State, joined: boolean, only: boolean, flush: boolean) {
     const start = position + 1;
     let state = opened(node, given);
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
@@ -451,7 +466,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
         face: { ...face(state), size: normal.size, bold: true }, ...(number && { number }),
       };
     }
-    const indent = runIn ? runIn.indent : label || afterHeading || joined ? 0 : state.indent;
+    const indent = runIn ? runIn.indent : label || afterHeading || joined || flush ? 0 : state.indent;
     label = runIn = undefined;
     afterHeading = false;
     const set = lines(node, start, shaped(state, { indent }), face(state), lead);
@@ -813,9 +828,57 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     closed = rules.titlePage;
   }
 
+  /** Text in columns side by side. The screen has no pages, so it divides them where a full one would end. */
+  function columns(node: Node, position: number, state: State) {
+    settle(state);
+    const { count } = readLatexColumns(String(node.attrs.open))!;
+    const { columnGap: gap } = layout;
+    const measured = measure - state.left - state.right;
+    const width = (measured - (count - 1) * gap) / count;
+    const outer = { column, fills, blocks: sheet.blocks };
+    column = createColumn(topSkip);
+    fills = [];
+    sheet.blocks = [];
+    const inside: State = { ...state, right: measure - state.left - width, columns: count };
+    visit(node, position + 1, inside);
+    settle(inside);
+    const flow = sheet.blocks;
+    ({ column, fills } = outer);
+    sheet.blocks = outer.blocks;
+    const leading = leadingOf(state);
+    const text: ColumnText = {
+      flow, count, width, gap, leading, topSkip, extent: 0, strut: fonts(face(state)).measure('p').depth,
+      balanced: !/^\\begin\s*\{multicols\*/.test(String(node.attrs.open)), ...readLatexColumnStyle(context.prefix),
+    };
+    column.space(columnsGap, columnsFlex);
+    const body = layout.height - layout.top - layout.bottom;
+    let items = columnItems(text, []);
+    let first: number | undefined;
+    let bottom = 0;
+    for (let chunk = 0; !chunk || items.length; chunk++) {
+      if (chunk) column.skip(columnsGap);
+      const set = fillColumns({ ...text, balanced: true }, items, body, position + ':' + chunk);
+      const top = column.line(topSkip, 0, leading) - topSkip;
+      const below = set.extent - topSkip;
+      column.line(below, 0, below);
+      first ??= top;
+      bottom = top + set.extent;
+      const opening = column.open();
+      sheet.blocks.push({
+        node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + set.height, x: state.left, width: measured,
+        bars: set.bars, parts: (set.blocks.length ? set.blocks : flow).map((part) => lowered(part, top)), ...(!chunk && { opening, columns: text }),
+      });
+      items = set.rest;
+    }
+    text.extent = bottom - first!;
+    column.space(columnsGap, columnsFlex);
+    afterHeading = false;
+  }
+
   function container(node: Node, position: number, state: State, joined: boolean) {
     if (isLatexLetter(node)) return letter(node, position, state);
     if (isLatexTitle(node)) return title(node, position, state);
+    if (isLatexColumns(node)) return columns(node, position, state);
     const name = latexEnvironmentName(String(node.attrs.open ?? '').trim());
     const region = regions.get(position);
     if (region) {
@@ -1138,7 +1201,10 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       // Text straight above without a blank line keeps the paragraph going.
       const equation = previous?.type.name === 'latex_display_math';
       const follows = equation || (previous?.type.name === 'paragraph' && prints(previous, context.prefix));
-      const joined = follows && !latexParagraphBoundary(node.attrs.before as string | null);
+      const boundary = latexParagraphBoundary(node.attrs.before as string | null);
+      const joined = follows && !boundary;
+      // A list, a quotation or centred text without a blank line below it goes on with the paragraph.
+      const flush = !boundary && !!previous && endsList(previous);
       previous = node;
       if (closed && !(node.type.name === 'latex_raw' && latexBreakCommand(String(node.attrs.source)))) {
         closed = false;
@@ -1147,7 +1213,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       if (isLatexHeading(node)) return heading(node, position, state);
       switch (node.type.name) {
         case 'paragraph':
-          return paragraph(node, position, state, joined && equation, parent.childCount === 1 || opensLetter(parent, node));
+          return paragraph(node, position, state, joined && equation, parent.childCount === 1 || opensLetter(parent, node), flush);
         case 'bullet_list':
         case 'ordered_list':
           return bulleted(node, position, state, joined);
@@ -1169,6 +1235,10 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           const boundary = latexBreakCommand(source);
           if (boundary) {
             closed = false;
+            if (state.columns && !/^\\(?:newpage|clear)/.test(source)) {
+              settle(state);
+              return column.penalty(-never);
+            }
             // A break with nothing above it has nothing to end.
             return turn(state);
           }

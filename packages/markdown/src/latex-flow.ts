@@ -97,7 +97,7 @@ export function latexBreakCommand(source: string): LatexBreak | undefined {
 /** Return the extent of a forced LaTeX pagebreak, excluding following whitespace. */
 export function readLatexForcedPageBreak(source: string, position = 0) {
   const end = commandEnd(source, position);
-  if (source.slice(position, end) !== '\\pagebreak') return;
+  if (!/^\\(?:page|column)break$/.test(source.slice(position, end))) return;
   const at = whitespaceEnd(source, end);
   if (source[at] !== '[') return end;
   const option = groupAt(source, at, '[', ']');

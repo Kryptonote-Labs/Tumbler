@@ -1,6 +1,7 @@
 import { isLatexField } from '../latex-fields';
 import { isLatexCaption, isLatexFloat } from '../latex-float';
 import type { LatexPageLayout } from '../latex-layout';
+import type { ColumnBox } from './columns';
 import { noteGap, type Mark, type SetBlock, type Sheet } from './document';
 import type { Cell, Line } from './inline';
 import type { Frame } from './table';
@@ -16,6 +17,8 @@ export type Row = {
   marks: readonly Mark[];
   /** The box of the table cell it stands in, at its place on the page. */
   frame?: Frame;
+  /** The column it stands in, beside others. */
+  box?: ColumnBox;
 };
 /** What stands side by side: one row of text, or every line in one row of a table. */
 type Band = { top: number; bottom: number; rows: Row[] };
@@ -47,11 +50,12 @@ export function wholeRows(blocks: readonly SetBlock[], origin: number) {
   return blocks.flatMap((block): Row[] => {
     const marks = block.marks.map((mark) => ({ ...mark, baseline: origin + mark.baseline }));
     const frame = block.frame && { ...block.frame, top: origin + block.frame.top, bottom: origin + block.frame.bottom };
+    const box = block.box && { ...block.box, top: origin + block.box.top, bottom: origin + block.box.bottom };
     if (block.object || !block.lines.length)
-      return [{ block, marks, top: origin + block.top, bottom: origin + block.bottom, baseline: origin + block.bottom }];
+      return [{ block, marks, top: origin + block.top, bottom: origin + block.bottom, baseline: origin + block.bottom, ...(box && { box }) }];
     const rows = block.lines.map((line, index): Row & { marks: Mark[] } => {
       const baseline = origin + block.baselines[index]!;
-      return { block, line, baseline, top: baseline - line.height, bottom: baseline + line.depth, marks: [], ...(frame && { frame }) };
+      return { block, line, baseline, top: baseline - line.height, bottom: baseline + line.depth, marks: [], ...(frame && { frame }), ...(box && { box }) };
     });
     for (const mark of marks) (rows.findLast(({ baseline }) => baseline <= mark.baseline) ?? rows[0]!).marks.push(mark);
     return rows;
@@ -67,6 +71,9 @@ function inside(cell: Cell, offset: number) {
   return Math.min(cell.width, font.measure(cell.text.slice(0, offset - cell.from)).width);
 }
 
+/** The block a row is from, which can go on in the next column. */
+const whole = ({ block }: Row) => block.whole ?? block;
+
 /** The first item for which `test` holds, in a list where it stays true from then on. */
 function first<Item>(items: readonly Item[], test: (item: Item) => boolean) {
   let low = 0, high = items.length;
@@ -78,20 +85,37 @@ function first<Item>(items: readonly Item[], test: (item: Item) => boolean) {
   return low;
 }
 
-function bandsOf(rows: readonly Row[]) {
+const sameColumn = ({ box: a }: Row, { box: b }: Row) => a?.group === b?.group && a?.x === b?.x;
+const bandOf = (row: Row): Band =>
+  ({ top: row.frame?.top ?? row.top, bottom: row.frame ? row.frame.bottom - (row.frame.over ?? 0) : row.bottom, rows: [row] });
+
+/** Rows by height. Columns of text side by side are one band, or one band after the other when `apart`. */
+function bandsOf(rows: readonly Row[], apart = false) {
   const bands: Band[] = [];
   for (const row of rows) {
     const last = bands.at(-1);
-    if (row.frame && last?.rows[0]!.frame?.row === row.frame.row) last.rows.push(row);
-    else bands.push({ top: row.frame?.top ?? row.top, bottom: row.frame ? row.frame.bottom - (row.frame.over ?? 0) : row.bottom, rows: [row] });
+    const { box } = row;
+    if (box && !apart) {
+      if (last?.rows[0]!.box?.group === box.group) last.rows.push(row);
+      else bands.push({ top: box.top, bottom: box.bottom, rows: [row] });
+    } else if (last && !sameColumn(last.rows[0]!, row)) bands.push(bandOf(row));
+    else if (row.frame && last?.rows[0]!.frame?.row === row.frame.row) last.rows.push(row);
+    else bands.push(bandOf(row));
   }
   return bands;
 }
 
+const nearestBox = (rows: readonly Row[], x: number, box: (row: Row) => { x: number; width: number } | undefined) => {
+  const away = (row: Row) => {
+    const { x: left, width } = box(row) ?? { x, width: 0 };
+    return Math.max(left - x, x - left - width, 0);
+  };
+  return rows.reduce((best, row) => (away(row) < away(best) ? row : best));
+};
+
 /** The lines of a band that a column passes through: those of the nearest cell, or its only row. */
 function column({ rows }: Band, x: number) {
-  const away = ({ frame }: Row) => (frame ? Math.max(frame.x - x, x - frame.x - frame.width, 0) : 0);
-  const nearest = rows.reduce((best, row) => (away(row) < away(best) ? row : best));
+  const nearest = nearestBox(rows, x, ({ frame }) => frame);
   return rows.filter(({ block }) => block === nearest.block);
 }
 
@@ -130,6 +154,9 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
   const tall = seen.filter(({ frame }) => frame?.over);
   /** The band each row stands in. */
   const bandAt = bands.flatMap(({ rows }, index) => rows.map(() => index));
+  /** What the arrow keys step through: down one column, then the next. */
+  const steps = bandsOf(reach, true);
+  const stepAt = steps.flatMap(({ rows }, index) => rows.map(() => index));
   const { left } = layout;
 
   // A figure stands at its own position, and its caption at the ones inside it. One printed below its
@@ -148,7 +175,7 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     // The figure below this caption.
     if (isLatexCaption(block.node) && position < block.position) return index + block.lines.length;
     const offset = position - block.start;
-    while (reach[index + 1]?.block === block) {
+    while (reach[index + 1] && whole(reach[index + 1]!) === (block.whole ?? block)) {
       const { from } = reach[index + 1]!.line!;
       if (after ? from >= offset : from > offset) break;
       index++;
@@ -197,7 +224,7 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
         if (away < distance) [best, distance] = [cell.from + step, away];
       }
     }
-    const last = block.lines.at(-1) === line;
+    const last = whole(row).lines.at(-1) === line;
     return { position: block.start + best, after: !last && best === line.to };
   }
 
@@ -208,7 +235,11 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     /** The position nearest to a point, and whether the point is on something. */
     hit(x: number, y: number) {
       const over = tall.filter(({ frame }) => x >= left + frame!.x && x <= left + frame!.x + frame!.width && y >= frame!.top && y <= frame!.bottom);
-      const band = nearestRow(visible, y);
+      let band = nearestRow(visible, y);
+      if (band?.rows[0]!.box) {
+        const beside = nearestBox(band.rows, x - left, ({ box }) => box);
+        band = nearestRow(bandsOf(band.rows.filter((row) => sameColumn(row, beside)), true), y);
+      }
       const chosen = over.length ? nearestRow(over, y) : band && nearestRow(column(band, x - left), y);
       if (!chosen) return;
       const found = across(chosen, x - left);
@@ -230,26 +261,29 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     /** The block the host draws at a position, or the table of text there, if the page shows one. */
     object: (position: number) => reach.find(({ block }) => block.object && block.position === position) ??
       rows.find(({ block }) => block.bars && (block.position === position || block.owner === position)),
-    /** One line or object up or down, keeping to a column. */
+    /** One line or object up or down, keeping to a column. `x` is where to keep to from there. */
     vertical(position: number, after: boolean, step: -1 | 1, x: number) {
       const from = rowAt(position, after);
       const here = reach[from];
       const beside = reach[from + step];
       // The lines of a cell come before the row of the table above or below it.
-      if (here?.frame && beside?.block === here.block) return { ...across(beside, x - left), object: false };
+      if (here?.frame && beside?.block === here.block) return { ...across(beside, x - left), x, object: false };
       // Nothing shows where a title has no date, and the caret still stops there to write one.
       const stops = ({ line, block }: Row) => line || block.object || isLatexField(block.node);
-      let index = (bandAt[from] ?? 0) + step;
-      while (bands[index] && !bands[index]!.rows.some(stops)) index += step;
-      const row = bands[index] && column(bands[index]!, x - left).at(step > 0 ? 0 : -1);
-      return row && { ...across(row, x - left), object: !!row.block.object };
+      let index = (stepAt[from] ?? 0) + step;
+      while (steps[index] && !steps[index]!.rows.some(stops)) index += step;
+      const [next] = steps[index]?.rows ?? [];
+      // The next column is as far across as this one was.
+      if (here?.box && next?.box) x += next.box.x - here.box.x;
+      const row = next && column(steps[index]!, x - left).at(step > 0 ? 0 : -1);
+      return row && { ...across(row, x - left), x, object: !!row.block.object };
     },
     /** The ends of the line a position stands on. */
     line(position: number, after: boolean) {
       const row = reach[rowAt(position, after)];
       if (!row?.line) return;
       const { block, line } = row;
-      const last = block.lines.at(-1) === line;
+      const last = whole(row).lines.at(-1) === line;
       return { from: block.start + line.from, to: block.start + line.to, after: !last };
     },
     /** The part of a selection between two heights. */
@@ -258,8 +292,8 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
       const start = first(bands, (band) => band.bottom >= top);
       for (let index = first(bandAt, (band) => band >= start); index < reach.length; index++) {
         const row = reach[index]!;
-        const { block, line, frame } = row;
-        if ((frame ?? row).top > bottom) break;
+        const { block, line, frame, box } = row;
+        if ((box ?? frame ?? row).top > bottom) break;
         const above = reach[index - 1];
         const joined = above?.block === block;
         if (frame && from <= block.position && to >= block.position + block.node.nodeSize) {

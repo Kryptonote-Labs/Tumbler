@@ -27,6 +27,7 @@ export { latexFontSizes, latexFontSizePointSizes, latexFontSizeProperties, latex
 import { latexContentsLineAt } from './latex-contents-line';
 export { latexContentsLineStyle } from './latex-contents-line';
 export { readLatexHyperref } from './latex-links';
+import { readLatexColumns } from './latex-columns';
 import { latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, latexPlainMaths, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
@@ -573,6 +574,7 @@ type SourceContext = {
   enumitem: boolean;
   soul: boolean;
   setspace: boolean;
+  multicol: boolean;
   letter: boolean;
   composedPages: boolean;
   twoColumns: boolean;
@@ -598,7 +600,7 @@ function readPreamble(prefix: string): SourceContext {
   const macros = readLatexTextMacros(prefix);
   const { name } = readLatexClass(prefix);
   const base = latexBaseClass(name);
-  return { prefix, macros, delimiters: displayDelimiters(prefix), titled: readLatexTitledEnvironments(prefix, macros), enumitem: usesLatexPackage(prefix, 'enumitem'), setspace: usesLatexPackage(prefix, 'setspace'), letter: base === 'letter',
+  return { prefix, macros, delimiters: displayDelimiters(prefix), titled: readLatexTitledEnvironments(prefix, macros), enumitem: usesLatexPackage(prefix, 'enumitem'), setspace: usesLatexPackage(prefix, 'setspace'), multicol: usesLatexPackage(prefix, 'multicol'), letter: base === 'letter',
     composedPages: ['article', 'report', 'book'].includes(base), twoColumns: latexPageLayout(prefix).columns === 2,
     colours: readLatexColours(prefix), theorems: readLatexTheorems(prefix),
     soul: usesLatexPackage(prefix, 'soul') || usesLatexPackage(prefix, 'soulutf8'),
@@ -737,6 +739,15 @@ function environmentBlock(source: string, position: number, before: string, cont
         end,
       };
     }
+  }
+  const columns = context.multicol && depth < 64 && readLatexColumns(source, position);
+  if (columns && columns.end <= to) {
+    const body = blocks(source.slice(columns.end, to), { ...context, colours: new Map(context.colours) }, depth + 1);
+    if (!body.nodes.length) body.nodes.push(schema.nodes.paragraph!.create({ before: '' }));
+    return {
+      node: schema.nodes.latex_container!.create({ before, open: source.slice(position, columns.end), close: body.tail + close }, body.nodes),
+      end,
+    };
   }
   const spacing = context.setspace && latexSpacingRegion(source, position);
   if ((latexTextEnvironments.has(name) || spacing) && depth < 64 &&
@@ -1930,7 +1941,7 @@ export function materializeLatexStructures(document: Node): Transform {
       (context.composedPages && latexComposedPageAt(node.attrs.source)?.inheritedStart === false) || (!!environment && (
       ['landscape', 'itemize', 'enumerate', 'description', 'figure', 'figure*', 'table', 'table*', 'tabular', 'tabularx'].includes(environment) ||
       (context.letter && environment === 'letter') || (context.boxes && environment === 'tcolorbox') ||
-      (context.proof && environment === 'proof') || context.theorems.has(environment) || latexTextEnvironments.has(environment) || context.titled.has(environment)
+      (context.multicol && readLatexColumns(node.attrs.source)) || (context.proof && environment === 'proof') || context.theorems.has(environment) || latexTextEnvironments.has(environment) || context.titled.has(environment)
     )));
     const minipage = node.type.name === 'latex_container' &&
       latexEnvironmentName(node.attrs.open) === 'minipage' &&
