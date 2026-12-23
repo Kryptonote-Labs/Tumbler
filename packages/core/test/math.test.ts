@@ -49,16 +49,18 @@ describe("typing builds structures", () => {
 
   test("grouping parentheses are removed and close their slot", () => {
     const latex = (input: string) => mathToLatex(typed(input).equation);
-    expect(latex("x=(-b\\pm \\sqrt (b^2 -4ac))/(2a)")).toBe("x=\\frac{- b\\pm \\sqrt{b^{2}- 4ac}}{2a}");
-    expect(latex("e^(i\\pi )+1=0")).toBe("e^{i\\pi }+1=0");
+    expect(latex("x=(-b\\pm \\sqrt (b^2 -4ac))/(2a)")).toBe("x=\\frac{-b\\pm \\sqrt{b^{2}-4ac}}{2a}");
+    expect(latex("x^2/3")).toBe("\\frac{x^{2}}{3}");
+    expect(latex("x^(2/3)")).toBe("x^{\\frac{2}{3}}");
+    expect(latex("e^(i\\pi )+1=0")).toBe("e^{i\\pi}+1=0");
     expect(latex("1/(1+x)+2")).toBe("\\frac{1}{1+x}+2");
   });
 
   test("operator limits and function arguments follow linear input", () => {
     const latex = (input: string) => mathToLatex(typed(input).equation);
     expect(latex("\\sum _(k=0)^n x")).toBe("\\sum_{k=0}^{n} x");
-    expect(latex("lim n->\\infty  1/n")).toBe("\\lim_{n\\to \\infty } \\frac{1}{n}");
-    expect(latex("sin \\alpha \\pm sin \\beta ")).toBe("\\sin{\\alpha \\pm \\sin \\beta }");
+    expect(latex("lim n->\\infty  1/n")).toBe("\\lim_{n\\to \\infty} \\frac{1}{n}");
+    expect(latex("sin \\alpha \\pm sin \\beta ")).toBe("\\sin{\\alpha \\pm \\sin \\beta}");
     expect(latex("\\sqrt x+1")).toBe("\\sqrt{x}+1");
   });
 

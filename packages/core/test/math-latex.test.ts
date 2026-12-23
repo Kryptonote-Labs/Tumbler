@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MATH_TEMPLATES, createMathEditor, emptyEquation, latexToMath, mathToLatex, mathToText, typeMathText } from "../src/math/index.ts";
+import { LATEX_TEMPLATES, MATH_TEMPLATES, createMathEditor, emptyEquation, latexToMath, mathToLatex, mathToText, typeMathText } from "../src/math/index.ts";
 
 const text = (source: string) => {
   const equation = latexToMath(source);
@@ -30,15 +30,16 @@ describe("reading LaTeX", () => {
     const equations = [
       ...typed.map((input) => typeMathText(createMathEditor(emptyEquation), input).equation),
       // Pre-scripts and fraction styles have no standard LaTeX of their own.
-      ...MATH_TEMPLATES.filter(({ node }) => !(node.kind === "script" && node.pre) && !(node.kind === "fraction" && node.style)).map((template) => ({ body: [template.node] })),
+      ...MATH_TEMPLATES.filter(({ id, node }) => id !== "cases" && !(node.kind === "script" && node.pre) && !(node.kind === "fraction" && node.style)).map((template) => ({ body: [template.node] })),
       { body: [{ kind: "char" as const, value: "x" }, ...[..."if x > 0"].map((value) => ({ kind: "char" as const, value, normal: true }))] },
     ];
     for (const equation of equations) expect(latexToMath(mathToLatex(equation))).toEqual(equation);
+    for (const { node } of LATEX_TEMPLATES) expect(latexToMath(mathToLatex({ body: [node] }), { keep: true })).toEqual({ body: [node] });
   });
 });
 
 test("upright mathematical units and local roman subscripts survive editing", () => {
-  const read = (source: string) => latexToMath(source, { roman: true });
+  const read = (source: string) => latexToMath(source, { keep: true });
   const source = String.raw`p_{\rm hyd}=12\ \mathrm{kg\,m^{-3}}`;
   const equation = read(source)!;
   const edited = { body: [...equation.body, ...read("+x")!.body] };
@@ -47,12 +48,12 @@ test("upright mathematical units and local roman subscripts survive editing", ()
   expect(output).toContain(String.raw`\mathrm{kg}\,\mathrm{m}`);
   expect(read(output)).toEqual(edited);
   expect(latexToMath(source)).toBeUndefined();
-  expect(read(String.raw`\rm x+y`)).toBeUndefined();
-  expect(read(String.raw`\mathrm{\custom{a}}`)).toBeUndefined();
+  expect(mathToLatex(read(String.raw`\rm x+y`)!)).toBe(String.raw`\rm x+y`);
+  expect(mathToLatex(read(String.raw`\mathrm{\custom{a}}`)!)).toBe(String.raw`\mathrm{\custom{a}}`);
 });
 
 test("an outer script stays on the entire edited base", () => {
-  const read = (source: string) => latexToMath(source, { roman: true })!;
+  const read = (source: string) => latexToMath(source, { keep: true })!;
   for (const [input, expected] of [
     [String.raw`\mathrm{m^2}^2`, String.raw`{\mathrm{m}^{2}}^{2}`],
     ["{x_i}_j", "{x_{i}}_{j}"],

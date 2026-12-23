@@ -63,6 +63,8 @@ export const MATH_TEMPLATES: readonly MathTemplate[] = [
   { id: "angle-brackets", label: "Angle brackets", group: "bracket", node: { kind: "delimiter", open: "⟨", close: "⟩", body: e } },
   { id: "absolute", label: "Absolute value", group: "bracket", node: { kind: "delimiter", open: "|", close: "|", body: e } },
   { id: "norm", label: "Norm", group: "bracket", node: { kind: "delimiter", open: "‖", close: "‖", body: e } },
+  { id: "cases", label: "Cases", group: "bracket", node: { kind: "delimiter", open: "{", close: "", body: [{ kind: "matrix", environment: "cases", rows: [[e, e], [e, e]] }] } },
+  { id: "binomial", label: "Binomial coefficient", group: "bracket", node: { kind: "delimiter", open: "(", close: ")", body: [{ kind: "fraction", style: "stacked", num: e, den: e }] } },
   { id: "sin", label: "Sine", group: "function", node: { kind: "function", name: upright("sin"), body: e }, wrap: "body" },
   { id: "cos", label: "Cosine", group: "function", node: { kind: "function", name: upright("cos"), body: e }, wrap: "body" },
   { id: "tan", label: "Tangent", group: "function", node: { kind: "function", name: upright("tan"), body: e }, wrap: "body" },
@@ -85,8 +87,18 @@ export const MATH_TEMPLATES: readonly MathTemplate[] = [
   { id: "identity-2", label: "2×2 identity", group: "matrix", node: { kind: "delimiter", open: "(", close: ")", body: [{ kind: "matrix", rows: [[c("1"), c("0")], [c("0"), c("1")]] }] } as MathStructure },
 ];
 
+/** Structures only LaTeX documents hold, offered beside the shared ones. */
+export const LATEX_TEMPLATES: readonly MathTemplate[] = [
+  { id: "wide-hat", label: "Wide hat", group: "accent", node: { kind: "accent", accent: "ˆ", body: e } },
+  { id: "wide-tilde", label: "Wide tilde", group: "accent", node: { kind: "accent", accent: "˜", body: e } },
+  { id: "over-arrow", label: "Arrow above", group: "accent", node: { kind: "accent", accent: "→", body: e } },
+  { id: "underline", label: "Underline", group: "accent", node: { kind: "accent", accent: "̲", body: e } },
+  { id: "overbrace", label: "Brace above", group: "accent", node: { kind: "script", base: [{ kind: "accent", accent: "⏞", body: e }], sup: e } },
+  { id: "underbrace", label: "Brace below", group: "accent", node: { kind: "script", base: [{ kind: "accent", accent: "⏟", body: e }], sub: e } },
+];
+
 export function mathTemplate(id: string): MathTemplate | undefined {
-  return MATH_TEMPLATES.find((template) => template.id === id);
+  return MATH_TEMPLATES.find((template) => template.id === id) ?? LATEX_TEMPLATES.find((template) => template.id === id);
 }
 
 export interface MathSymbolGroup {
@@ -105,8 +117,8 @@ export const MATH_SYMBOL_GROUPS: readonly MathSymbolGroup[] = [
 ];
 
 /** Characters that take operator spacing in layout and end typed script arguments. */
-export const MATH_BINARY = new Set([..."+−-±∓×÷⋅∘∗⊕⊗⊙∧∨∪∩"]);
-export const MATH_RELATIONS = new Set([..."=≠<>≤≥≪≫≈≅≡∼~∝∈∉∋⊂⊃⊆⊇→←↔⇒⇐⇔⟶↦"]);
+export const MATH_BINARY = new Set([..."+−-±∓×÷⋅∘∗⊕⊗⊙∧∨∪∩∖⋆∙⊔⊓⊎⊖⊘⊠⊞⋉⋊◁▷†‡≀⨿"]);
+export const MATH_RELATIONS = new Set([..."=≠<>≤≥≪≫≈≅≡∼~∝∈∉∋⊂⊃⊆⊇→←↔⇒⇐⇔⟶↦≃≲≳⩽⩾≶≍≼≽≐≜≔⊨⊢⊣∣∤∥∦⊥≺≻⪯⪰⊑⊒⊊⊋⊈⊉⊄∌⊴⋈⟹⟸⟺⟵⟷⟼↪↩⇀⇌⇝↠"]);
 export const MATH_PUNCTUATION = new Set([...",;"]);
 
 export function isMathOperator(node: MathNode | undefined) {
