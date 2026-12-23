@@ -52,6 +52,14 @@ export function hasStandardBookAbstract(prefix: string) {
   return prefix.includes(bookAbstract);
 }
 
+/** Books have no abstract environment. Define one that prints as an unnumbered chapter. */
+export function defineLatexBookAbstract(tr: Transform) {
+  if (hasStandardBookAbstract(latexEffectivePrefix(tr.doc))) return;
+  const authored = String(tr.doc.attrs.prefix);
+  const begin = /\\begin\s*\{document\}\s*$/.exec(authored);
+  if (begin) updateLatexBoundary(tr, 'prefix', authored.slice(0, begin.index) + bookAbstract + '\n' + authored.slice(begin.index));
+}
+
 function rawSource(node: Node | null) {
   return node?.type.name === 'latex_raw' ? String(node.attrs.source).trim() : '';
 }
@@ -113,11 +121,7 @@ export function setLatexFrontMatter(tr: Transform, kind: LatexFrontMatter, shown
   const { blockquote, paragraph, latex_raw } = tr.doc.type.schema.nodes;
   const before = tr.doc.nodeAt(at)?.attrs.before || '\n\n';
   if (kind === 'abstract') {
-    if (base === 'book' && !hasStandardBookAbstract(prefix)) {
-      const authored = String(tr.doc.attrs.prefix);
-      const begin = /\\begin\s*\{document\}\s*$/.exec(authored);
-      if (begin) updateLatexBoundary(tr, 'prefix', authored.slice(0, begin.index) + bookAbstract + '\n' + authored.slice(begin.index));
-    }
+    if (base === 'book') defineLatexBookAbstract(tr);
     tr.insert(at, blockquote!.create({
       before, open: (chapterOnRight ? latexRightPageBreak + '\n' : '') + '\\begin{abstract}',
       close: '\n\\end{abstract}',
