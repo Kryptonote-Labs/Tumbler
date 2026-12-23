@@ -1,5 +1,6 @@
 import { latexEquationEnvironment } from './latex-equation-environment';
 import { latexHeadings } from './latex-headings';
+import { latexNodeSource } from './latex';
 import { resolveLatexConditionals } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
 import { isLatexHeading } from './latex-spec';
@@ -355,9 +356,9 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       });
       return false;
     }
-    if (type === 'latex_raw' || type === 'latex_inline') {
+    if (type === 'latex_raw' || type === 'latex_inline' || type === 'latex_float') {
       const source = resolveLatexIncludes(
-        document, position, resolveLatexConditionals(String(node.attrs.source), prefix),
+        document, position, resolveLatexConditionals(latexNodeSource(node), prefix),
       ).trimStart();
       const explicit = type === 'latex_inline' && /^\\footnote\s*\[\s*([+-]?\d+)\s*\]\s*\{/.exec(source);
       if (explicit) {

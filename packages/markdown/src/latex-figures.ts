@@ -32,9 +32,10 @@ function panelRanges(source: string) {
   return panels;
 }
 
-function outsidePanels(source: string, name: string) {
+/** The first command of a name at or after `from` that is in no panel. */
+export function outsidePanels(source: string, name: string, from = 0) {
   const panels = panelRanges(source);
-  let after = 0;
+  let after = from;
   let command = findLatexCommand(source, name, after);
   for (const panel of panels) {
     if (!command || command.start < panel.from) return command;

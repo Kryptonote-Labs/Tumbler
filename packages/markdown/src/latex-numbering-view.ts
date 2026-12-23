@@ -4,6 +4,7 @@ import { Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { ReplaceStep } from 'prosemirror-transform';
 import { Decoration, DecorationSet } from 'prosemirror-view';
 import { latexNumbering } from './latex-numbering';
+import { isLatexCaption, isLatexFloat, latexFloatContents } from './latex-float';
 import { latexPrintedReference, readLatexReferenceNames } from './latex-cleveref';
 
 /**
@@ -86,11 +87,13 @@ function decorate(document: Node) {
       node.type.name === 'latex_math' ||
       node.type.name === 'latex_display_math' ||
       node.type.name === 'latex_raw' ||
+      isLatexFloat(node) ||
       node.type.name === 'latex_inline'
     )
       decorations.push(Decoration.node(position, position + node.nodeSize, {}, { latexPreviewPrefix }));
-    // A float prints the references in its caption and cells itself, so it hears when they change.
-    const held = node.type.name === 'latex_raw' && String(node.attrs.source).match(references);
+    // A float prints the references in its cells itself, so it hears when they change.
+    const source = isLatexFloat(node) ? latexFloatContents(node) : node.type.name === 'latex_raw' ? String(node.attrs.source) : '';
+    const held = source.match(references);
     if (held) {
       const latexHeldReferences = held
         .map((source) => latexPrintedReference(source, numbers, referenceNames)?.text ?? '')
@@ -116,10 +119,12 @@ function editsProse(tr: Transaction) {
   if (tr.steps.length !== 1 || !(step instanceof ReplaceStep) ||
       step.slice.openStart || step.slice.openEnd) return false;
   const start = tr.before.resolve(step.from);
-  if (start.parent.type.name !== 'paragraph' || !start.sameParent(tr.before.resolve(step.to)))
+  // The first and last words of a caption bring its number and take it away.
+  const caption = isLatexCaption(start.parent) && start.parent.childCount > 0;
+  if (!(caption || start.parent.type.name === 'paragraph') || !start.sameParent(tr.before.resolve(step.to)))
     return false;
   const after = tr.doc.nodeAt(start.before());
-  return !!after && !isLabelParagraph(start.parent) && !isLabelParagraph(after) &&
+  return !!after && !(caption && !after.childCount) && !isLabelParagraph(start.parent) && !isLabelParagraph(after) &&
     step.slice.content.content.every(node => node.isText) &&
     start.parent.content.cut(start.parentOffset, step.to - start.start()).content.every(node => node.isText);
 }

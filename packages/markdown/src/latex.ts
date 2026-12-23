@@ -64,10 +64,13 @@ import { usesLatexPackage } from './latex-preamble';
 export { withLatexPackage } from './latex-preamble';
 import { latexFormattingAlias, readLatexParagraphMacro, readLatexTextMacros } from './latex-macros';
 import { Fragment, type Mark, type Node } from 'prosemirror-model';
+import { NodeSelection, Transaction } from 'prosemirror-state';
 import { Transform, type Mapping } from 'prosemirror-transform';
-import { updateLatexBoundary, updateLatexNodeSource } from './latex-boundary-step';
+import { updateLatexBoundary, updateLatexNodeSource as updateNodeSource } from './latex-boundary-step';
 import { LatexProjectFileStep, updateLatexProjectFile } from './latex-project-step';
-export { updateLatexBoundary, updateLatexNodeSource } from './latex-boundary-step';
+export { updateLatexBoundary } from './latex-boundary-step';
+import { captionClose, captionOpen, isLatexCaption, isLatexFloat, isUnwrittenCaption, splitLatexFloat } from './latex-float';
+export { isLatexCaption, isLatexFloat, isUnwrittenCaption, latexFloatContents } from './latex-float';
 import { noteSchema as schema } from './index';
 import {
   latexEffectivePrefix, latexProjectFile, readLatexInclude, resolveLatexProjectPrefix, type LatexProject,
@@ -778,10 +781,21 @@ function environmentBlock(source: string, position: number, before: string, cont
       end,
     };
   }
+  const block = source.slice(position, end);
   return {
-    node: schema.nodes.latex_raw!.create({ before, source: source.slice(position, end) }),
+    node: floatBlock(block, before, context) ?? schema.nodes.latex_raw!.create({ before, source: block }),
     end,
   };
+}
+
+/** Read a figure or table with its caption as text, when the caption can be written back unchanged. */
+function floatBlock(source: string, before: string | null, context: SourceContext) {
+  const parts = splitLatexFloat(source);
+  if (!parts || /\n\s*\n/.test(parts.body)) return;
+  const { open, close, body } = parts;
+  const caption = schema.nodes.latex_caption!.create({ open, close }, inline(body, context));
+  if (inlineSource(caption) !== body) return;
+  return schema.nodes.latex_float!.create({ before, open: parts.before, close: parts.after }, caption);
 }
 
 /** A bare group can use an earlier break across whitespace, comments and page state. */
@@ -1366,6 +1380,14 @@ function blockSource(node: Node): string {
     case 'latex_field':
       result = '';
       break;
+    case 'latex_float':
+      result = open + childrenSource(node) + close;
+      break;
+    case 'latex_caption': {
+      const ending = close ?? captionClose;
+      result = isUnwrittenCaption(node) ? '' : (open ?? captionOpen) + inlineSource(node) + inlineEndComment(node, ending) + ending;
+      break;
+    }
     case 'latex_display_math':
       result = mathSource(node);
       break;
@@ -1737,6 +1759,43 @@ function inlineFieldContent(line: Node) {
 // All cells in one document use the same preamble. Inline parsing reads
 // this context without executing block-level declarations.
 const fieldContexts = new WeakMap<Node, SourceContext>();
+function documentContext(document: Node) {
+  let context = fieldContexts.get(document);
+  if (!context) {
+    context = sourceContext(latexEffectivePrefix(document));
+    fieldContexts.set(document, context);
+  }
+  return context;
+}
+
+/** The source of an object: a raw block, a command in text, or a figure or table with its caption. */
+export const latexNodeSource = (node: Node) => isLatexFloat(node) ? blockSource(node) : String(node.attrs.source ?? '');
+
+/**
+ * Write the source of an object without overwriting separate concurrent edits to it. A figure or
+ * table keeps its caption as text for as long as its source has one that can be.
+ */
+export function updateLatexNodeSource<T extends Transform>(transform: T, position: number, value: string): T {
+  const node = transform.doc.nodeAt(position);
+  if (!node || !isLatexFloat(node)) return updateNodeSource(transform, position, value);
+  if (blockSource(node) === value) return transform;
+  const next = floatBlock(value, node.attrs.before, documentContext(transform.doc));
+  if (!next) {
+    const selected = transform instanceof Transaction && transform.selection instanceof NodeSelection && transform.selection.from === position;
+    transform.replaceWith(position, position + node.nodeSize, schema.nodes.latex_raw!.create({ before: node.attrs.before, source: value }));
+    if (selected) transform.setSelection(NodeSelection.create(transform.doc, position));
+    return transform;
+  }
+  updateNodeSource(transform, position, String(next.attrs.open), 'open');
+  updateNodeSource(transform, position, String(next.attrs.close), 'close');
+  const [caption, written] = [node.firstChild!, next.firstChild!];
+  if (!caption.eq(written)) transform.replaceWith(position + 1, position + 1 + caption.nodeSize, written);
+  return transform;
+}
+
+/** The block some source makes in a document, such as a figure to insert. */
+export const latexObject = (document: Node, source: string, before: string | null = null) =>
+  floatBlock(source, before, documentContext(document)) ?? schema.nodes.latex_raw!.create({ source, before });
 
 /**
  * A cell or caption owns its delimiters. Reuse the paragraph model for its contents
@@ -1744,13 +1803,8 @@ const fieldContexts = new WeakMap<Node, SourceContext>();
  */
 export function readLatexInlineField(document: Node, source: string) {
   if (/\n\s*\n/.test(source)) return;
-  let context = fieldContexts.get(document);
-  if (!context) {
-    context = sourceContext(latexEffectivePrefix(document));
-    fieldContexts.set(document, context);
-  }
-  const content = inline(source, context);
-  const line = schema.nodes.paragraph!.create(null, content);
+  const context = documentContext(document);
+  const line = schema.nodes.paragraph!.create(null, inline(source, context));
   return inlineFieldContent(line) && inlineSource(line) === source ? line : undefined;
 }
 
@@ -1778,7 +1832,7 @@ export function materializeLatexStructures(document: Node): Transform {
     const raw = node.type.name === 'latex_raw' && (
       !!latexContentsLineAt(node.attrs.source, context.macros) ||
       (context.composedPages && latexComposedPageAt(node.attrs.source)?.inheritedStart === false) || (!!environment && (
-      ['landscape', 'itemize', 'enumerate', 'description'].includes(environment) ||
+      ['landscape', 'itemize', 'enumerate', 'description', 'figure', 'figure*', 'table', 'table*'].includes(environment) ||
       (context.letter && environment === 'letter') || (context.boxes && environment === 'tcolorbox') ||
       (context.proof && environment === 'proof') || context.theorems.has(environment) || latexTextEnvironments.has(environment) || context.titled.has(environment)
     )));
@@ -2112,7 +2166,7 @@ export function latexSourceMap(document: Node) {
           files.set(path, []);
           visit(node, at + 1, 0, depth + 1, path);
         }
-      } else if (!node.isTextblock && !node.isAtom && node.childCount) {
+      } else if (isLatexFloat(node) || (!node.isTextblock && !node.isAtom && node.childCount)) {
         const open = wrappers.has(node.type.name) ? containerOpen(node) : String(node.attrs.open ?? '');
         visit(node, at + 1, offset + open.length, depth + 1, file);
       }
@@ -2131,7 +2185,7 @@ export function latexSourceMap(document: Node) {
     const heading = node.type.name === 'heading' || node.type.name === 'latex_heading';
     const start = block.offset + (heading
       ? (node.attrs.open ?? '\\' + (latexHeadings[node.attrs.level - 1] ?? latexHeadings[0]) + '{').length
-      : node.attrs.open?.length ?? 0);
+      : isLatexCaption(node) ? (node.attrs.open ?? captionOpen).length : node.attrs.open?.length ?? 0);
     const offsets = [start];
     inlineSource(node, (position, relative) => { offsets[position] = start + relative; });
     return offsets;
@@ -2180,7 +2234,7 @@ export function latexSourceMap(document: Node) {
             ...(node.type.name === 'latex_raw' && /^\\(?:title|author|date)\s*\{/.test(String(node.attrs.source)) && { titleMetadata: true as const }),
             ...(node.type.name === 'latex_display_math' && { display: true as const }),
             file: file ?? mainFile,
-            float: node.type.name === 'latex_raw' && /^\\begin\s*\{(?:table|figure)\*?\}/.test(String(node.attrs.source)),
+            float: isLatexFloat(node) || (node.type.name === 'latex_raw' && /^\\begin\s*\{(?:table|figure)\*?\}/.test(String(node.attrs.source))),
             ...(node.type.name === 'latex_container' && node.childCount === 1 &&
               /^\\begin\s*\{tabularx\}/.test(String(node.firstChild?.attrs.source)) && { tabular: true as const }),
             ...(((node.type.name === 'latex_raw' && /\\bibliography\s*\{/.test(String(node.attrs.source))) ||

@@ -79,6 +79,22 @@ export const latexNodes = {
     // Copied elsewhere, it is an ordinary paragraph.
     toDOM: () => ['p', 0],
   },
+  // A figure or table around its caption. The page selects it as one object, and its caption is text.
+  latex_float: {
+    group: 'block',
+    content: 'latex_caption',
+    atom: true,
+    isolating: true,
+    attrs: { ...latexBlockAttrs, open: { validate: 'string' }, close: { validate: 'string' } },
+    toDOM: ({ attrs }) => ['div', { 'data-latex-float': '', 'data-latex-before': attrs.before, 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, 0],
+  },
+  // `open` and `close` are the caption command around the text. A caption not written yet has none.
+  latex_caption: {
+    content: 'inline*',
+    defining: true,
+    attrs: { open: latexBlockAttrs.open, close: latexBlockAttrs.close },
+    toDOM: ({ attrs }) => ['p', { 'data-latex-caption': '', 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, 0],
+  },
   latex_include: {
     group: 'block',
     content: 'block+',
@@ -164,10 +180,10 @@ export const latexHeadingDOMRules: TagParseRule[] = Array.from({ length: 6 }, (_
   attrs: { level: index + 1 },
 }));
 
-export const latexAtomPasteRules: TagParseRule[] = ['latex_inline', 'latex_raw', 'latex_math', 'latex_display_math'].map((node) => ({
+export const latexAtomPasteRules: TagParseRule[] = [...['latex_inline', 'latex_raw', 'latex_math', 'latex_display_math'].map((node) => ({
   node,
   tag: `[data-latex-node="${node}"][data-latex-source]`,
-  getAttrs: (dom) => ({
+  getAttrs: (dom: HTMLElement) => ({
     source: dom.getAttribute('data-latex-source'),
     label: dom.getAttribute('data-latex-label'),
     urlArgument: dom.hasAttribute('data-latex-url-argument'),
@@ -175,4 +191,15 @@ export const latexAtomPasteRules: TagParseRule[] = ['latex_inline', 'latex_raw',
     open: dom.getAttribute('data-latex-open'),
     close: dom.getAttribute('data-latex-close'),
   }),
-}));
+})),
+...['float', 'caption'].map((name) => ({
+  node: 'latex_' + name,
+  tag: `[data-latex-${name}]`,
+  // A caption copied without its figure is a paragraph.
+  ...(name === 'caption' && { context: 'latex_float/' }),
+  getAttrs: (dom: HTMLElement) => ({
+    ...(name === 'float' && { before: dom.getAttribute('data-latex-before') }),
+    open: dom.getAttribute('data-latex-open'),
+    close: dom.getAttribute('data-latex-close'),
+  }),
+}))];

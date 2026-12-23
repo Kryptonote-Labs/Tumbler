@@ -1,4 +1,5 @@
 import type { Node } from 'prosemirror-model';
+import { isLatexFloat } from './latex-float';
 import { latexFloatPlacement } from './latex-float-queue';
 
 export function latexParagraphBoundary(before: string | null) {
@@ -24,7 +25,7 @@ export function latexProseParagraphs(doc: Node) {
         interrupted = false;
       } else if (
         node.type.name === 'latex_display_math' ||
-        (node.type.name === 'latex_raw' && latexFloatPlacement(node.attrs.source))
+        isLatexFloat(node) || (node.type.name === 'latex_raw' && latexFloatPlacement(node.attrs.source))
       ) {
         interrupted = true;
       } else {

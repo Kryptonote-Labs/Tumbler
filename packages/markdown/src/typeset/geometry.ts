@@ -1,4 +1,5 @@
 import { isLatexField } from '../latex-fields';
+import { isLatexCaption, isLatexFloat } from '../latex-float';
 import type { LatexPageLayout } from '../latex-layout';
 import { noteGap, type Mark, type SetBlock, type Sheet } from './document';
 import type { Cell, Line } from './inline';
@@ -27,8 +28,15 @@ type Rect = { x: number; y: number; width: number; height: number };
 /** The room between two sheets. */
 const sheetGap = 24;
 
-/** The lines of some blocks, moved down by `origin`. */
-export function rowsOf(blocks: readonly SetBlock[], origin: number) {
+/** The lines of some blocks, moved down by `origin`. A block made of parts is one row for each of its own lines. */
+export const rowsOf = (blocks: readonly SetBlock[], origin: number): Row[] =>
+  wholeRows(blocks, origin).flatMap(partRows);
+
+/** The rows of a figure and its caption, wherever the figure was moved to. */
+export const partRows = (row: Row) => row.block.parts ? rowsOf(row.block.parts, row.top - row.block.top) : [row];
+
+/** The lines of some blocks, with a figure and its caption as one row, which no page divides. */
+export function wholeRows(blocks: readonly SetBlock[], origin: number) {
   return blocks.flatMap((block): Row[] => {
     const marks = block.marks.map((mark) => ({ ...mark, baseline: origin + mark.baseline }));
     if (block.object || !block.lines.length)
@@ -86,11 +94,21 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
   const visible = seen.length ? seen : reach;
   const { left } = layout;
 
+  // A figure stands at its own position, and its caption at the ones inside it. One printed below its
+  // caption ends after it, so the rows stay in order.
+  const end = (row: Row, index: number) => {
+    const { position, node } = row.block;
+    return isLatexFloat(node) && isLatexCaption(reach[index + 1]?.block.node) && reach[index + 1]!.block.position === position + 1
+      ? position + 1 : position + node.nodeSize;
+  };
+  const ends = reach.map(end);
   /** The row a position stands on. `after` keeps a position at a line's end from joining the next line. */
   function rowAt(position: number, after = false) {
-    let index = first(reach, ({ block }) => block.position + block.node.nodeSize > position);
+    let index = first(ends, (end) => end > position);
     const block = reach[index]?.block;
     if (!block) return reach.length - 1;
+    // The figure below this caption.
+    if (isLatexCaption(block.node) && position < block.position) return index + block.lines.length;
     const offset = position - block.start;
     while (reach[index + 1]?.block === block) {
       const { from } = reach[index + 1]!.line!;

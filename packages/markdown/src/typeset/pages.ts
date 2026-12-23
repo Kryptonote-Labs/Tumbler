@@ -9,11 +9,13 @@ import { latexEmptyVersos } from '../latex-page-start';
 import { decodeLatexRunningText, latexPageFurniture } from '../latex-page-style';
 import { latexPageMarks } from '../latex-running-marks';
 import { texPoint } from '../latex-size-table';
+import { isLatexCaption } from '../latex-float';
+import { latexNodeSource } from '../latex';
 import { isLatexTitle } from '../latex-title';
 import { classRules } from './class-rules';
 import type { Mark, SetBlock, Sheet } from './document';
 import type { Fonts } from './fonts';
-import { rowsOf, type PlacedSheet, type Row } from './geometry';
+import { partRows, rowsOf, wholeRows, type PlacedSheet, type Row } from './geometry';
 import type { Look } from './inline';
 import { never, rigid, type Flex } from './vertical';
 
@@ -71,7 +73,13 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
   let after: { boundary: LatexBreak; end: number } | undefined;
   for (const sheet of sheets) {
     const notes = [...sheet.footnotes];
-    for (const block of sheet.blocks) {
+    // The page closes up where the screen keeps room for a caption.
+    let hints = 0;
+    for (const set of sheet.blocks) {
+      const { parts, hint = 0, ...bare } = set;
+      const block: SetBlock = hint ? { ...bare, bottom: set.bottom - hint } : set;
+      const raised = hints;
+      hints += hint;
       const { opening, penalties } = block;
       if (!opening) continue;
       if (after && block.position >= after.end) {
@@ -90,7 +98,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
           if (boundary) after = { boundary, end: Math.max(end, after?.end ?? 0) };
         }
       }
-      for (const [index, row] of rowsOf([block], 0).entries()) {
+      for (const [index, row] of wholeRows([block], -raised).entries()) {
         const { line } = row;
         const last = index === block.lines.length - 1;
         const above = block.lines[index - 1]?.cells.at(-1);
@@ -106,7 +114,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
                 stretch: 0, shrink: 0, within: rigid,
                 penalty: Math.min(never, penalties!.line + (index === 1 ? penalties!.club : 0) + (last ? 150 : 0) + (hyphenated ? 100 : 0)),
               }
-            : { ...opening, boundary: pending, explicit }),
+            : { ...opening, origin: opening.origin - raised, boundary: pending, explicit }),
         });
       }
       pending = undefined;
@@ -227,8 +235,7 @@ export function printPages(
         if (candidate <= cost && candidate < Infinity) [best, cost] = [index, candidate];
       }
       if (float) {
-        const source = String(node.attrs.source);
-        const placement = latexFloatPlacement(source);
+        const placement = latexFloatPlacement(latexNodeSource(node));
         const height = row.bottom - row.top;
         // Figures among the text do not count towards the share of the page that text must keep.
         const { gap } = float;
@@ -267,7 +274,7 @@ export function printPages(
     const down = layout.top + above + Math.max(top, queue.tops.get(slot) ?? 0) + (first ? sink(first, goal() - used - notes) : 0);
     for (const { index, row } of kept) {
       if (index >= cut) break;
-      column.rows.push(moved(row, down));
+      column.rows.push(...partRows(moved(row, down)));
       column.notes.push(...items[index]!.notes);
     }
     return cut;
@@ -313,7 +320,7 @@ export function printPages(
     const row = floating.get(position)?.row;
     const column = filled[slot];
     if (!row || !column) continue;
-    column.rows.push(moved(row, layout.top + (title && slot < columns ? titleRoom : 0) + offset + height - row.bottom));
+    column.rows.push(...partRows(moved(row, layout.top + (title && slot < columns ? titleRoom : 0) + offset + height - row.bottom)));
   }
   if (title) filled[0]!.rows.unshift(...title.rows);
 
@@ -371,5 +378,10 @@ export function printPages(
     };
   });
   const floats = new Map(queue.placed.map(({ position, sheet }) => [position, Math.floor(sheet / columns)]));
-  return { pages, pageAt: (position) => floats.get(position) ?? starts.findLastIndex((start) => start <= position) + 1 };
+  /** A caption goes wherever its figure went. */
+  const owner = (position: number) => {
+    const $position = document.resolve(position);
+    return isLatexCaption($position.parent) ? $position.before(-1) : position;
+  };
+  return { pages, pageAt: (position) => floats.get(owner(position)) ?? starts.findLastIndex((start) => start <= position) + 1 };
 }
