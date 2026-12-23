@@ -18,6 +18,8 @@ import type { Fonts } from './fonts';
 import { sliceLongTable } from './long-table';
 import { partRows, rowsOf, wholeRows, type PlacedSheet, type Row } from './geometry';
 import type { Look } from './inline';
+import { columnItems, columnsRoom, fillColumns, type ColumnText } from './columns';
+import { lineItems, type LineItem } from './items';
 import { never, rigid, type Flex } from './vertical';
 
 /** One page as it prints. Heights count from its top left corner. */
@@ -40,24 +42,16 @@ export type PrintedDocument = {
   pageAt(position: number): number;
 };
 
-/** A line, or a block that never splits, with what TeX weighs before breaking above it. */
-type Item = {
-  row: Row;
-  /** The height that becomes the top of the text when a page starts here. */
-  origin: number;
-  /** How far the text reaches, leaving out descenders as TeX does. */
-  reach: number;
-  stretch: number;
-  shrink: number;
-  penalty: number;
-  /** Stretch and shrink that stays even at the top of a page. */
-  within: Flex;
-  notes: SetBlock[];
+type Item = LineItem & {
   /** The heading of a long table, which prints again where a page starts with this. */
   heading?: SetBlock;
   boundary?: LatexBreak | undefined;
   /** A break the writer asked for comes before any change to the page numbers. */
   explicit?: boolean;
+  /** The lines of a `multicols`, which pages divide across its columns. */
+  across?: { text: ColumnText; items: LineItem[] };
+  /** Where a page that starts here is in the document, when that is inside the block. */
+  start?: number;
 };
 
 const stronger = (a: LatexBreak | undefined, b: LatexBreak | undefined) =>
@@ -84,7 +78,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
       const block: SetBlock = hint ? { ...bare, bottom: set.bottom - hint, ...(table?.length && { parts: table }) } : set;
       const raised = hints;
       hints += hint;
-      const { opening, penalties } = block;
+      const { opening, columns } = block;
       if (!opening) continue;
       if (after && block.position >= after.end) {
         pending = stronger(pending, after.boundary);
@@ -92,6 +86,8 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
       }
       for (; next < effects.length && effects[next]![0] < block.position + block.node.nodeSize; next++) {
         const [position, effect] = effects[next]!;
+        // A break inside columns ends one of them.
+        if (columns && position > block.position) continue;
         if (effect.kind === 'break') {
           pending = stronger(pending, effect.boundary);
           explicit = true;
@@ -102,6 +98,16 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
           if (boundary) after = { boundary, end: Math.max(end, after?.end ?? 0) };
         }
       }
+      if (columns) {
+        const [row] = wholeRows([block], -raised);
+        items.push({
+          ...opening, row: row!, origin: opening.origin - raised, reach: row!.bottom, notes: [], boundary: pending, explicit,
+          across: { text: columns, items: columnItems(columns, notes) },
+        });
+        pending = undefined;
+        explicit = false;
+        continue;
+      }
       const slices = sliceLongTable(block);
       for (const { block, heading } of slices.length > 1 ? slices : []) {
         const [row] = wholeRows([block], -raised);
@@ -111,25 +117,8 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
           ...(block.opening ? { ...block.opening, origin: block.opening.origin - raised, boundary: pending, explicit } : { origin: row!.top, stretch: 0, shrink: 0, within: rigid, penalty: 0 }),
         });
       }
-      for (const [index, row] of slices.length > 1 ? [] : wholeRows([block], -raised).entries()) {
-        const { line } = row;
-        const last = index === block.lines.length - 1;
-        const above = block.lines[index - 1]?.cells.at(-1);
-        const hyphenated = above?.kind === 'text' && above.text.endsWith('-') && above.from === above.to;
-        const end = block.start + (line ? line.to : 0);
-        items.push({
-          row,
-          notes: notes.splice(0, notes.findIndex(({ position }) => position >= end) >>> 0),
-          reach: line ? row.baseline : row.bottom - Math.min(block.object?.depth ?? 0, topSkip / 2),
-          ...(index
-            ? {
-                origin: row.baseline - Math.max(topSkip, line!.height),
-                stretch: 0, shrink: 0, within: rigid,
-                penalty: Math.min(never, penalties!.line + (index === 1 ? penalties!.club : 0) + (last ? (penalties!.widow ?? 150) : 0) + (hyphenated ? 100 : 0)),
-              }
-            : { ...opening, origin: opening.origin - raised, boundary: pending, explicit }),
-        });
-      }
+      for (const [index, item] of slices.length > 1 ? [] : lineItems(block, notes, topSkip, raised).entries())
+        items.push(index ? item : { ...item, boundary: pending, explicit });
       pending = undefined;
       explicit = false;
     }
@@ -228,8 +217,9 @@ export function printPages(
       held ||= penalty >= never;
     };
     for (let index = from; index < items.length; index++) {
-      const item = items[index]!;
-      const { row, origin, boundary, reach } = item;
+      let item = items[index]!;
+      const { origin, boundary } = item;
+      let { row, reach } = item;
       const { float, node, position } = row.block;
       if (title && slot === 0 && index < title.count) continue;
       if (floating.has(position)) {
@@ -270,6 +260,36 @@ export function printPages(
         inText.count++;
         inText.room += float.room;
       }
+      let rest: LineItem[] = [];
+      if (item.across) {
+        const { text } = item.across;
+        const above = started ? row.top + shift : 0;
+        const room = goal() - above - notes;
+        if (started && room < columnsRoom) {
+          cut = index;
+          forced = true;
+          break;
+        }
+        const noted = ({ notes: called }: { notes: SetBlock[] }) =>
+          called.reduce((sum, note) => sum + note.bottom - note.top, called.length && !notes ? noteGap : 0);
+        const group = row.block.position + ':' + slot + ':' + index;
+        const fit = (less: number) => fillColumns(text, item.across!.items, Math.max(topSkip, room - less), group);
+        let set = fit(noted({ notes: item.across.items.flatMap(({ notes }) => notes) }));
+        // Only the notes of the lines that stay take room from them.
+        if (set.rest.length) set = fit(noted(fit(0)));
+        ({ rest } = set);
+        const block: SetBlock = { ...row.block, bars: set.bars, parts: set.blocks.map((part) => lowered(part, row.top)), top: row.top, bottom: row.top + set.height };
+        row = { ...row, block, bottom: block.bottom };
+        reach = row.top + set.extent;
+        item = items[index] = { ...item, notes: set.notes };
+        if (rest.length) {
+          const [{ row: { block: next, line } }] = rest as [LineItem];
+          items.splice(index + 1, 0, {
+            ...item, notes: [], boundary: 'column', explicit: false, across: { text, items: rest },
+            start: line?.from ? next.start + line.from : next.position,
+          });
+        }
+      }
       if (!started) {
         shift = -origin;
         if (item.heading) {
@@ -291,6 +311,13 @@ export function printPages(
       used = reach + shift;
       usedBottom = row.bottom + shift;
       kept.push({ index, row: moved(row, shift), filled: used + notes, above: before, give: [stretch + (notes ? 4 * texPoint : 0), capacity()] });
+      if (rest.length) {
+        cut = index + 1;
+        forced = true;
+        break;
+      }
+      // The screen can divide the columns elsewhere, which moves what is below them.
+      if (item.across) shift += reach - row.top - item.across.text.extent;
     }
     // The last line of a document can overfill its page too.
     if (cut === items.length && best !== undefined && usedBottom + notes - capacity() > goal()) cut = best;
@@ -338,7 +365,7 @@ export function printPages(
     const { boundary, explicit, row } = item;
     const position = opening(row.block.position);
     // A page that starts inside a paragraph starts at the words themselves.
-    const start = row.line?.from && row.block.node.isTextblock ? row.block.start + row.line.from : position;
+    const start = item.start ?? (row.line?.from && row.block.node.isTextblock ? row.block.start + row.line.from : position);
     if (boundary && boundary !== 'column') turn(position, true);
     if (filled.length % columns === 0) {
       turn(start, false);

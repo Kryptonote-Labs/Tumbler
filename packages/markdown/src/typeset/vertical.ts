@@ -65,9 +65,9 @@ export function createColumn(topSkip: number) {
       opening = undefined;
       return found;
     },
-    /** \penalty, unless something above already forbids a break. */
+    /** \penalty, unless something above already forbids or forces a break. */
     penalty(value: number) {
-      if (penalty !== never) penalty = value;
+      if (penalty === undefined || Math.abs(penalty) < never) penalty = value;
     },
     get held() {
       return penalty === never;
