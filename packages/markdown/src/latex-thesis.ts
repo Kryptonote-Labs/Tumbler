@@ -1,10 +1,13 @@
 import {
   addLatexBibliographyDatabase,
-  createLatexComposedPage,
   createLatexHeading,
   createLatexStructure,
   editLatexPageComposition,
+  latexComposedPageSource,
+  latexEffectivePrefix,
+  latexPageOpening,
   parseLatex,
+  parseLatexComposedPage,
   parseLatexFragment,
   serializeLatex,
   setLatexBaseSize,
@@ -29,8 +32,8 @@ export function composeLatexPage(
   kind: LatexComposedPageKind,
   lines: readonly string[],
 ) {
-  const page = createLatexComposedPage(document, kind);
-  let source = String(page.attrs.source);
+  const { chapterOnRight } = latexPageOpening(latexEffectivePrefix(document));
+  let source = latexComposedPageSource(kind, chapterOnRight);
   for (const [index, text] of lines.entries()) {
     if (index) source = editLatexPageComposition(source, index - 1, { kind: 'add-line' });
     source = editLatexPageComposition(source, index, { kind: 'line-text', text });
@@ -46,7 +49,7 @@ export function composeLatexPage(
     source = editLatexPageComposition(source, 0, { kind: 'space', length: '12mm' });
     source = editLatexPageComposition(source, 0, { kind: 'page-alignment', alignment: 'center' });
   }
-  return page.type.create({ source, before: kind === 'title' ? '\n' : null });
+  return parseLatexComposedPage(document, source, kind === 'title' ? '\n' : null);
 }
 
 const referenceKey = 'placeholder';

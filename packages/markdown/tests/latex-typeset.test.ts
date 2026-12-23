@@ -258,3 +258,51 @@ test('an empty abstract keeps a line to write on', () => {
   const body = typeset(doc).sheets[0]!.blocks.find(({ node }) => node.type.name === 'paragraph')!;
   expect(body.lines).toHaveLength(1);
 });
+
+/** Every printed line on a sheet, as its words and the height of its baseline. */
+const baselines = (doc: Node) => typeset(doc).sheets[0]!.blocks.flatMap(({ node, baselines }) =>
+  baselines.map((y) => [node.textContent, y] as const));
+const report = (body: string) => parseLatex(String.raw`\documentclass[a4paper,12pt,twoside]{report}
+\usepackage[left=2cm,right=2cm,top=2cm,bottom=3cm]{geometry}
+\renewcommand{\baselinestretch}{1.5}
+\begin{document}
+${body}
+\end{document}
+`);
+
+test('the lines and gaps of a title page stand where pdfTeX puts them', () => {
+  const lines = baselines(report(String.raw`\begin{titlepage}
+{\centering\normalsize School of Design\par}
+{\centering\normalsize Division of Paper\par}
+{\centering\normalsize Research Programme\par}
+\vfill
+{\centering\LARGE\bfseries A Study of Paper Folding\par}
+\vspace*{6mm}
+{\centering\large Ada Sample\par}
+\vfill
+{\centering\normalsize Submitted for the degree of\par}
+{\centering\normalsize Master of Design\par}
+{\centering\normalsize March 2031\par}
+\end{titlepage}`));
+  const expected = [15.940, 44.832, 73.724, 455.931, 514.474, 875.760, 904.652, 933.543];
+  expect(lines).toHaveLength(expected.length);
+  for (const [index, [, y]] of lines.entries()) expect(y - expected[index]!).toBeCloseTo(0, 1);
+});
+
+test('a page set in the middle of its sheet stands where pdfTeX puts it, and prints as one page', () => {
+  const doc = report(String.raw`\clearpage
+\begingroup
+\vspace*{\fill}
+{\centering\normalsize\itshape For everyone who taught me\par}
+\vspace{\fill}
+\clearpage
+\endgroup
+
+After.`);
+  const [[, y]] = baselines(doc) as [readonly [string, number]];
+  expect(y).toBeCloseTo(489.188, 1);
+  const { pages } = typeset(doc).print();
+  expect(pages).toHaveLength(2);
+  const [row] = pages[0]!.columns[0]!.sheet.rows;
+  expect(Math.abs(row!.baseline - latexPageLayout(latexEffectivePrefix(doc)).top - 489.188)).toBeLessThan(0.5);
+});

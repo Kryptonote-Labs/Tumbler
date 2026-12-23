@@ -13,12 +13,16 @@ import { isLatexLetter, latexLetterPart, latexLetterPreamble, readLatexLetterSet
 import { isLatexHeading } from '../latex-spec';
 import { parseLatexFragment, readLatexInlineField } from '../latex';
 import { texPoint } from '../latex-size-table';
-import { latexVerticalSpace } from '../latex-vertical-space';
+import { latexFillShares, latexVerticalSpace, type LatexFill } from '../latex-vertical-space';
+import { latexBlockDeclaration } from '../latex-text-layout';
+import { latexDeclarations } from '../latex-presentation';
+import { holdsLatexLine } from '../latex-held-line';
+import { latexLength } from '../latex-lengths';
 import { isEditableLatexAbstract } from '../latex-front-matter';
-import { latexComposedPageAt } from '../latex-page-composition';
+import { latexComposedPageNode, latexComposedSpacing } from '../latex-page-composition';
 import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments';
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
-import { createColumn, never, type Column, type Flex, type Opening } from './vertical';
+import { createColumn, never, rigid, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
 import { setLetter } from './letter';
 import { setDisplay, type SetDisplay } from './display';
@@ -105,9 +109,13 @@ type State = {
   lists: number;
   /** Fonts and gaps of \small, inside an abstract. */
   small: boolean;
+  family: TextFace['family'];
+  bold: boolean;
+  italic: boolean;
 };
 
 const command = /^\\([A-Za-z]+)/;
+const alignments = { centering: 'center', raggedright: 'left', raggedleft: 'right' } as const;
 const bullets = ['•', '–', '∗', '·'];
 const roman: TextFace = { family: 'roman', bold: false, italic: false, size: 0 };
 
@@ -125,11 +133,23 @@ function counterText(value: number, format: 'arabic' | 'alph' | 'Alph' | 'roman'
   return format === 'roman' ? number.toLowerCase() : number;
 }
 
+/** A block moved down its sheet. One that opens the page still does, with the gap above it. */
+function lowered(block: SetBlock, by: number): SetBlock {
+  return {
+    ...block,
+    top: block.top + by,
+    bottom: block.bottom + by,
+    baselines: block.baselines.map((baseline) => baseline + by),
+    marks: block.marks.map((mark) => ({ ...mark, baseline: mark.baseline + by })),
+    ...(block.opening && block.opening.origin > 0.01 && { opening: { ...block.opening, origin: block.opening.origin + by } }),
+  };
+}
+
 /** \footnotesep, in points. */
 const noteStrut = { 10: 6.65, 11: 7.7, 12: 8.4 } as const;
 
 /** Whether a paragraph puts anything on the page. */
-const prints = (node: Node, prefix: string) => node.children.some((child) => child.isText ? /\S/.test(child.text!) :
+const prints = (node: Node, prefix: string) => (!node.childCount && holdsLatexLine(node)) || node.children.some((child) => child.isText ? /\S/.test(child.text!) :
   child.type.name !== 'latex_inline' || !silent.test(resolveLatexConditionals(String(child.attrs.source), prefix).trim()));
 /** Whether a paragraph is all that stands between the greeting of a letter and its closing. */
 function opensLetter(parent: Node, node: Node) {
@@ -137,6 +157,8 @@ function opensLetter(parent: Node, node: Node) {
   const index = parent.children.indexOf(node);
   return latexLetterPart(parent.children[index - 1]!) === 'opening' && latexLetterPart(parent.children[index + 1]!) === 'closing';
 }
+/** The room between the text of a sheet and its notes. */
+export const noteGap = 9 * texPoint;
 /** Commands that leave nothing on the page. */
 const silent = /^(?:\\label\s*\{[^{}]*\}|\\(?:set|addto)counter\s*\{[^{}]*\}\s*\{[^{}]*\}|%[^\n]*)?$/;
 
@@ -157,7 +179,10 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   const sheets: Sheet[] = [];
   let sheet: Sheet;
   let column: Column;
+  /** Gaps that stretch to fill the sheet, and how many blocks stand above each. */
+  let fills: { fill: LatexFill; above: number }[] = [];
   function open() {
+    fills = [];
     sheets.push((sheet = { blocks: [], height: 0, footnotes: [], notesHeight: 0 }));
     column = createColumn(topSkip);
   }
@@ -166,8 +191,23 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   function turn(state: State) {
     settle(state);
     if (column.empty) return;
-    sheet.height = column.bottom;
+    finish();
     open();
+  }
+  /** Share out what is left of the page between the gaps that fill it. */
+  function finish() {
+    sheet.height = column.bottom;
+    if (!fills.length) return;
+    const notes = sheet.footnotes.length ? noteGap + sheet.notesHeight : 0;
+    const left = Math.max(0, layout.height - layout.top - layout.bottom - notes - column.reach);
+    const shares = latexFillShares(fills.map(({ fill }) => fill));
+    let down = 0;
+    let next = 0;
+    sheet.blocks = sheet.blocks.map((block, index) => {
+      for (; next < fills.length && fills[next]!.above <= index; next++) down += left * shares[next]!;
+      return down ? lowered(block, down) : block;
+    });
+    sheet.height = Math.max(sheet.height + down, column.reach + left);
   }
   /** The sheet above holds a page of its own, such as a dedication. */
   let closed = false;
@@ -178,7 +218,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   let label: { text: string; look: Look; right: number } | undefined;
   let runIn: { node: Node; position: number; indent: number; number?: string } | undefined;
 
-  const face = (state: State): TextFace => ({ ...roman, size: state.size });
+  const face = ({ family, bold, italic, size }: State): TextFace => ({ family, bold, italic, size });
   const em = (state: State) => fonts(face(state)).quad;
   const leadingOf = (state: State) => state.leading * state.stretch;
 
@@ -208,9 +248,24 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     return block;
   }
 
+  /** The state inside a group that opens with declarations such as `{\centering\LARGE\bfseries`. */
+  function declared(state: State, open: string, ends: boolean): State {
+    const at = latexBlockDeclaration(open, 1)?.end ?? 1;
+    const { family, bold, italic, size, leading, scale } = latexDeclarations(open, at, normal.size);
+    return {
+      ...state,
+      size: size ?? (scale === undefined ? state.size : scale * normal.size),
+      // A paragraph takes the baseline skip in force where it ends.
+      leading: ends && leading !== undefined ? leading : state.leading,
+      family: family ?? state.family,
+      bold: bold ?? state.bold,
+      italic: italic ?? state.italic,
+    };
+  }
+
   /** Break a paragraph into lines, or reuse the last ones when nothing they depend on moved. */
   function lines(node: Node, start: number, shape: ParagraphShape, type: TextFace, lead?: Lead & { node: Node }, inline = (child: Node, offset: number) => context.inline(child, start + offset)) {
-    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.bold, lead?.number, lead?.offset].join();
+    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.family, type.bold, type.italic, lead?.number, lead?.offset].join();
     const saved = cache.paragraphs.get(node);
     if (saved?.shape === key && saved.lead === lead?.node && saved.inline.every(({ node, offset, value }) => {
       const next = inline(node, offset);
@@ -260,7 +315,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const start = position + 1;
     let state = given;
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
-    if (own) state = { ...given, align: own };
+    if (own) state = declared({ ...given, align: own, indent: 0 }, String(node.attrs.open), true);
     if (!only && !prints(node, context.prefix) && !runIn && !label) {
       const { writing } = context;
       const caret = writing !== undefined && writing >= position && writing <= position + node.nodeSize;
@@ -607,6 +662,19 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       }, true);
       return;
     }
+    if (latexComposedPageNode(node)) {
+      const { paragraphGap } = latexComposedSpacing(String(node.attrs.open));
+      const gap = paragraphGap === undefined ? undefined : latexLength(paragraphGap);
+      turn(state);
+      visit(node, position + 1, gap === undefined ? state : { ...state, paragraphGap: gap, paragraphFlex: rigid });
+      closed = true;
+      return;
+    }
+    const open = String(node.attrs.open ?? '');
+    if (open.startsWith('{')) {
+      visit(node, position + 1, declared(state, open, /\\par(?![A-Za-z@])/.test(String(node.attrs.close))));
+      return;
+    }
     visit(node, position + 1, state);
   }
 
@@ -675,8 +743,14 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: short ? { ...extent, short } : extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) });
   }
 
+  /** A gap that fills the page. TeX drops one with nothing above it. */
+  function fill(amount: LatexFill) {
+    if (!column.empty) fills.push({ fill: amount, above: sheet.blocks.length });
+  }
+
   /** Set the blocks inside a node, other than those the caller takes. */
-  function visit(parent: Node, from: number, outer: State, take?: (node: Node, position: number) => boolean) {
+  function visit(parent: Node, from: number, given: State, take?: (node: Node, position: number) => boolean) {
+    let outer = given;
     let previous: Node | undefined;
     parent.forEach((node, offset) => {
       const position = from + offset;
@@ -721,14 +795,19 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           if (gap && gap.end === source.length) {
             settle(state);
             if (gap.starred) column.anchor();
+            if (gap.fill) fill(gap.fill);
             column.skip(gap.height * (gap.unit === 'em' ? rules.quad : gap.unit === 'ex' ? fonts(face(state)).xHeight : 1));
             return column.settle();
           }
-          const page = latexComposedPageAt(source);
-          if (page?.end === source.length) {
-            turn(state);
-            object(node, position, state, joined);
-            closed = true;
+          const declaration = latexBlockDeclaration(source);
+          if (declaration?.end === source.length) {
+            if (declaration.command === 'vfill') {
+              settle(state);
+              fill({ order: 2, weight: 1 });
+              return column.settle();
+            }
+            // It holds to the end of the group it stands in.
+            outer = { ...outer, align: alignments[declaration.command], indent: 0 };
             return;
           }
         }
@@ -740,10 +819,10 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
 
   const state: State = {
     left: 0, right: 0, ...normal, stretch: initial, paragraphGap: layout.paragraphSpacing, paragraphFlex: [layout.paragraphStretch ?? 0, layout.paragraphShrink], indent: layout.paragraphIndent,
-    bullets: 0, numbers: 0, lists: 0, small: false,
+    bullets: 0, numbers: 0, lists: 0, small: false, family: 'roman', bold: false, italic: false,
   };
   visit(document, 0, state);
   settle(state);
-  sheet!.height = column!.bottom;
+  finish();
   return sheets;
 }

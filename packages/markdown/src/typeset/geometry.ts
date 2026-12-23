@@ -1,6 +1,5 @@
 import type { LatexPageLayout } from '../latex-layout';
-import { texPoint } from '../latex-size-table';
-import type { Mark, SetBlock, Sheet } from './document';
+import { noteGap, type Mark, type SetBlock, type Sheet } from './document';
 import type { Cell, Line } from './inline';
 
 /** A line of text, or a block the host draws, at its place on the page. */
@@ -24,9 +23,8 @@ export type PlacedSheet = {
 export type Caret = { x: number; top: number; bottom: number };
 type Rect = { x: number; y: number; width: number; height: number };
 
-/** The room between two sheets, and between the text and the notes below it. */
+/** The room between two sheets. */
 const sheetGap = 24;
-const noteGap = 9 * texPoint;
 
 /** The lines of some blocks, moved down by `origin`. */
 export function rowsOf(blocks: readonly SetBlock[], origin: number) {

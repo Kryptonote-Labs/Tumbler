@@ -2,6 +2,7 @@ import { latexLetterPart } from './latex-letter';
 import type { Node } from 'prosemirror-model';
 import { latexEnvironmentName } from './latex-environments';
 import type { Command, EditorState } from 'prosemirror-state';
+import { latexDeclarations } from './latex-presentation';
 import { groupAt } from './latex-syntax';
 
 const declarations = {
@@ -18,18 +19,28 @@ export function latexAlignment(value: unknown) {
   );
 }
 
+/** Read a paragraph in a group that sets its alignment, and with it any size or weight for the whole line. */
 export function latexAlignedParagraph(source: string, start: number) {
   if (source[start] !== '{') return;
   const declaration = Object.entries(declarations).find(([, command]) =>
     source.startsWith('{' + command, start) &&
-    /\s/.test(source[start + command.length + 1] ?? ''),
+    /[\s\\]/.test(source[start + command.length + 1] ?? ''),
   );
   if (!declaration) return;
   const scope = groupAt(source, start);
-  const contentStart = start + declaration[1].length + 2;
-  if (!scope || !source.slice(contentStart, scope.to).endsWith('\\par')) return;
+  const style = latexDeclarations(source, start + declaration[1].length + 1);
+  if (!scope || style.colour || style.rows || !/\s/.test(source[style.end] ?? '')) return;
+  const contentStart = style.end + 1;
+  if (!source.slice(contentStart, scope.to).endsWith('\\par')) return;
   if (/(?:\\(?:begin|par)(?![A-Za-z@])|\r?\n[ \t]*\r?\n)/.test(source.slice(contentStart, scope.to - 4))) return;
   return { alignment: declaration[0], from: contentStart, to: scope.to - 4, end: scope.end };
+}
+
+/** The size, weight and shape a line sets for itself after its alignment, as they are written. */
+function lineStyle(open: unknown) {
+  const source = String(open ?? '');
+  const command = Object.values(declarations).find((value) => source.startsWith('{' + value));
+  return command ? source.slice(command.length + 1) : ' ';
 }
 
 function visitParagraphs(state: EditorState, visit: (position: number, attrs: Record<string, unknown>) => void) {
@@ -84,8 +95,8 @@ export function setLatexAlignment(alignment: LatexAlignment): Command {
       tr.setNodeMarkup(position, undefined, {
         ...attrs,
         latexAlignment: alignment,
-        open: '{' + declarations[alignment] + ' ',
-        close: '\\par}',
+        open: '{' + declarations[alignment] + lineStyle(attrs.open),
+        close: attrs.latexAlignment ? attrs.close : (attrs.close ?? '') + '\\par}',
       });
     });
     if (!tr.docChanged) return false;

@@ -78,6 +78,10 @@ export function createColumn(topSkip: number) {
     get empty() {
       return empty;
     },
+    /** How much of a page the column takes, with the gaps below its last line. LaTeX leaves out that line's depth. */
+    get reach() {
+      return y + glue - (depth ?? 0);
+    },
     /** \vskip */
     skip(length: number, give = rigid) {
       glue += length;
@@ -118,7 +122,7 @@ export function createColumn(topSkip: number) {
       glue = last = 0;
       anchored = y;
       // A new page leaves an empty box behind, so the line below keeps its full baseline skip.
-      depth = 0;
+      depth ??= 0;
       empty = false;
     },
     /** Place a line and return its baseline. */

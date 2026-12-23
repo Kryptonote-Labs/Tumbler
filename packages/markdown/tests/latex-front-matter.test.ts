@@ -2,8 +2,10 @@ import { expect, test } from 'bun:test';
 import { Transform } from 'prosemirror-transform';
 import {
   createLatexComposedPage,
-  editLatexPageComposition,
+  editLatexComposedPage,
+  latexBlockSource,
   insertEmptyLatexBibliography,
+  latexComposedPageNode,
   latexComposedPageSource,
   latexContentsEntries,
   latexFlow,
@@ -21,7 +23,6 @@ import {
   setLatexFrontMatterPageStart,
   setLatexPageContents,
   setLatexFrontMatter,
-  updateLatexNodeSource,
   type PageBlock,
 } from '../src/latex';
 
@@ -32,13 +33,9 @@ test('contents entries use the opening folios for an abstract, a composed page a
   const abstract = setLatexFrontMatter(tr, 'abstract', true)!;
   setLatexPageContents(tr, abstract, 'Abstract');
   const composed = tr.doc.firstChild!.nodeSize;
-  updateLatexNodeSource(tr, composed, editLatexPageComposition(
-    tr.doc.nodeAt(composed)!.attrs.source, 0, { kind: 'page-start', right: true },
-  ));
+  editLatexComposedPage(tr, composed, { kind: 'page-start', right: true });
   setLatexPageContents(tr, composed, 'Notes & credits');
-  updateLatexNodeSource(tr, composed, editLatexPageComposition(
-    tr.doc.nodeAt(composed)!.attrs.source, 0, { kind: 'page-alignment', alignment: 'center' },
-  ));
+  editLatexComposedPage(tr, composed, { kind: 'page-alignment', alignment: 'center' });
   setLatexFrontMatter(tr, 'tableofcontents', true);
   insertEmptyLatexBibliography(tr);
   setLatexBibliographyContents(tr, true);
@@ -47,13 +44,14 @@ test('contents entries use the opening folios for an abstract, a composed page a
   expect(tex).toContain('\\cleardoublepage\n\\begingroup\n\\addcontentsline{toc}{chapter}{Notes \\& credits}');
   const doc = parseLatex(tex);
   expect(serializeLatex(doc)).toBe(tex);
-  expect(readLatexPageComposition(doc.nodeAt(composed)!.attrs.source)?.alignment).toBe('center');
+  expect(readLatexPageComposition(latexBlockSource(doc.nodeAt(composed)!))?.alignment).toBe('center');
   const flow = latexFlow(doc);
   const blocks: PageBlock[] = [];
   doc.descendants((node, position) => {
-    if (node.isBlock && (node.isAtom || node.isTextblock))
+    const page = !!latexComposedPageNode(node);
+    if (node.isBlock && (node.isAtom || node.isTextblock || page))
       blocks.push({ position, top: blocks.length * 10, bottom: blocks.length * 10 + 10, flow: flow.get(position) });
-    return !node.isTextblock;
+    return !node.isTextblock && !page;
   });
   const plan = paginateLatex(blocks, 100, 20);
   const starts: number[] = [];
@@ -69,7 +67,7 @@ test('contents entries use the opening folios for an abstract, a composed page a
 
 test('moving a list preserves its page-start override and leaves chapters on right-hand pages', () => {
   const tr = new Transform(parseLatex('\\documentclass{book}\n\\begin{document}\n\\chapter{Example}\n\\end{document}'));
-  expect(createLatexComposedPage(tr.doc, 'page').attrs.source).toStartWith('\\cleardoublepage');
+  expect(latexBlockSource(createLatexComposedPage(tr.doc, 'page'))).toStartWith('\\cleardoublepage');
   const tables = setLatexFrontMatter(tr, 'listoftables', true)!;
   const contents = setLatexFrontMatter(tr, 'tableofcontents', true)!;
   setLatexFrontMatter(tr, 'listoffigures', true);
@@ -92,9 +90,9 @@ test('an explicit right-start title page remains editable and can carry a conten
   setLatexPageContents(tr, 0, 'Cover');
   const doc = parseLatex(serializeLatex(tr.doc));
   expect(doc.childCount).toBe(1);
-  expect(readLatexPageComposition(doc.firstChild?.attrs.source)?.lines).toHaveLength(1);
+  expect(readLatexPageComposition(latexBlockSource(doc.firstChild!))?.lines).toHaveLength(1);
   expect(latexFlow(doc).get(0)).toMatchObject({ before: 'recto' });
   expect(latexContentsEntries(doc)).toMatchObject([{ position: 0, title: 'Cover' }]);
   setLatexPageContents(tr, 0, null);
-  expect(tr.doc.firstChild?.attrs.source).toBe(page);
+  expect(latexBlockSource(tr.doc.firstChild!)).toBe(page);
 });

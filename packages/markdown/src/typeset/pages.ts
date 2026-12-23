@@ -4,6 +4,7 @@ import { isEditableLatexAbstract } from '../latex-front-matter';
 import { latexFloatPlacement, latexFloatQueue } from '../latex-float-queue';
 import { latexColumnWidth, type LatexPageLayout } from '../latex-layout';
 import { pageCost } from '../latex-page-cost';
+import { latexComposedPageNode } from '../latex-page-composition';
 import { latexEmptyVersos } from '../latex-page-start';
 import { decodeLatexRunningText, latexPageFurniture } from '../latex-page-style';
 import { latexPageMarks } from '../latex-running-marks';
@@ -81,7 +82,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
         if (effect.kind === 'break') {
           pending = stronger(pending, effect.boundary);
           explicit = true;
-        } else if (effect.kind === 'content' && position >= block.position) {
+        } else if (effect.kind === 'content' && (position >= block.position || latexComposedPageNode(document.nodeAt(position)))) {
           pending = stronger(pending, effect.before);
           const boundary = stronger(after?.boundary, effect.after);
           const end = position + (document.nodeAt(position)?.nodeSize ?? 0);

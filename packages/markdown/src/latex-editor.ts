@@ -46,6 +46,7 @@ import {
 import { latexNumberingPlugin } from './latex-numbering-view';
 import { latexLetterPart } from './latex-letter';
 import { letterEdge, letterEnter } from './latex-letter-keys';
+import { pageEdge } from './latex-composed-keys';
 import { latexObjectSelection } from './latex-selection';
 export { latexHeldReferences, latexNumberSpec, type LatexNumberSpec } from './latex-numbering-view';
 import { notePresencePlugin } from './presence';
@@ -453,8 +454,8 @@ export function latexState(
         'Mod-Shift-j': setLatexAlignment('justify'),
         'Mod-m': insertLatexMath(false),
         'Shift-Mod-m': insertLatexMath(true),
-        Backspace: chainCommands(undoInputRule, letterEdge(true), joinSourceParagraphs(true)),
-        Delete: chainCommands(letterEdge(false), joinSourceParagraphs(false)),
+        Backspace: chainCommands(undoInputRule, letterEdge(true), pageEdge(true), joinSourceParagraphs(true)),
+        Delete: chainCommands(letterEdge(false), pageEdge(false), joinSourceParagraphs(false)),
         Enter: chainCommands(letterEnter, continueParagraph),
         Tab: sinkListItem(schema.nodes.list_item!),
         'Shift-Tab': liftListItem(schema.nodes.list_item!),

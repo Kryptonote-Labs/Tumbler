@@ -1,3 +1,4 @@
+import { latexComposedPageNode } from './latex-page-composition';
 import type { Node } from 'prosemirror-model';
 import { readLatexTitledEnvironments } from './latex-titled-environments';
 import { latexBaseSize, readLatexClass } from './latex-class';
@@ -79,6 +80,7 @@ export function latexBodySpacing(document: Node) {
           regions.set(position, { stretch, before, after });
           nested = apply(state, '\\linespread{' + stretch + '}');
         }
+        if (latexComposedPageNode(node)) nested = apply(nested, String(node.attrs.open));
         const end = visit(node, position + 1, nested);
         if (node.type.name === 'latex_include') state = end;
       }

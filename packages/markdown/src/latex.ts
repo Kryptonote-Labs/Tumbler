@@ -12,21 +12,22 @@ export { latexSpacingRegion, type LatexLineSpacingChoice } from './latex-spacing
 export { readLatexSpacingCommand } from './latex-spacing-syntax';
 export { applyLatexRegionSpacing, insertLatexVerticalGap, latexParagraphGap, latexSelectedList, latexSelectedSpacingRegion, setLatexListItemGap, setLatexParagraphGap } from './latex-spacing-commands';
 export { latexBodySpacing, latexSpacingRegionLayout } from './latex-body-spacing';
-import { latexComposedPageAt, readLatexPageComposition } from './latex-page-composition';
+import { latexComposedBody, latexComposedPageAt, latexComposedPageNode } from './latex-page-composition';
+import { heldLine, holdsLatexLine } from './latex-held-line';
 export { enableLatexLetterFloats, fitLatexBodyToClass } from './latex-class-change';
 import { latexAbstractAt, latexGeneratedListAt } from './latex-front-matter';
 export { isEditableLatexAbstract, latexFrontMatterBlocks, latexFrontMatterOrder, latexFrontMatterStartsRight, latexGeneratedListKind, moveLatexGeneratedList, setLatexFrontMatter, setLatexFrontMatterPageStart, type LatexFrontMatter } from './latex-front-matter';
 export { latexPageOpening, latexRightPageBreak, latexRightPagePrefix } from './latex-page-start';
 import { latexPageLayout } from './latex-layout';
-import { interpretLatexComposedPage } from './latex-title-page';
-export { createLatexComposedPage, replaceLatexComposedText, splitLatexComposedText, latexComposedLineGap, latexComposedPageKind, latexComposedPageSource, readLatexPageComposition, editLatexPageComposition, latexComposedTextSource, type LatexCompositionEdit, type LatexComposedBlockKind, type LatexComposedPageKind, type LatexVerticalAlignment } from './latex-page-composition';
+export { createLatexComposedPage, editLatexComposedPage, parseLatexComposedPage, readLatexComposedPage } from './latex-composed-node';
+export { latexComposedPageNode, replaceLatexComposedText, splitLatexComposedText, latexComposedLineGap, latexComposedPageKind, latexComposedPageSource, readLatexPageComposition, editLatexPageComposition, latexComposedTextSource, type LatexCompositionEdit, type LatexComposedBlockKind, type LatexComposedPageKind, type LatexVerticalAlignment } from './latex-page-composition';
 import { latexAlignedParagraph } from './latex-alignment';
 import { authoredLatexStyleOrder, isLatexStyleMark, latexInlineFormat, latexInlineSize } from './latex-inline-format';
 export { latexFontSizes, latexFontSizePointSizes, latexFontSizeProperties, latexLinkUrl, type LatexFontSize } from './latex-inline-format';
 import { latexContentsLineAt } from './latex-contents-line';
 export { latexContentsLineStyle } from './latex-contents-line';
 export { readLatexHyperref } from './latex-links';
-import { isLatexTitlePage, latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
+import { latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarations, latexTikzFragment } from './latex-presentation';
@@ -785,7 +786,7 @@ function environmentBlock(source: string, position: number, before: string, cont
 function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {
   for (let index = nodes.length - 1; index >= 0; index--) {
     const node = nodes[index]!;
-    if (isLatexTitlePage(node)) return true;
+    if (latexComposedPageNode(node)) return true;
     if (node.type.name !== 'latex_raw') return false;
     const source = String(node.attrs.source);
     if (source.startsWith('%')) continue;
@@ -793,10 +794,17 @@ function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {
     if (directive && directive.kind !== 'blank' && directive.end === source.length) continue;
     const boundary = latexBreakCommand(source);
     if (boundary) return boundary !== 'column' || !twoColumns;
-    const page = latexComposedPageAt(source);
-    return page?.kind === 'page' && page.end === source.length;
+    return false;
   }
   return false;
+}
+
+/** A paragraph. An empty box that holds its line open goes with the closing source, so there is nothing to type around. */
+function line(source: string, attrs: { before: string; close?: string; open?: string; latexAlignment?: string }, context: SourceContext) {
+  const { paragraph } = schema.nodes;
+  return source === heldLine
+    ? paragraph!.create({ ...attrs, close: heldLine + (attrs.close ?? '') })
+    : paragraph!.create(attrs, inline(source, context));
 }
 
 function blocks(source: string, context: SourceContext, depth = 0): { nodes: Node[]; tail: string } {
@@ -872,16 +880,19 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
       }
     }
     const composition = context.composedPages && source[start] === '\\' &&
-      (!source.startsWith('\\begingroup', start) || (!context.boxed && followsLatexPageBoundary(nodes, context.twoColumns))) &&
+      (!source.startsWith('\\begingroup', start) || followsLatexPageBoundary(nodes, context.twoColumns)) &&
       latexComposedPageAt(source, start);
-    if (composition) {
-      const page = source.slice(start, composition.end);
-      if ((composition.kind === 'page' || readLatexPageComposition(page)) &&
-          interpretLatexComposedPage(context.prefix, latexPageLayout(context.prefix), page)) {
-        nodes.push(schema.nodes.latex_raw!.create({ before, source: page }));
-        position = composition.end;
-        continue;
-      }
+    // A box has no pages inside it.
+    if (composition && depth < 64 && !(context.boxed && composition.kind === 'page')) {
+      const { to, end } = composition;
+      const from = start + latexComposedBody(source.slice(start, end));
+      const body = blocks(source.slice(from, to), { ...context, colours: new Map(context.colours) }, depth + 1);
+      if (!body.nodes.length) body.nodes.push(schema.nodes.paragraph!.create({ before: '' }));
+      nodes.push(schema.nodes.latex_container!.create({
+        before, open: source.slice(start, from), close: body.tail + source.slice(to, end),
+      }, body.nodes));
+      position = end;
+      continue;
     }
     const contents = source[start] === '\\' && latexContentsLineAt(source, context.macros, start);
     if (contents) {
@@ -919,12 +930,12 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     }
     const aligned = latexAlignedParagraph(source, start);
     if (aligned) {
-      nodes.push(schema.nodes.paragraph!.create({
+      nodes.push(line(source.slice(aligned.from, aligned.to), {
         before,
         latexAlignment: aligned.alignment,
         open: source.slice(start, aligned.from),
         close: source.slice(aligned.to, aligned.end),
-      }, inline(source.slice(aligned.from, aligned.to), context)));
+      }, context));
       position = aligned.end;
       continue;
     }
@@ -1038,7 +1049,7 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     }
     const end = paragraphEnd(source, start, context);
     const content = source.slice(start, end).trimEnd();
-    nodes.push(schema.nodes.paragraph!.create({ before }, inline(content, context)));
+    nodes.push(line(content, { before }, context));
     position = start + content.length;
   }
   return { nodes, tail: '' };
@@ -1301,6 +1312,12 @@ const inBody = (node: Node) => !isLatexField(node);
 /** Container types whose source is their opening, children and closing source. */
 const wrappers = new Set(['bullet_list', 'ordered_list', 'latex_landscape', 'latex_container', 'blockquote', 'list_item']);
 
+/** A paragraph's closing source. Words take the place of a box that held its line open. */
+function paragraphClose(node: Node): string | null {
+  const close: string | null = node.attrs.close;
+  return (node.childCount && holdsLatexLine(node) ? close!.slice(heldLine.length) : close) || null;
+}
+
 /** A line break before `close` when the textblock ends in a comment that would otherwise hide it. */
 function inlineEndComment(node: Node, close: string | null) {
   const source = node.lastChild?.type.name === 'latex_inline' ? String(node.lastChild.attrs.source) : '';
@@ -1333,7 +1350,7 @@ function blockSource(node: Node): string {
       break;
     }
     case 'paragraph':
-      result = (open ?? '') + inlineSource(node) + inlineEndComment(node, close) + (close ?? '');
+      result = (open ?? '') + inlineSource(node) + inlineEndComment(node, paragraphClose(node)) + (paragraphClose(node) ?? '');
       break;
     case 'latex_contents_line':
       result = (open ?? '') + childrenSource(node) + (close ?? '');
@@ -1379,7 +1396,7 @@ function endsInComment(node: Node): boolean {
   const source: unknown = node.isTextblock ? node.lastChild?.attrs.source : node.attrs.source;
   if (typeof source !== 'string') return false;
   if (node.isTextblock)
-    return node.attrs.close == null && node.lastChild?.type.name === 'latex_inline' && source.startsWith('%');
+    return paragraphClose(node) == null && node.lastChild?.type.name === 'latex_inline' && source.startsWith('%');
   return /(?:^|[^\\])(?:\\\\)*%[^\n]*$/.test(source);
 }
 
@@ -1581,6 +1598,17 @@ function childrenSource(parent: Node) {
   return result;
 }
 
+/** The source of one block, without the spacing before it. */
+export const latexBlockSource = (node: Node) => blockSource(node);
+
+/** Where a block starts in the source of the container it stands in. */
+export function latexChildStart(parent: Node, index: number) {
+  let start = containerOpen(parent).length;
+  for (let at = 0; at <= index; at++)
+    start += separatorSource(parent, at).length + (at < index ? blockSource(parent.child(at)).length : 0);
+  return start;
+}
+
 export function serializeLatex(document: Node) {
   const suffix: string = document.attrs.suffix;
   // A comment ending the last block would hide the document's closing source on its line.
@@ -1721,7 +1749,8 @@ export function materializeLatexStructures(document: Node): Transform {
     }
     const environment = node.type.name === 'latex_raw' ? latexEnvironmentName(node.attrs.source) : undefined;
     const raw = node.type.name === 'latex_raw' && (
-      !!latexContentsLineAt(node.attrs.source, context.macros) || (!!environment && (
+      !!latexContentsLineAt(node.attrs.source, context.macros) ||
+      (context.composedPages && latexComposedPageAt(node.attrs.source)?.inheritedStart === false) || (!!environment && (
       ['landscape', 'itemize', 'enumerate', 'description'].includes(environment) ||
       (context.letter && environment === 'letter') || (context.boxes && environment === 'tcolorbox') ||
       (context.proof && environment === 'proof') || context.theorems.has(environment) || latexTextEnvironments.has(environment) || context.titled.has(environment)

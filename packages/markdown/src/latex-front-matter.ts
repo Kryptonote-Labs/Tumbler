@@ -2,7 +2,7 @@ import type { Node } from 'prosemirror-model';
 import type { Transform } from 'prosemirror-transform';
 import { updateLatexBoundary, updateLatexNodeSource } from './latex-boundary-step';
 import { latexBreakCommand, readLatexPageDirective } from './latex-flow';
-import { latexComposedPageKind } from './latex-page-composition';
+import { latexComposedPageNode } from './latex-page-composition';
 import { enableLatexEmptyVersos, latexRightPageBreak, latexRightPagePrefix, latexPageOpening } from './latex-page-start';
 import { latexEffectivePrefix } from './latex-project';
 import type { LatexGeneratedList } from './latex-state-command';
@@ -88,7 +88,7 @@ function frontMatterPosition(document: Node, kind: LatexFrontMatter) {
   let precedingBreak: number | undefined;
   for (const node of document.children) {
     const source = rawSource(node);
-    const page = latexComposedPageKind(source);
+    const page = latexComposedPageNode(node);
     const directive = readLatexPageDirective(source);
     if (directive?.kind === 'numbering') {
       if (frontNumbering && directive.value === 'arabic') return precedingBreak ?? position;
