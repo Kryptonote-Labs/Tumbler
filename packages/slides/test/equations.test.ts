@@ -67,6 +67,9 @@ test('editing, typing around and deleting an equation agree between native and s
   expect(slideTextValue(object(native))).toBe('Area ￼! here');
   expect(slideTextValue(object(reopened))).toBe(slideTextValue(object(native)));
   expect(runs(reopened).find((run) => run.equation)?.equation).toEqual(edited);
+  // Text typed after the equation keeps the font of the text around it.
+  for (const typed of [native, reopened])
+    expect(runs(typed).find((run) => run.text.startsWith('!'))?.fontFamily).toBe(runs(typed)[0]!.fontFamily);
   // The fallback follows the shape's move.
   expect(slideXml(reopened).match(/<a:off x="476250" y="571500"\/>/g)).toHaveLength(2);
 

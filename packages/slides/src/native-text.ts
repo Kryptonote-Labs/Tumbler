@@ -283,20 +283,18 @@ export function editNativeText(
   const begin = ranges[first],
     finish = ranges[last];
   if (!begin || !finish) throw new RangeError('Invalid text paragraph.');
+  // Text typed beside an equation continues the paragraph's text, not the math's font.
   let at = begin.start,
-    typing = begin.paragraph.endRun ?? begin.paragraph.runs[0] ?? fallback;
+    typing: SlideTextRun | undefined;
   for (const run of begin.paragraph.runs) {
-    if (command.start >= at && command.start <= at + run.text.length) {
+    const end = at + run.text.length;
+    if (!run.equation) {
       typing = run;
-      break;
+      if (command.start <= end) break;
     }
-    at += run.text.length;
+    at = end;
   }
-  // Text typed beside an equation takes its typography, not its math.
-  if (typing.equation) {
-    const { equation: _, ...rest } = typing;
-    typing = rest;
-  }
+  typing ??= begin.paragraph.endRun ?? begin.base.endRun ?? begin.base.runs[0] ?? fallback;
   const lines = command.value.split('\n');
   const before = slice(begin.paragraph, 0, command.start - begin.start, false, begin.base);
   const after = slice(
