@@ -163,6 +163,7 @@ export {
 } from './latex-bibliography';
 export { mergeBibEntry } from './latex-bibliography-merge';
 export type { BibEntry, LatexBibliographyDatabase } from './latex-bibliography';
+export { runBibtex } from './bibtex';
 export type { LatexNumbering } from './latex-numbering';
 export { latexBitmapSize } from './latex-bitmap';
 export { readLatexGraphic, layoutLatexGraphic, type LatexGraphic } from './latex-graphics';
