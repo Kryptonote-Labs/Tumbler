@@ -1,12 +1,17 @@
+import { alignTyped, confineToLines, deleteAtCellEdge, nextMathCell } from "./rows.ts";
+import { ALL_ACCENT_CHARS, ALL_SYMBOL_CHARS } from "./latex-symbols.ts";
 import { MATH_COMMAND_SYMBOLS, MATH_COMMAND_TEMPLATES, MATH_DIGRAPHS } from "./commands.ts";
 import {
+  mathLines,
   mathRowAt,
   mathSlot,
   mathSlots,
   samePath,
   updateMathRow,
   withMathSlot,
+  type MathChar,
   type MathEquation,
+  type MathFont,
   type MathNode,
   type MathPath,
   type MathPosition,
@@ -32,6 +37,10 @@ export interface MathEditorState {
   readonly typedSlot?: MathPath;
   /** Upright text entry, used for words inside an equation. */
   readonly normalText?: boolean;
+  /** The LaTeX alphabet typed characters are set in. */
+  readonly font?: MathFont;
+  /** The host writes LaTeX, so a command nothing here knows is kept as source. */
+  readonly latex?: boolean;
 }
 
 /** Leaving an equation hands the caret back to the host's surrounding text. */
@@ -53,7 +62,7 @@ export function mathCaret(path: MathPath, offset: number): MathSelection {
 }
 
 export function createMathEditor(equation: MathEquation, at: "start" | "end" = "end"): MathEditorState {
-  return { equation, selection: mathCaret([], at === "start" ? 0 : equation.body.length) };
+  return confineToLines({ equation, selection: mathCaret([], at === "start" ? 0 : equation.body.length) });
 }
 
 export function isMathCollapsed(selection: MathSelection) {
@@ -86,13 +95,10 @@ export function mathSelectedNodes(state: MathEditorState): MathRow {
   return mathRowAt(state.equation.body, range.path).slice(range.start, range.end);
 }
 
-function withBody(state: MathEditorState, body: MathRow, selection: MathSelection, typedSlot?: MathPath): MathEditorState {
-  return {
-    equation: { ...state.equation, body },
-    selection,
-    ...(typedSlot ? { typedSlot } : {}),
-    ...(state.normalText ? { normalText: true } : {}),
-  };
+/** The state after an edit. How characters are typed carries over; a typed slot only when given. */
+export function withBody(state: MathEditorState, body: MathRow, selection: MathSelection, typedSlot?: MathPath): MathEditorState {
+  const { typedSlot: _, ...rest } = state;
+  return confineToLines({ ...rest, equation: { ...state.equation, body }, selection, ...(typedSlot ? { typedSlot } : {}) });
 }
 
 function splice(state: MathEditorState, range: MathRange, nodes: MathRow): MathRow {
@@ -101,7 +107,7 @@ function splice(state: MathEditorState, range: MathRange, nodes: MathRow): MathR
 
 export function setMathSelection(state: MathEditorState, anchor: MathPosition, focus: MathPosition = anchor): MathEditorState {
   const { typedSlot: _, ...rest } = state;
-  return { ...rest, selection: { anchor, focus } };
+  return confineToLines({ ...rest, selection: { anchor, focus } });
 }
 
 export function selectAllMath(state: MathEditorState): MathEditorState {
@@ -269,7 +275,16 @@ function completeCommand(state: MathEditorState, position: MathPosition): MathEd
   const selected = { ...state, selection: { anchor: { path: range.path, offset: range.start }, focus: { path: range.path, offset: range.end } } };
   if (symbol) return insertMathNodes(selected, [{ kind: "char", value: symbol }]);
   const template = MATH_COMMAND_TEMPLATES[name];
-  if (!template) return undefined;
+  if (!template) {
+    const known = ALL_SYMBOL_CHARS.get(name);
+    const accent = ALL_ACCENT_CHARS.get(name);
+    if (known) return insertMathNodes(selected, [{ kind: "char", value: known, ...(state.latex ? { command: name } : {}) }]);
+    if (accent) {
+      const next = insertMathStructure(insertMathNodes(selected, []), { kind: "accent", accent, body: [] });
+      return { ...next, typedSlot: next.selection.focus.path };
+    }
+    return state.latex ? insertMathNodes(selected, [{ kind: "source", value: `\\${name}` }]) : undefined;
+  }
   const next = insertMathTemplate(insertMathNodes(selected, []), template);
   // `\sqrt x+1` and `\hat a+b` and `\\sin x+1` take one operand, like a typed script.
   const group = mathTemplate(template)?.group;
@@ -342,8 +357,24 @@ function ungroup(state: MathEditorState): MathEditorState {
 
 /** Type one character, applying the build-up shortcuts that make linear input feel natural. */
 export function typeMathCharacter(state: MathEditorState, character: string): MathEditorState {
-  if (character === "/") return typeFraction(state);
   const position = collapsed(state);
+  if (character === "/") {
+    // x^2/3 divides the power; x^(2/3) raises to a fraction.
+    const row = position && mathRowAt(state.equation.body, position.path);
+    const script = position && owner(state, position)?.node.kind === "script" && state.typedSlot && samePath(state.typedSlot, position.path);
+    const ends = script && row?.length && position.offset === row.length && !openParenthesis(row, position.offset);
+    return typeFraction(ends ? leaveStructure(state, position) : state);
+  }
+  if (character === "&") {
+    const next = nextMathCell(state);
+    if (next) return next;
+  }
+  // `\,` and its kin are spaces, and `\{` a brace.
+  if (position && charAt(mathRowAt(state.equation.body, position.path), position.offset - 1) === "\\") {
+    const value = ALL_SYMBOL_CHARS.get(character);
+    if (value && !/^[A-Za-z]$/.test(character))
+      return insertMathNodes({ ...state, selection: { anchor: { ...position, offset: position.offset - 1 }, focus: position } }, [{ kind: "char", value }]);
+  }
   if (position && (character === "^" || character === "_")) {
     const row = mathRowAt(state.equation.body, position.path);
     const step = position.path.at(-1);
@@ -394,7 +425,8 @@ export function typeMathCharacter(state: MathEditorState, character: string): Ma
   }
   const value = character === "-" ? "−" : character === "*" ? "∗" : character;
   const normal = state.normalText || position.path.at(-1)?.slot === "name";
-  const next = insertMathNodes(state, [normal ? { kind: "char", value, normal: true } : { kind: "char", value }]);
+  const typedChar: MathChar = { kind: "char", value, ...(normal ? { normal: true } : state.font && /^[\p{L}\p{Nd}]$/u.test(value) ? { font: state.font } : {}) };
+  const next = alignTyped(insertMathNodes(state, [typedChar]));
   return state.typedSlot && samePath(state.typedSlot, position.path) ? { ...next, typedSlot: state.typedSlot } : next;
 }
 
@@ -428,7 +460,7 @@ export function deleteMathBackward(state: MathEditorState): MathEditorState {
     return withBody(state, splice(state, { path: position.path, start: position.offset - 1, end: position.offset }, []), mathCaret(position.path, position.offset - 1));
   }
   if (!position.path.length) return state;
-  return removeAtSlotEdge(state, position, "start");
+  return deleteAtCellEdge(state, position, "start") ?? removeAtSlotEdge(state, position, "start");
 }
 
 export function deleteMathForward(state: MathEditorState): MathEditorState {
@@ -441,7 +473,7 @@ export function deleteMathForward(state: MathEditorState): MathEditorState {
     return withBody(state, splice(state, { path: position.path, start: position.offset, end: position.offset + 1 }, []), mathCaret(position.path, position.offset));
   }
   if (!position.path.length) return state;
-  return removeAtSlotEdge(state, position, "end");
+  return deleteAtCellEdge(state, position, "end") ?? removeAtSlotEdge(state, position, "end");
 }
 
 function removeAtSlotEdge(state: MathEditorState, position: MathPosition, edge: "start" | "end"): MathEditorState {
@@ -506,6 +538,7 @@ export function moveMathHorizontal(state: MathEditorState, direction: -1 | 1, ex
   if (!path.length) return { state, exit: direction > 0 ? "after" : "before" };
   const { node, parent, step, slots } = structureAt(state, path);
   const neighbour = slots[slots.indexOf(step.slot) + direction];
+  if (!neighbour && !parent.length && mathLines(state.equation.body)) return { state, exit: direction > 0 ? "after" : "before" };
   if (neighbour) return caret([...parent, { index: step.index, slot: neighbour }], direction > 0 ? 0 : mathSlot(node, neighbour).length);
   return caret(parent, step.index + (direction > 0 ? 1 : 0));
 }
@@ -562,6 +595,7 @@ export function moveMathSlot(state: MathEditorState, direction: -1 | 1): MathMov
   const slots = allSlots(state.equation.body, [], [[]]);
   const current = slots.findIndex((path) => samePath(path, state.selection.focus.path));
   const target = slots[current + direction];
+  if (direction < 0 && target && !target.length && mathLines(state.equation.body)) return { state, exit: "before" };
   if (!target || (direction < 0 && !target.length && current <= 0)) return { state, exit: direction > 0 ? "after" : "before" };
   const length = mathRowAt(state.equation.body, target).length;
   return { state: setMathSelection(state, { path: target, offset: direction > 0 ? 0 : length }, { path: target, offset: length }) };
@@ -576,8 +610,29 @@ export function moveMathToEdge(state: MathEditorState, edge: "start" | "end", ex
 }
 
 export function toggleMathNormalText(state: MathEditorState): MathEditorState {
-  const { normalText, ...rest } = state;
+  const { normalText, font: _, ...rest } = state;
   return normalText ? rest : { ...rest, normalText: true };
+}
+
+/** Sets the selected letters in a LaTeX alphabet, or what is typed next. Choosing it again returns to plain. */
+export function toggleMathFont(state: MathEditorState, font: MathFont): MathEditorState {
+  if (isMathCollapsed(state.selection)) {
+    const { normalText: _, font: current, ...rest } = state;
+    return current === font ? rest : { ...rest, font };
+  }
+  const letters = (row: MathRow): MathChar[] =>
+    row.flatMap((node) => (node.kind === "char" ? (/^[\p{L}\p{Nd}]$/u.test(node.value) ? [node] : []) : mathSlots(node).flatMap((slot) => letters(mathSlot(node, slot)))));
+  const range = mathSelectedRange(state.selection);
+  const on = !letters(mathRowAt(state.equation.body, range.path).slice(range.start, range.end)).every((letter) => letter.font === font);
+  const set = (row: MathRow): MathRow =>
+    row.map((node) => {
+      if (node.kind !== "char") return mathSlots(node).reduce((next, slot) => withMathSlot(next, slot, set(mathSlot(next, slot))), node);
+      if (!/^[\p{L}\p{Nd}]$/u.test(node.value)) return node;
+      const { font: _, normal: __, roman: ___, ...plain } = node;
+      return on ? { ...plain, font } : plain;
+    });
+  const body = updateMathRow(state.equation.body, range.path, (row) => [...row.slice(0, range.start), ...set(row.slice(range.start, range.end)), ...row.slice(range.end)]);
+  return withBody(state, body, state.selection);
 }
 
 /**
@@ -593,6 +648,6 @@ export function rebaseMathEditor(state: MathEditorState, equation: MathEquation)
     }
   };
   const { typedSlot, ...rest } = state;
-  if (!valid(state.selection.anchor) || !valid(state.selection.focus)) return { equation, selection: mathCaret([], equation.body.length) };
+  if (!valid(state.selection.anchor) || !valid(state.selection.focus)) return createMathEditor(equation);
   return typedSlot && valid({ path: typedSlot, offset: 0 }) ? { ...state, equation } : { ...rest, equation };
 }

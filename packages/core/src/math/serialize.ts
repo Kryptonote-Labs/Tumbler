@@ -1,4 +1,4 @@
-import type { MathEquation, MathNode, MathRow } from "./model.ts";
+import type { MathEquation, MathRow, MathStructure } from "./model.ts";
 
 const escapeXml = (value: string) => value.replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]!);
 const val = (name: string, value: string) => `<m:${name} m:val="${escapeXml(value)}"/>`;
@@ -22,6 +22,10 @@ export function mathToOmml(equation: MathEquation, runProperties = ""): string {
         if (text && (node.normal ?? false) !== normal) flush();
         normal = node.normal ?? false;
         text += node.value;
+      } else if (node.kind === "source") {
+        if (text && !normal) flush();
+        normal = true;
+        text += node.value;
       } else {
         flush();
         xml += structure(node);
@@ -31,7 +35,7 @@ export function mathToOmml(equation: MathEquation, runProperties = ""): string {
     return xml;
   };
   const slot = (name: string, nodes: MathRow | undefined) => `<m:${name}>${row(nodes ?? [])}</m:${name}>`;
-  const structure = (node: Exclude<MathNode, { kind: "char" }>): string => {
+  const structure = (node: MathStructure): string => {
     switch (node.kind) {
       case "fraction": {
         const type = node.style === "skewed" ? "skw" : node.style === "linear" ? "lin" : node.style === "stacked" ? "noBar" : undefined;
@@ -73,6 +77,7 @@ export function mathToText(equation: MathEquation): string {
       .map((node) => {
         switch (node.kind) {
           case "char":
+          case "source":
             return node.value;
           case "fraction":
             return `${wrap(node.num)}/${wrap(node.den)}`;

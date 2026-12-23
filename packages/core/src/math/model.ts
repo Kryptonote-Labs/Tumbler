@@ -1,3 +1,5 @@
+import { LINE_ENVIRONMENTS, type MATH_FONTS } from "./latex-symbols.ts";
+
 /**
  * Format-neutral equation model shared by Word, PowerPoint and spreadsheet annotations.
  *
@@ -15,11 +17,29 @@ export interface MathChar {
   readonly normal?: boolean;
   /** An upright math letter retains math spacing and script style when written back. */
   readonly roman?: true;
+  /** The LaTeX alphabet this character is set in, such as `mathbf`. */
+  readonly font?: MathFont;
+  /** The LaTeX command it was written with, when another command writes the same character. */
+  readonly command?: string;
+  /** The LaTeX command that sizes a bracket by hand, such as `bigl`. */
+  readonly size?: string;
+}
+
+export type MathFont = (typeof MATH_FONTS)[number];
+
+/** LaTeX the model has no structure for. It is kept as written and moves as one atom. */
+export interface MathSource {
+  readonly kind: "source";
+  readonly value: string;
+  /** What a macro stands for, drawn in its place. */
+  readonly shown?: MathRow;
 }
 
 export interface MathFraction {
   readonly kind: "fraction";
   readonly style?: "bar" | "skewed" | "linear" | "stacked";
+  /** A size fixed by hand, whatever surrounds the fraction. */
+  readonly size?: "display" | "text";
   readonly num: MathRow;
   readonly den: MathRow;
 }
@@ -54,6 +74,8 @@ export interface MathNary {
   readonly body: MathRow;
   /** Limits beside the operator instead of above and below it. */
   readonly side?: boolean;
+  /** The limits were placed by hand, so the placement is written out. */
+  readonly placed?: true;
 }
 
 export interface MathFunction {
@@ -78,7 +100,21 @@ export interface MathLimit {
 export interface MathMatrix {
   readonly kind: "matrix";
   readonly rows: readonly (readonly MathRow[])[];
+  /** What the rows are, when they are not a plain matrix. */
+  readonly environment?: MathEnvironment;
+  /** The column specification of an `array`. */
+  readonly columns?: string;
+  /** The options after each row's break, such as `[1ex]`. */
+  readonly breaks?: readonly string[];
+  /** Each row's label, tag or suppressed number, which the document shows beside it. */
+  readonly marks?: readonly string[];
 }
+
+export type MathEnvironment =
+  | "align" | "gather" | "multline"
+  | "aligned" | "gathered" | "split"
+  | "cases" | "dcases" | "rcases"
+  | "smallmatrix" | "array" | "substack";
 
 export type MathStructure =
   | MathFraction
@@ -91,12 +127,20 @@ export type MathStructure =
   | MathLimit
   | MathMatrix;
 
-export type MathNode = MathChar | MathStructure;
+export type MathNode = MathChar | MathSource | MathStructure;
 
 export interface MathEquation {
   readonly body: MathRow;
   /** The source has formatting or structures that this preview cannot represent for editing. */
   readonly readOnly?: true;
+  /** A single line's label or tag. An equation of several lines keeps them on its rows. */
+  readonly marks?: string;
+}
+
+/** The lines of an equation that is nothing but lines, such as an aligned derivation. */
+export function mathLines(body: MathRow): MathMatrix | undefined {
+  const [only] = body;
+  return body.length === 1 && only!.kind === "matrix" && LINE_ENVIRONMENTS.has(only.environment) ? only : undefined;
 }
 
 /** A row inside the tree: each step names a structure in the current row and one of its slots. */
@@ -121,6 +165,7 @@ export function mathChars(text: string, normal = false): MathChar[] {
 export function mathSlots(node: MathNode): readonly string[] {
   switch (node.kind) {
     case "char":
+    case "source":
       return [];
     case "fraction":
       return ["num", "den"];
@@ -233,6 +278,8 @@ function isNode(value: unknown, depth: number): value is MathNode {
   switch (node.kind) {
     case "char":
       return isText(node.value) && (node.normal === undefined || typeof node.normal === "boolean");
+    case "source":
+      return typeof node.value === "string" && node.value.length > 0 && optionalRow(node.shown, depth);
     case "fraction":
       return isRow(node.num, depth + 1) && isRow(node.den, depth + 1) &&
         (node.style === undefined || ["bar", "skewed", "linear", "stacked"].includes(node.style as string));

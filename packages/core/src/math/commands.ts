@@ -25,7 +25,7 @@ export const MATH_COMMAND_TEMPLATES: Readonly<Record<string, string>> = {
   bigcup: "union", bigcap: "intersection", sin: "sin", cos: "cos", tan: "tan", log: "log", ln: "ln",
   exp: "exp", lim: "limit", max: "max", hat: "hat", bar: "bar", vec: "vector", dot: "dot",
   ddot: "double-dot", tilde: "tilde", abs: "absolute", norm: "norm", matrix: "matrix-2x2",
-  pmatrix: "matrix-2x2", bmatrix: "matrix-3x3",
+  pmatrix: "matrix-2x2", bmatrix: "matrix-3x3", binom: "binomial", cases: "cases",
 };
 
 /** Two-character sequences that typing converts in place, such as `<=` to ≤. */
