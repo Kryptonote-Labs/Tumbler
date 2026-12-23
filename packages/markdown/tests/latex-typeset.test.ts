@@ -193,6 +193,11 @@ test('a heading that opens a page belongs to that page', () => {
   expect(typeset(doc).print().pageAt(heading)).toBe(1);
 });
 
+test('a caret past the end of the printed document is on its last page', () => {
+  const doc = article('One\n\n\\newpage\n\nTwo');
+  expect(typeset(doc).print().pageAt(doc.content.size + 5)).toBe(1);
+});
+
 test('a chapter leaves a title set across two columns on its own page', () => {
   const doc = parseLatex('\\documentclass[twocolumn]{report}\n\\title{Rivers}\n\\author{A. Writer}\n\\begin{document}\n\\maketitle\n\n\\chapter{Source}\n\nWater rises here.\n\\end{document}\n');
   const { pages, pageAt } = typeset(doc).print();

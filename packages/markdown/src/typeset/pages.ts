@@ -36,7 +36,7 @@ export type PrintedPage = {
 };
 export type PrintedDocument = {
   pages: PrintedPage[];
-  /** The page that holds a document position, counting from 0. */
+  /** The page that holds a document position, counting from 0. Text written since it was printed is on the last page. */
   pageAt(position: number): number;
 };
 
@@ -427,5 +427,6 @@ export function printPages(
     for (let depth = $position.depth; depth > 0; depth--) if (isLatexFloat($position.node(depth))) return $position.before(depth);
     return position;
   };
-  return { pages, pageAt: (position) => floats.get(owner(position)) ?? starts.findLastIndex((start) => start <= position) + 1 };
+  const { size } = document.content;
+  return { pages, pageAt: (position) => floats.get(owner(Math.min(position, size))) ?? starts.findLastIndex((start) => start <= position) + 1 };
 }
