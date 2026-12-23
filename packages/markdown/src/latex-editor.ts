@@ -45,7 +45,7 @@ import {
 } from './latex';
 import { latexNumberingPlugin } from './latex-numbering-view';
 import { latexObjectSelection } from './latex-selection';
-export { latexLetterPartSpec, latexNumberSpec, type LatexNumberSpec } from './latex-numbering-view';
+export { latexHeldReferences, latexLetterPartSpec, latexNumberSpec, type LatexNumberSpec } from './latex-numbering-view';
 import { notePresencePlugin } from './presence';
 import { noteProofreadingPlugin } from './proofreading';
 

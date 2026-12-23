@@ -23,6 +23,7 @@ export type LatexNumberSpec =
   | { latexListing: string };
 
 const key = new PluginKey<DecorationSet>('latex-numbering');
+const references = /\\(?:eqref|[cC]?ref)\s*\{[^{}]+\}/g;
 const label = /^\\label\s*\{[^{}]+\}$/;
 
 function isLabelParagraph(node: Node) {
@@ -96,6 +97,14 @@ function decorate(document: Node) {
       node.type.name === 'latex_inline'
     )
       decorations.push(Decoration.node(position, position + node.nodeSize, {}, { latexPreviewPrefix }));
+    // A float prints the references in its caption and cells itself, so it hears when they change.
+    const held = node.type.name === 'latex_raw' && String(node.attrs.source).match(references);
+    if (held) {
+      const latexHeldReferences = held
+        .map((source) => latexPrintedReference(source, numbers, referenceNames)?.text ?? '')
+        .join('\n');
+      decorations.push(Decoration.node(position, position + node.nodeSize, {}, { latexHeldReferences }));
+    }
     if (isLabelParagraph(node))
       decorations.push(
         Decoration.node(position, position + node.nodeSize, { 'data-latex-label-only': '' }),
@@ -159,4 +168,10 @@ export function latexLetterPartSpec(decorations: readonly Decoration[]): LatexLe
     if (part && typeof part === 'object' && 'kind' in part)
       return decoration.spec.latexLetterPart;
   }
+}
+
+/** What the references inside a block's source print, one a line. */
+export function latexHeldReferences(decorations: readonly Decoration[]) {
+  for (const { spec } of decorations)
+    if (typeof spec.latexHeldReferences === 'string') return spec.latexHeldReferences;
 }
