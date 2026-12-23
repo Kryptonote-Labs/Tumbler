@@ -77,7 +77,10 @@ export function classRules(prefix: string, layout: LatexPageLayout) {
         spacing.flex = { ...spacing.flex, item: rigid, paragraph: rigid };
       }
       if (options.tight === 'all') spacing.top = spacing.partial = 0;
-      spacing.margin = length(options.leftMargin) ?? spacing.margin;
+      // `*` fits the margin to the widest label, `0.` unless told otherwise, and the gap after it.
+      if (options.leftMargin === '*')
+        spacing.margin = (latexEnvironmentName(open) === 'enumerate' ? 1.278 : 1) * quad;
+      else spacing.margin = length(options.leftMargin) ?? spacing.margin;
       spacing.item = length(options.itemSeparation) ?? spacing.item;
       spacing.top = length(options.topSeparation) ?? spacing.top;
       return spacing;
