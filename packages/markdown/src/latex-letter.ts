@@ -1,93 +1,61 @@
 import type { Node } from 'prosemirror-model';
+import { latexFieldDefault } from './latex-fields';
 import { latexPreambleCommand } from './latex-metadata';
 import { commandEnd, groupAt, whitespaceEnd } from './latex-syntax';
 
-const commands = new Set(['address', 'signature', 'name', 'date', 'opening', 'closing', 'encl', 'cc']);
+const settings = ['address', 'signature', 'name', 'date'] as const;
+const printed = ['opening', 'closing', 'cc', 'encl'] as const;
+type Setting = (typeof settings)[number];
+type Printed = (typeof printed)[number];
+const isOne = <Name extends string>(names: readonly Name[], name: string | undefined): name is Name =>
+  names.some((item) => item === name);
 
 export function latexLetterCommandAt(source: string, position: number) {
   const end = commandEnd(source, position);
   const command = source.slice(position + 1, end);
-  if (!commands.has(command)) return;
+  if (!isOne(settings, command) && !isOne(printed, command)) return;
   const argument = groupAt(source, whitespaceEnd(source, end));
-  if (argument) return { command, ...argument };
+  if (argument) return { command, prints: isOne(printed, command), ...argument };
 }
 
-type Argument = { from: number; to: number; source: string };
-type Field = Argument & (
-  | { origin: 'prefix' }
-  | { origin: 'command' | 'opener'; position: number }
-);
-export type LatexLetterPart =
-  | { kind: 'setting' }
-  | { kind: 'opening'; salutation: Field; recipient: Field; sender?: Field; date?: Field }
-  | { kind: 'closing'; closing: Field; signature?: Field; indented: boolean }
-  | { kind: 'attachment'; text: Field; label: 'cc' | 'encl' };
+/** What a line of a letter is for. The lines of its body have no part of their own. */
+export type LatexLetterPart = 'recipient' | Printed | 'address' | 'date' | 'signature';
 
-function field(source: string, argument: { from: number; to: number }, position: number, origin: 'command' | 'opener'): Field {
-  return { from: argument.from, to: argument.to, source: source.slice(argument.from, argument.to), position, origin };
+export function latexLetterPart(node: Node): LatexLetterPart | undefined {
+  if (node.type.name === 'latex_field') {
+    const { command } = node.attrs;
+    if (command === 'address' || command === 'date') return command;
+    return command === 'signature' || command === 'name' ? 'signature' : undefined;
+  }
+  if (node.type.name !== 'paragraph' || node.attrs.close !== '}') return;
+  const open = String(node.attrs.open ?? '');
+  if (open === '{') return 'recipient';
+  const command = /^\\([a-z]+)\s*\{$/.exec(open)?.[1];
+  return isOne(printed, command) ? command : undefined;
 }
 
-export function readLatexLetterParts(document: Node) {
-  const parts = new Map<number, LatexLetterPart>();
-  const prefix = String(document.attrs.prefix ?? '');
-  const settings = new Map<string, Field>();
-  for (const command of ['name', 'address', 'signature', 'date']) {
-    const argument = latexPreambleCommand(prefix, command);
-    if (argument) settings.set(command, { ...argument, origin: 'prefix' });
-  }
+export const isLatexLetter = (node: Node) =>
+  node.type.name === 'latex_container' && /^\\begin\s*\{letter\}/.test(String(node.attrs.open ?? ''));
 
-  function read(node: Node, position: number, local: Map<string, Field>, recipient?: Field) {
-    const source = String(node.attrs.source ?? '');
-    const command = node.type.name === 'latex_raw' && latexLetterCommandAt(source, 0);
-    if (!command || command.end !== source.length) return;
-    const value = field(source, command, position, 'command');
-    switch (command.command) {
-      case 'address':
-      case 'signature':
-      case 'name':
-      case 'date':
-        local.set(command.command, value);
-        parts.set(position, { kind: 'setting' });
-        break;
-      case 'opening': {
-        const sender = local.get('address');
-        const date = local.get('date');
-        if (recipient) parts.set(position, {
-          kind: 'opening', salutation: value, recipient,
-          ...(sender && { sender }),
-          ...(date && { date }),
-        });
-        break;
-      }
-      case 'closing': {
-        const authored = local.get('signature');
-        const signature = authored?.source ? authored : local.get('name');
-        if (recipient) parts.set(position, {
-          kind: 'closing', closing: value,
-          ...(signature && { signature }),
-          indented: !!local.get('address')?.source,
-        });
-        break;
-      }
-      case 'cc':
-      case 'encl':
-        if (recipient) parts.set(position, { kind: 'attachment', text: value, label: command.command });
-        break;
-    }
-  }
+export type LatexLetterSettings = Map<Setting, string>;
 
-  document.forEach((node, position) => {
-    const open = String(node.attrs.open ?? '');
-    if (node.type.name !== 'latex_container' || !/^\\begin\s*\{letter\}/.test(open)) {
-      read(node, position, settings);
-      return;
-    }
-    const tag = groupAt(open, whitespaceEnd(open, commandEnd(open, 0)));
-    const argument = tag && groupAt(open, whitespaceEnd(open, tag.end));
-    if (!argument) return;
-    const recipient = field(open, argument, position, 'opener');
-    const local = new Map(settings);
-    node.forEach((child, offset) => read(child, position + offset + 1, local, recipient));
-  });
-  return parts;
+/** Whether a letter says who it goes to. Documents saved before that was text keep it in `open`. */
+export function latexLetterNamesRecipient(letter: Node) {
+  const open = String(letter.attrs.open);
+  return !!groupAt(open, whitespaceEnd(open, open.indexOf('}') + 1)) || letter.children.some((child) => latexLetterPart(child) === 'recipient');
+}
+
+/** What the preamble says about the letters below it. */
+export function latexLetterPreamble(prefix: string): LatexLetterSettings {
+  return new Map(settings.map((name) => [name, latexPreambleCommand(prefix, name)?.source ?? latexFieldDefault(name)]));
+}
+
+/** Read a setting written in the body, such as `\address{…}` straight above a letter. */
+export function readLatexLetterSetting(node: Node, into?: LatexLetterSettings) {
+  if (node.type.name !== 'latex_raw') return false;
+  const source = String(node.attrs.source);
+  const setting = latexLetterCommandAt(source, 0);
+  if (!setting || setting.end !== source.length || !isOne(settings, setting.command)) return false;
+  into?.set(setting.command, source.slice(setting.from, setting.to));
+  return true;
 }

@@ -1,0 +1,214 @@
+import type { LatexPageLayout } from '../latex-layout';
+import { noteGap, type Mark, type SetBlock, type Sheet } from './document';
+import type { Cell, Line } from './inline';
+
+/** A line of text, or a block the host draws, at its place on the page. */
+export type Row = {
+  block: SetBlock;
+  line?: Line;
+  top: number;
+  bottom: number;
+  baseline: number;
+  /** Numbers and list markers printed with it. */
+  marks: readonly Mark[];
+};
+export type PlacedSheet = {
+  top: number;
+  bottom: number;
+  /** Where its notes start. */
+  notes: number;
+  rows: Row[];
+  footnotes: Row[];
+};
+export type Caret = { x: number; top: number; bottom: number };
+type Rect = { x: number; y: number; width: number; height: number };
+
+/** The room between two sheets. */
+const sheetGap = 24;
+
+/** The lines of some blocks, moved down by `origin`. */
+export function rowsOf(blocks: readonly SetBlock[], origin: number) {
+  return blocks.flatMap((block): Row[] => {
+    const marks = block.marks.map((mark) => ({ ...mark, baseline: origin + mark.baseline }));
+    if (block.object || !block.lines.length)
+      return [{ block, marks, top: origin + block.top, bottom: origin + block.bottom, baseline: origin + block.bottom }];
+    const rows = block.lines.map((line, index): Row & { marks: Mark[] } => {
+      const baseline = origin + block.baselines[index]!;
+      return { block, line, baseline, top: baseline - line.height, bottom: baseline + line.depth, marks: [] };
+    });
+    for (const mark of marks) (rows.findLast(({ baseline }) => baseline <= mark.baseline) ?? rows[0]!).marks.push(mark);
+    return rows;
+  });
+}
+
+/** How far into a cell an offset stands. */
+function inside(cell: Cell, offset: number) {
+  if (offset <= cell.from) return 0;
+  if (offset >= cell.to || cell.kind !== 'text' || cell.text.length !== cell.to - cell.from)
+    return offset >= cell.to ? cell.width : ((offset - cell.from) / (cell.to - cell.from)) * cell.width;
+  const { font } = cell.look;
+  return Math.min(cell.width, font.measure(cell.text.slice(0, offset - cell.from)).width);
+}
+
+/** The first item for which `test` holds, in a list where it stays true from then on. */
+function first<Item>(items: readonly Item[], test: (item: Item) => boolean) {
+  let low = 0, high = items.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (test(items[middle]!)) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
+/**
+ * Stack the sheets of a document and answer where things are. Every length is in CSS pixels at
+ * full size, from the top left of the first sheet. Positions are the document's own.
+ */
+export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayout, 'left' | 'top' | 'bottom' | 'height'>) {
+  let y = 0;
+  const placed = sheets.map((sheet): PlacedSheet => {
+    const top = y;
+    const text = top + layout.top;
+    const foot = sheet.footnotes.length ? noteGap + sheet.notesHeight : 0;
+    // A short sheet still looks like paper, with its notes at the foot.
+    const bottom = Math.max(top + layout.height, text + sheet.height + foot + layout.bottom);
+    const notes = bottom - layout.bottom - sheet.notesHeight;
+    y = bottom + sheetGap;
+    return { top, bottom, notes, rows: rowsOf(sheet.blocks, text), footnotes: rowsOf(sheet.footnotes, notes) };
+  });
+  const rows = placed.flatMap((sheet) => sheet.rows);
+  /** Rows a caret can reach, in document order. */
+  const reach = rows.filter(({ block }) => block.object || block.node.isTextblock);
+  /** The ones a reader can see. An empty paragraph holds a caret but prints nothing. */
+  const seen = reach.filter(({ block, line }) => line || block.object);
+  const visible = seen.length ? seen : reach;
+  const { left } = layout;
+
+  /** The row a position stands on. `after` keeps a position at a line's end from joining the next line. */
+  function rowAt(position: number, after = false) {
+    let index = first(reach, ({ block }) => block.position + block.node.nodeSize > position);
+    const block = reach[index]?.block;
+    if (!block) return reach.length - 1;
+    const offset = position - block.start;
+    while (reach[index + 1]?.block === block) {
+      const { from } = reach[index + 1]!.line!;
+      if (after ? from >= offset : from > offset) break;
+      index++;
+    }
+    return index;
+  }
+
+  function xOf({ block, line }: Row, offset: number) {
+    if (!line) return block.x;
+    // Marks and hyphens hold no positions of their own.
+    const holds = ({ from, to }: Cell) => to > from && offset <= to;
+    // A command can print several words. The far side of it is the end of the last one.
+    const cell = line.cells.findLast((cell) => cell.atom && cell.to === offset) ?? line.cells.find(holds);
+    if (cell) return cell.x + inside(cell, offset);
+    return line.cells.length ? line.x + line.width : line.x;
+  }
+
+  function caret(position: number, after = false): Caret | undefined {
+    const row = reach[rowAt(position, after)];
+    if (!row) return;
+    const { block, line } = row;
+    if (!line) return { x: left + block.x, top: row.top, bottom: row.bottom };
+    const offset = position - block.start;
+    const cells = line.cells.filter(({ from, to }) => to > from);
+    const look = (cells.find(({ to }) => offset <= to) ?? cells.at(-1))?.look;
+    const size = look?.font.size ?? 16;
+    const baseline = row.baseline - (look?.rise ?? 0);
+    return { x: left + xOf(row, offset), top: baseline - 0.78 * size, bottom: baseline + 0.24 * size };
+  }
+
+  /** The position in a row nearest to `x`. */
+  function across(row: Row, x: number) {
+    const { block, line } = row;
+    if (!line) return { position: block.object ? block.position : block.start, after: false };
+    let best = line.from, distance = Infinity;
+    for (const cell of line.cells) {
+      if (cell.to <= cell.from) continue;
+      if (cell.x > x + distance) break;
+      const steps = cell.kind === 'text' && cell.text.length === cell.to - cell.from
+        ? Array.from({ length: cell.text.length + 1 }, (_, i) => i)
+            // Never land inside a surrogate pair or before a combining mark.
+            .filter((i) => i === 0 || !/^[\uDC00-\uDFFF\p{M}]/u.test(cell.text.slice(i)))
+        : cell.kind === 'space' ? Array.from({ length: cell.to - cell.from + 1 }, (_, i) => i) : [0, cell.to - cell.from];
+      for (const step of steps) {
+        const away = Math.abs(cell.x + inside(cell, cell.from + step) - x);
+        if (away < distance) [best, distance] = [cell.from + step, away];
+      }
+    }
+    const last = block.lines.at(-1) === line;
+    return { position: block.start + best, after: !last && best === line.to };
+  }
+
+  return {
+    sheets: placed,
+    height: placed.at(-1)?.bottom ?? 0,
+    caret,
+    /** The position nearest to a point, and whether the point is on something. */
+    hit(x: number, y: number) {
+      const index = Math.min(visible.length - 1, first(visible, ({ bottom }) => bottom >= y));
+      const row = visible[index];
+      if (!row) return;
+      const above = visible[index - 1];
+      // Between two lines, the nearer one wins.
+      const chosen = above && y < row.top && y - above.bottom < row.top - y ? above : row;
+      const found = across(chosen, x - left);
+      const { block, line } = chosen;
+      const start = left + (line ? line.x : block.x);
+      const width = line ? line.width : block.width;
+      const onText = y >= chosen.top - 3 && y <= chosen.bottom + 3 && x >= start - 3 && x <= start + width + 3;
+      return { ...found, onText, row: chosen };
+    },
+    /** The note at a point, if any. */
+    footnote: (x: number, y: number) =>
+      placed.flatMap((sheet) => (y >= sheet.notes && y <= sheet.bottom ? sheet.footnotes : []))
+        .find((row) => y >= row.top - 3 && y <= row.bottom + 3 && x >= left)?.block.position,
+    /** The block the host draws at a position, if the page shows one. */
+    object: (position: number) => reach.find(({ block }) => block.object && block.position === position),
+    /** One line or object up or down, keeping to a column. */
+    vertical(position: number, after: boolean, step: -1 | 1, x: number) {
+      let index = rowAt(position, after) + step;
+      while (reach[index] && !reach[index]!.line && !reach[index]!.block.object) index += step;
+      const row = reach[index];
+      return row && { ...across(row, x - left), object: !!row.block.object };
+    },
+    /** The ends of the line a position stands on. */
+    line(position: number, after: boolean) {
+      const row = reach[rowAt(position, after)];
+      if (!row?.line) return;
+      const { block, line } = row;
+      const last = block.lines.at(-1) === line;
+      return { from: block.start + line.from, to: block.start + line.to, after: !last };
+    },
+    /** The part of a selection between two heights. */
+    highlight(from: number, to: number, top: number, bottom: number) {
+      const rects: Rect[] = [];
+      for (let index = Math.max(0, first(reach, (row) => row.bottom >= top)); index < reach.length; index++) {
+        const row = reach[index]!;
+        if (row.top > bottom) break;
+        const { block, line } = row;
+        if (!line) {
+          if (from <= block.position && to > block.position)
+            rects.push({ x: left + block.x, y: row.top, width: block.width, height: row.bottom - row.top });
+          continue;
+        }
+        const start = Math.max(from - block.start, line.from);
+        const end = Math.min(to - block.start, line.to);
+        if (end < start || (end === start && (line.to > line.from || from === to))) continue;
+        const x = xOf(row, start);
+        const on = block.start + line.to < to;
+        const above = reach[index - 1];
+        const joined = above?.block === block;
+        const y = joined ? above.bottom : row.top - 2;
+        // A selected line break shows as a sliver, so empty lines can be seen too.
+        rects.push({ x: left + x, y, width: xOf(row, end) - x + (on ? 5 : 0), height: row.bottom + 2 - y });
+      }
+      return rects;
+    },
+  };
+}
+export type PlacedDocument = ReturnType<typeof placeSheets>;

@@ -23,7 +23,10 @@ function listLabel(value: string): Label | undefined {
   return { before, counter, after, ...(bold && { bold: true }) };
 }
 
-/** Parse the list-local enumitem options represented by an editable ordered list. */
+/**
+ * Parse the enumitem options an editable list can show. Options that only fine-tune spacing are
+ * skipped, and stay in the source. Undefined means the list's labels would print differently.
+ */
 export function readLatexEnumitem(source: string) {
   let start: number | undefined;
   let label: Label | undefined;
@@ -42,21 +45,27 @@ export function readLatexEnumitem(source: string) {
     else if (option === "noitemsep") tight ??= "items";
     else if (option) {
       const equals = option.indexOf("=");
-      if (equals < 0) return;
+      // Continuing another list's count depends on source outside this list.
+      if (/^(?:resume|series)\b/.test(option)) return;
+      if (equals < 0) {
+        i = end + 1;
+        continue;
+      }
       const name = option.slice(0, equals).trim();
       const value = option.slice(equals + 1).trim();
-      if (name === "label") {
-        label = listLabel(value);
+      if (name === "label" || name === "label*") {
+        label = name === "label" ? listLabel(value) : undefined;
         if (!label) return;
-      } else if (name === "start" && /^\d+$/.test(value) && Number.isSafeInteger(Number(value))) {
+      } else if (name === "start") {
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) return;
         start = Number(value);
-      } else if (name === 'leftmargin' && latexLength(value, 1, 1) !== undefined) {
+      } else if (name === 'leftmargin' && (value === '*' || latexLength(value, 1, 1) !== undefined)) {
         leftMargin = value;
       } else if (name === 'itemsep' && latexLength(value, 1, 1) !== undefined) {
         itemSeparation = value;
       } else if (name === 'topsep' && latexLength(value, 1, 1) !== undefined) {
         topSeparation = value;
-      } else return;
+      }
     }
     i = end + 1;
   }

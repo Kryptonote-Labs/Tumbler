@@ -1,11 +1,9 @@
 import { latexFloatPlacement } from './latex-float-queue';
-import { readLatexClass } from './latex-class';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
-import { latexComposedPageAt } from './latex-page-composition';
+import { latexComposedPageNode } from './latex-page-composition';
 import { hasStandardBookAbstract, latexAbstractAt, latexGeneratedListAt } from './latex-front-matter';
 import { latexPageOpening, latexRightPagePrefix } from './latex-page-start';
 import { isLatexHeading } from './latex-spec';
-import { isLatexTitlePage } from './latex-text-layout';
 import { latexEffectivePrefix } from './latex-project';
 import { latexColourDefinition } from './latex-colour';
 import { isLatexBibliographyBlock } from './latex-bibliography';
@@ -150,7 +148,7 @@ export function readLatexPageDirective(source: string, position = 0) {
  * explicit break commands. The measured layout and edit history remain independent. */
 export function latexFlow(document: Node, initialLayout?: LatexPageLayout): ReadonlyMap<number, LatexBlockFlow> {
   const prefix = latexEffectivePrefix(document);
-  const { base: name, options, chaptered: chapters, openRight } = latexPageOpening(prefix);
+  const { base: name, titlePage, chaptered: chapters, openRight } = latexPageOpening(prefix);
   const macros = readLatexTextMacros(prefix);
   const customTitle = latexCustomTitlePage(prefix, macros);
   const titled = readLatexTitledEnvironments(prefix, macros);
@@ -158,10 +156,6 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
   let layout = initial;
   const geometryLoaded = readGeometry(prefix).loaded;
   const standard = chapters || name === 'article';
-  const titleOption = options.findLast(
-    (option) => option === 'titlepage' || option === 'notitlepage',
-  );
-  const titlePage = standard && (titleOption ? titleOption === 'titlepage' : chapters);
   const flow = new Map<number, LatexBlockFlow>();
   const bounded: { node: Node; position: number; before?: LatexBreak | undefined; after?: LatexBreak | undefined; title?: { restartAfter: boolean } }[] = [];
   let titlePrinted = false;
@@ -304,7 +298,8 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
       flow.set(position, { kind: 'omit', ...change });
       return false;
     }
-    const explicitTitle = standard && isLatexTitlePage(node);
+    const composed = latexComposedPageNode(node);
+    const explicitTitle = standard && composed === 'title';
     const skip = latexVerticalSpace(source);
     const plainChapter = () => {
       // Standard single-column title and chapter openings zero the top float count.
@@ -313,7 +308,7 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
       if ((activeDocumentStyle && activeDocumentStyle !== 'plain') ||
           (rule?.kind === 'content' && rule.pageStyle)) effect({ pageStyle: 'plain' });
     };
-    if (node.isBlock && (node.isAtom || node.isTextblock || explicitTitle) &&
+    if (node.isBlock && (node.isAtom || node.isTextblock || explicitTitle || composed) &&
         !(skip?.end === source.length && !skip.starred)) {
       if (numbering) effect({ numbering });
       if (startAt !== undefined) effect({ startAt });
@@ -337,10 +332,9 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
       if (lists.after) pageHasContent = false;
       return false;
     }
-    const rightPage = recto && !!latexRightPagePrefix(source);
-    const composition = source ? latexComposedPageAt(source) : undefined;
-    if (composition?.kind === 'page' && composition.end === source.length) {
-      effect(composition.inheritedStart ? { after: 'page' } : { before: rightPage ? 'recto' : 'page', after: 'page' });
+    const rightPage = recto && !!latexRightPagePrefix(composed ? String(node.attrs.open) : source);
+    if (composed === 'page') {
+      effect(/^\\begingroup/.test(node.attrs.open) ? { after: 'page' } : { before: rightPage ? 'recto' : 'page', after: 'page' });
       pageHasContent = false;
       return false;
     }

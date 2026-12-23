@@ -4,26 +4,30 @@ import { latexHeadingLevel, latexHeadings } from './latex-headings';
 export { createLatexHeading, latexHeadings, setLatexHeadingLevel, type LatexHeadingCommand } from './latex-headings';
 import { latexSpacingRegion } from './latex-spacing';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
+import { latexActiveBranch } from './latex-conditional';
+export { latexConditionalText, resolveLatexConditionals } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
 export { latexBaseClass, latexBaseSize, latexBaseSizeOptions, setLatexBaseSize, type LatexBaseSize } from './latex-class';
 export { latexSpacingRegion, type LatexLineSpacingChoice } from './latex-spacing';
 export { readLatexSpacingCommand } from './latex-spacing-syntax';
 export { applyLatexRegionSpacing, insertLatexVerticalGap, latexParagraphGap, latexSelectedList, latexSelectedSpacingRegion, setLatexListItemGap, setLatexParagraphGap } from './latex-spacing-commands';
 export { latexBodySpacing, latexSpacingRegionLayout } from './latex-body-spacing';
-import { latexComposedPageAt, readLatexPageComposition } from './latex-page-composition';
+import { latexComposedBody, latexComposedPageAt, latexComposedPageNode } from './latex-page-composition';
+import { heldLine, holdsLatexLine } from './latex-held-line';
+export { enableLatexLetterFloats, fitLatexBodyToClass } from './latex-class-change';
 import { latexAbstractAt, latexGeneratedListAt } from './latex-front-matter';
 export { isEditableLatexAbstract, latexFrontMatterBlocks, latexFrontMatterOrder, latexFrontMatterStartsRight, latexGeneratedListKind, moveLatexGeneratedList, setLatexFrontMatter, setLatexFrontMatterPageStart, type LatexFrontMatter } from './latex-front-matter';
 export { latexPageOpening, latexRightPageBreak, latexRightPagePrefix } from './latex-page-start';
 import { latexPageLayout } from './latex-layout';
-import { interpretLatexComposedPage } from './latex-title-page';
-export { createLatexComposedPage, replaceLatexComposedText, splitLatexComposedText, latexComposedLineGap, latexComposedPageKind, latexComposedPageSource, readLatexPageComposition, editLatexPageComposition, latexComposedTextSource, type LatexCompositionEdit, type LatexComposedBlockKind, type LatexComposedPageKind, type LatexVerticalAlignment } from './latex-page-composition';
+export { createLatexComposedPage, editLatexComposedPage, parseLatexComposedPage, readLatexComposedPage } from './latex-composed-node';
+export { latexComposedPageNode, replaceLatexComposedText, splitLatexComposedText, latexComposedLineGap, latexComposedPageKind, latexComposedPageSource, readLatexPageComposition, editLatexPageComposition, latexComposedTextSource, type LatexCompositionEdit, type LatexComposedBlockKind, type LatexComposedPageKind, type LatexVerticalAlignment } from './latex-page-composition';
 import { latexAlignedParagraph } from './latex-alignment';
 import { authoredLatexStyleOrder, isLatexStyleMark, latexInlineFormat, latexInlineSize } from './latex-inline-format';
 export { latexFontSizes, latexFontSizePointSizes, latexFontSizeProperties, latexLinkUrl, type LatexFontSize } from './latex-inline-format';
 import { latexContentsLineAt } from './latex-contents-line';
 export { latexContentsLineStyle } from './latex-contents-line';
 export { readLatexHyperref } from './latex-links';
-import { isLatexTitlePage, latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
+import { latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarations, latexTikzFragment } from './latex-presentation';
@@ -37,20 +41,23 @@ export { readLatexColours } from './latex-colour';
 export { latexPageMarks } from './latex-running-marks';
 import { readLatexEnumitem } from './latex-list';
 import { readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
+export { latexPrintedReference, readLatexReferenceNames } from './latex-cleveref';
 export { latexCustomTitlePage, readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { interpretLatexTitlePage, interpretLatexComposedPage } from './latex-title-page';
 export { latexTitleAuthorClearance } from './latex-title-page-list';
 export type { LatexTitleItem, LatexTitleRun, LatexTitleStyle } from './latex-title-page';
 import { readLatexTitledEnvironments } from './latex-titled-environments';
 export { readLatexTitledEnvironments } from './latex-titled-environments';
-import { readLatexTitleSetter } from './latex-metadata';
+import { latexPreambleCommand, readLatexTitleSetter } from './latex-metadata';
 import { latexBreakCommand, readLatexBookMatter, readLatexClass, readLatexForcedPageBreak, readLatexPageDirective } from './latex-flow';
 import { readLatexLayoutChange } from './latex-geometry';
 import { latexColourDefinition, readLatexColours } from './latex-colour';
 import { readLatexTheorems, latexBoxTitle, latexEnvironmentName } from './latex-environments';
-import { latexLetterCommandAt } from './latex-letter';
+import { isLatexLetter, latexLetterNamesRecipient, latexLetterCommandAt, latexLetterPart } from './latex-letter';
+import { isLatexField, latexFieldDefault, writeLatexFields } from './latex-fields';
+export { isLatexField, latexFields } from './latex-fields';
 export { latexColourDefinition } from './latex-colour';
-export type { LatexLetterPart } from './latex-letter';
+export { isLatexLetter, latexLetterPart, type LatexLetterPart } from './latex-letter';
 import { usesLatexPackage } from './latex-preamble';
 export { withLatexPackage } from './latex-preamble';
 import { latexFormattingAlias, readLatexParagraphMacro, readLatexTextMacros } from './latex-macros';
@@ -64,7 +71,7 @@ import {
   latexEffectivePrefix, latexProjectFile, readLatexInclude, resolveLatexProjectPrefix, type LatexProject,
 } from './latex-project';
 export { updateLatexProjectFile } from './latex-project-step';
-export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexProjectPath, resolveLatexProjectPrefix } from './latex-project';
+export { isLatexProjectPath, latexEffectivePrefix, latexProjectEntry, resolveLatexIncludes, resolveLatexProjectPath, resolveLatexProjectPrefix } from './latex-project';
 import {
   argumentAt,
   commandEnd,
@@ -156,6 +163,7 @@ export {
   setLatexFigureImage,
   setLatexFigureWidth,
 } from './latex-figures';
+export { readLatexCaptionStyle } from './latex-caption-style';
 export {
   deleteLatexTableColumn,
   deleteLatexTableRow,
@@ -267,6 +275,17 @@ function inline(
       plain = to;
       position = to - 1;
       continue;
+    }
+    // `{\"o}` is one letter, braces and all.
+    if (character === '{' && source[position + 1] === '\\') {
+      const inner = commandEnd(source, position + 1);
+      const grouped = latexAccent(source.slice(position + 1, inner), source, inner);
+      if (grouped && source[grouped.to] === '}') {
+        plain = grouped.to + 1;
+        nodes.push(schema.nodes.latex_inline!.create({ source: source.slice(position, plain), label: grouped.label }, null, marks));
+        position = plain - 1;
+        continue;
+      }
     }
     const close = command === '$' ? '$' : command === '\\(' ? '\\)' : undefined;
     const formulaEnd = close && !unmatched.has(close) ? mathEnd(source, end, close) : -1;
@@ -414,32 +433,53 @@ function declarationScope(source: string, position: number) {
     return { scope, bodyStart, end };
 }
 
-// A conditional containing displayed equations can span paragraphs and pages.
-// Keep the inactive branch and both delimiters verbatim on the wrapper.
-function conditionalDisplay(source: string, position: number, context: SourceContext) {
-  if (!source.startsWith('\\iftoggle{', position)) return;
-  const key = argumentAt(source, position + 9);
-  if (!key) return;
-  const yes = argumentAt(source, key.end);
-  const no = yes && argumentAt(source, yes.end);
-  if (!yes || !no) return;
-  const name = source.slice(key.from, key.to);
-  if (
-    !/^[\w-]+$/.test(name) ||
-    /\\(?:toggletrue|togglefalse|settoggle)\b/.test(source.slice(0, position))
-  )
-    return;
-  let active: boolean | undefined;
-  for (const command of latexCommands(context.prefix)) {
-    if (!['newtoggle', 'toggletrue', 'togglefalse', 'settoggle'].includes(command.name)) continue;
-    const id = argumentAt(context.prefix, command.end);
-    if (id && context.prefix.slice(id.from, id.to) === name)
-      active = command.name === 'settoggle' ? undefined : command.name === 'toggletrue';
+/** Environments opened here but not closed, or undefined when one closes that never opened. */
+function openEnvironments(source: string) {
+  let depth = 0;
+  for (const { name } of latexCommands(source, { nested: true })) {
+    if (name === 'begin') depth++;
+    else if (name === 'end' && --depth < 0) return;
   }
-  if (active === undefined) return;
-  const branch = active ? yes : no;
-  if (!/\\begin\{(?:equation|align|gather)\*?\}/.test(source.slice(branch.from, branch.to))) return;
-  return { branch, end: no.end };
+  return depth;
+}
+
+const displayed = /\\begin\s*\{(?:equation|align|gather)\*?\}/;
+
+// A conditional can hold whole sections of a document. Keep the inactive branch and both
+// delimiters verbatim on the wrapper.
+function conditionalBlocks(source: string, position: number, context: SourceContext) {
+  const found = latexActiveBranch(source, position, context.prefix);
+  if (!found || !found.body.trim() || openEnvironments(found.body) !== 0) return;
+  // Text that runs on after the conditional belongs to the same paragraph.
+  const standsAlone = /^[^\S\r\n]*(?:%[^\r\n]*)?(?:\r?\n[^\S\r\n]*(?:\r?\n|$)|$)/.test(source.slice(found.end));
+  if (standsAlone || startsBlock(found.body)) return found;
+}
+
+/** Where the environment ends whose `\begin` and `\end` are each chosen by a conditional. */
+function conditionalEnvironmentEnd(source: string, position: number, context: SourceContext) {
+  const opening = latexActiveBranch(source, position, context.prefix);
+  if (!opening || openEnvironments(opening.body) !== 1) return;
+  let depth = 1;
+  for (let at = opening.end; at < source.length; ) {
+    const { value: next } = latexCommands(source.slice(at)).next();
+    if (!next) return;
+    const start = at + next.start;
+    const conditional = next.name === 'iftoggle' ? latexActiveBranch(source, start, context.prefix) : undefined;
+    if (conditional) {
+      if (/^\s*\\end\s*\{[^{}]+\}\s*$/.test(conditional.body) && --depth === 0) return conditional.end;
+      at = conditional.end;
+      continue;
+    }
+    const environment = next.name === 'begin' ? environmentAt(source, start) : undefined;
+    if (next.name === 'end' && --depth === 0) return argumentAt(source, at + next.end)?.end;
+    at = environment?.end ?? at + next.end;
+  }
+}
+
+/** Whether a conditional's text ends the paragraph before it. */
+function startsBlock(body: string | undefined) {
+  return body !== undefined &&
+    (displayed.test(body) || /^\s*\\(?:begin|chapter|section|subsection|subsubsection)\b/.test(body));
 }
 
 // A standalone disabled branch is source, but it owns no printed lines.
@@ -477,7 +517,7 @@ function blockStart(source: string, position: number, context: SourceContext) {
     command === '\\par' ||
     context.delimiters.has(command) ||
     (command === '\\iffalse' && !source.slice(source.lastIndexOf('\n', position - 1) + 1, position).trim()) ||
-    (command === '\\iftoggle' && !!conditionalDisplay(source,position,context)) ||
+    (command === '\\iftoggle' && startsBlock(latexActiveBranch(source, position, context.prefix)?.body)) ||
     command === '\\begin' ||
     (command === '\\begingroup' && !!latexGeneratedListAt(source, position)) ||
     !!readLatexTitleSetter(source, position) ||
@@ -612,6 +652,19 @@ function listItems(source: string, context: SourceContext, depth: number): { ite
   if (items.length) return { items, tail };
 }
 
+/** Give a letter with nothing written yet a line to write on, between its greeting and its closing. */
+function letterBody(nodes: Node[]) {
+  const opening = nodes.findIndex((node) => latexLetterPart(node) === 'opening');
+  const next = nodes[opening + 1];
+  if (opening < 0 || !next || latexLetterPart(next) !== 'closing') return nodes;
+  const gap = String(next.attrs.before ?? '');
+  const split = Math.max(0, gap.lastIndexOf('\n'));
+  return nodes.toSpliced(opening + 1, 1,
+    schema.nodes.paragraph!.create({ before: gap.slice(0, split) }),
+    next.type.create({ ...next.attrs, before: gap.slice(split) }, next.content),
+  );
+}
+
 function environmentBlock(source: string, position: number, before: string, context: SourceContext, depth: number) {
   if (source.slice(position, commandEnd(source, position)) !== '\\begin') return;
   const environment = environmentAt(source, position);
@@ -655,11 +708,12 @@ function environmentBlock(source: string, position: number, before: string, cont
     const recipient = groupAt(source, whitespaceEnd(source, from));
     if (recipient && recipient.end <= to) {
       const body = blocks(source.slice(recipient.end, to), { ...context, colours: new Map(context.colours) }, depth + 1);
-      if (!body.nodes.length) body.nodes.push(schema.nodes.paragraph!.create({ before: '' }));
+      const name = schema.nodes.paragraph!.create(
+        { before: source.slice(from, recipient.from - 1), open: '{', close: '}' },
+        inline(source.slice(recipient.from, recipient.to), context),
+      );
       return {
-        node: schema.nodes.latex_container!.create({
-          before, open: source.slice(position, recipient.end), close: body.tail + close,
-        }, body.nodes),
+        node: schema.nodes.latex_container!.create({ before, open, close: body.tail + close }, [name, ...letterBody(body.nodes)]),
         end,
       };
     }
@@ -732,7 +786,7 @@ function environmentBlock(source: string, position: number, before: string, cont
 function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {
   for (let index = nodes.length - 1; index >= 0; index--) {
     const node = nodes[index]!;
-    if (isLatexTitlePage(node)) return true;
+    if (latexComposedPageNode(node)) return true;
     if (node.type.name !== 'latex_raw') return false;
     const source = String(node.attrs.source);
     if (source.startsWith('%')) continue;
@@ -740,10 +794,17 @@ function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {
     if (directive && directive.kind !== 'blank' && directive.end === source.length) continue;
     const boundary = latexBreakCommand(source);
     if (boundary) return boundary !== 'column' || !twoColumns;
-    const page = latexComposedPageAt(source);
-    return page?.kind === 'page' && page.end === source.length;
+    return false;
   }
   return false;
+}
+
+/** A paragraph. An empty box that holds its line open goes with the closing source, so there is nothing to type around. */
+function line(source: string, attrs: { before: string; close?: string; open?: string; latexAlignment?: string }, context: SourceContext) {
+  const { paragraph } = schema.nodes;
+  return source === heldLine
+    ? paragraph!.create({ ...attrs, close: heldLine + (attrs.close ?? '') })
+    : paragraph!.create(attrs, inline(source, context));
 }
 
 function blocks(source: string, context: SourceContext, depth = 0): { nodes: Node[]; tail: string } {
@@ -783,7 +844,13 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
         }
       }
     }
-    const conditional = depth < 64 && conditionalDisplay(source, start, context);
+    const conditionalEnd = conditionalEnvironmentEnd(source, start, context);
+    if (conditionalEnd !== undefined) {
+      nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, conditionalEnd) }));
+      position = conditionalEnd;
+      continue;
+    }
+    const conditional = depth < 64 && conditionalBlocks(source, start, context);
     if (conditional) {
       const { branch, end } = conditional;
       const body = blocks(source.slice(branch.from, branch.to), context, depth + 1);
@@ -813,16 +880,19 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
       }
     }
     const composition = context.composedPages && source[start] === '\\' &&
-      (!source.startsWith('\\begingroup', start) || (!context.boxed && followsLatexPageBoundary(nodes, context.twoColumns))) &&
+      (!source.startsWith('\\begingroup', start) || followsLatexPageBoundary(nodes, context.twoColumns)) &&
       latexComposedPageAt(source, start);
-    if (composition) {
-      const page = source.slice(start, composition.end);
-      if ((composition.kind === 'page' || readLatexPageComposition(page)) &&
-          interpretLatexComposedPage(context.prefix, latexPageLayout(context.prefix), page)) {
-        nodes.push(schema.nodes.latex_raw!.create({ before, source: page }));
-        position = composition.end;
-        continue;
-      }
+    // A box has no pages inside it.
+    if (composition && depth < 64 && !(context.boxed && composition.kind === 'page')) {
+      const { to, end } = composition;
+      const from = start + latexComposedBody(source.slice(start, end));
+      const body = blocks(source.slice(from, to), { ...context, colours: new Map(context.colours) }, depth + 1);
+      if (!body.nodes.length) body.nodes.push(schema.nodes.paragraph!.create({ before: '' }));
+      nodes.push(schema.nodes.latex_container!.create({
+        before, open: source.slice(start, from), close: body.tail + source.slice(to, end),
+      }, body.nodes));
+      position = end;
+      continue;
     }
     const contents = source[start] === '\\' && latexContentsLineAt(source, context.macros, start);
     if (contents) {
@@ -860,12 +930,12 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     }
     const aligned = latexAlignedParagraph(source, start);
     if (aligned) {
-      nodes.push(schema.nodes.paragraph!.create({
+      nodes.push(line(source.slice(aligned.from, aligned.to), {
         before,
         latexAlignment: aligned.alignment,
         open: source.slice(start, aligned.from),
         close: source.slice(aligned.to, aligned.end),
-      }, inline(source.slice(aligned.from, aligned.to), context)));
+      }, context));
       position = aligned.end;
       continue;
     }
@@ -920,7 +990,10 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     }
     const letterCommand = context.letter && latexLetterCommandAt(source, start);
     if (letterCommand) {
-      nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, letterCommand.end) }));
+      const { from, to, end } = letterCommand;
+      nodes.push(letterCommand.prints
+        ? schema.nodes.paragraph!.create({ before, open: source.slice(start, from), close: source.slice(to, end) }, inline(source.slice(from, to), context))
+        : schema.nodes.latex_raw!.create({ before, source: source.slice(start, end) }));
       position = letterCommand.end;
       continue;
     }
@@ -976,7 +1049,7 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
     }
     const end = paragraphEnd(source, start, context);
     const content = source.slice(start, end).trimEnd();
-    nodes.push(schema.nodes.paragraph!.create({ before }, inline(content, context)));
+    nodes.push(line(content, { before }, context));
     position = start + content.length;
   }
   return { nodes, tail: '' };
@@ -1003,7 +1076,25 @@ function parseDocument(
       nodes,
     );
   }
-  return schema.topNodeType.create({ format: 'latex', prefix, suffix }, nodes);
+  return schema.topNodeType.create({ format: 'latex', prefix, suffix }, context.letter ? withLetterFields(nodes, prefix, context) : nodes);
+}
+
+/** Show the words the preamble holds for a letter where its first page prints them. */
+function withLetterFields(nodes: Node[], prefix: string, context: SourceContext) {
+  const index = nodes.findIndex(isLatexLetter);
+  const letter = nodes[index];
+  if (!letter || !prefix) return nodes;
+  const read = (command: string) => latexPreambleCommand(prefix, command)?.source;
+  function field(command: string) {
+    const source = read(command) ?? latexFieldDefault(command);
+    // A project's own files can have the last word.
+    if ((latexPreambleCommand(context.prefix, command)?.source ?? latexFieldDefault(command)) !== source) return [];
+    const node = schema.nodes.latex_field!.create({ command }, inline(source, context));
+    return !/\n\s*\n/.test(source) && inlineSource(node) === source ? [node] : [];
+  }
+  const closing = letter.children.findIndex((node) => latexLetterPart(node) === 'closing');
+  const body = letter.children.toSpliced(closing + 1, 0, ...(closing < 0 ? [] : field(!read('signature') && read('name') ? 'name' : 'signature')));
+  return nodes.with(index, letter.copy(Fragment.fromArray([...field('address'), ...field('date'), ...body])));
 }
 
 /** Load literal included files as editable nodes in the same Notes document. */
@@ -1198,6 +1289,8 @@ const environments: Record<string, string> = {
 
 /** The source a container begins with, before its children. */
 function containerOpen(node: Node): string {
+  // A letter needs someone to go to, even after its first line is deleted.
+  if (isLatexLetter(node) && !latexLetterNamesRecipient(node)) return node.attrs.open + '{}';
   if (node.attrs.open != null) return node.attrs.open;
   if (node.type.name === 'list_item') return '\\item ';
   return '\\begin{' + (environments[node.type.name] ?? 'quote') + '}\n';
@@ -1208,12 +1301,22 @@ function containerClose(node: Node): string {
   if (node.type.name === 'list_item') return '';
   const ending: string = node.attrs.close ?? '\n\\end{' + (environments[node.type.name] ?? 'quote') + '}';
   // A comment ending the last block would hide the closing source on its line.
-  const endComment = node.lastChild && endsInComment(node.lastChild) && !/^\r?\n/.test(ending) ? '\n' : '';
+  const last = node.children.findLast(inBody);
+  const endComment = last && endsInComment(last) && !/^\r?\n/.test(ending) ? '\n' : '';
   return endComment + ending;
 }
 
+/** Whether a block's source stands where the block does. A field's is in the preamble. */
+const inBody = (node: Node) => !isLatexField(node);
+
 /** Container types whose source is their opening, children and closing source. */
 const wrappers = new Set(['bullet_list', 'ordered_list', 'latex_landscape', 'latex_container', 'blockquote', 'list_item']);
+
+/** A paragraph's closing source. Words take the place of a box that held its line open. */
+function paragraphClose(node: Node): string | null {
+  const close: string | null = node.attrs.close;
+  return (node.childCount && holdsLatexLine(node) ? close!.slice(heldLine.length) : close) || null;
+}
 
 /** A line break before `close` when the textblock ends in a comment that would otherwise hide it. */
 function inlineEndComment(node: Node, close: string | null) {
@@ -1233,6 +1336,9 @@ function blockSource(node: Node): string {
     case 'latex_raw':
       result = node.attrs.source;
       break;
+    case 'latex_field':
+      result = '';
+      break;
     case 'latex_display_math':
       result = mathSource(node);
       break;
@@ -1244,7 +1350,7 @@ function blockSource(node: Node): string {
       break;
     }
     case 'paragraph':
-      result = (open ?? '') + inlineSource(node) + inlineEndComment(node, close) + (close ?? '');
+      result = (open ?? '') + inlineSource(node) + inlineEndComment(node, paragraphClose(node)) + (paragraphClose(node) ?? '');
       break;
     case 'latex_contents_line':
       result = (open ?? '') + childrenSource(node) + (close ?? '');
@@ -1290,7 +1396,7 @@ function endsInComment(node: Node): boolean {
   const source: unknown = node.isTextblock ? node.lastChild?.attrs.source : node.attrs.source;
   if (typeof source !== 'string') return false;
   if (node.isTextblock)
-    return node.attrs.close == null && node.lastChild?.type.name === 'latex_inline' && source.startsWith('%');
+    return paragraphClose(node) == null && node.lastChild?.type.name === 'latex_inline' && source.startsWith('%');
   return /(?:^|[^\\])(?:\\\\)*%[^\n]*$/.test(source);
 }
 
@@ -1315,10 +1421,13 @@ function withBlankLine(before: string) {
  */
 function separatorSource(parent: Node, index: number, authored: string | null = parent.child(index).attrs.before) {
   const node = parent.child(index);
-  let before = authored ?? (index === 0 ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
+  if (!inBody(node)) return '';
+  let above = index - 1;
+  while (above >= 0 && !inBody(parent.child(above))) above--;
+  const previous = above < 0 ? undefined : parent.child(above);
+  let before = authored ?? (!previous ? '' : node.type.name === 'list_item' ? '\n' : '\n\n');
   // Replacing an image after a bare \par with prose must not form a new control word.
   if (before.endsWith('\\par') && /^[a-zA-Z@]/.test(blockSource(node))) before += ' ';
-  const previous = index ? parent.child(index - 1) : undefined;
   if (!previous || parent.type.name === 'latex_contents_line') return before;
   if (previous.type.name === 'paragraph' && previous.attrs.before == null && joinsParagraph(node))
     return withBlankLine(before);
@@ -1388,8 +1497,11 @@ function reopensApart({ parent, ancestors, index, repaired, context }: ReparseWi
   const separator = (at: number) =>
     separatorSource(parent, at, at === index ? before : repaired.get(at));
   const joined = (at: number) => !blankLine(separator(at + 1));
+  // What a letter begins with belongs to its opening.
+  const start = isLatexLetter(parent) ? parent.children.findIndex((child) => latexLetterPart(child) === 'recipient') + 1 : 0;
+  if (index < start) return true;
   let first = index;
-  while (first > 0 && index - first < 8 && joined(first - 1)) first--;
+  while (first > start && index - first < 8 && joined(first - 1)) first--;
   let last = index;
   while (last + 1 < parent.childCount && last - index < 8 && joined(last)) last++;
   let source = '';
@@ -1404,17 +1516,19 @@ function reopensApart({ parent, ancestors, index, repaired, context }: ReparseWi
     // The checked block's comment would otherwise hide the close, which other blocks follow.
     if (depth === wrapping.length - 1 && endsInComment(parent.child(last)) && !/^\r?\n/.test(close))
       close = '\n' + close;
-    source = containerOpen(container) + source + close;
+    source = containerOpen(container) + (isLatexLetter(container) && latexLetterNamesRecipient(container) ? '{}' : '') + source + close;
   }
   let parsed = Fragment.fromArray(blocks(source, context).nodes);
   for (const container of wrapping) {
     if (parsed.childCount !== 1 || parsed.firstChild!.type !== container.type) return false;
     parsed = parsed.firstChild!.content;
+    if (isLatexLetter(container)) parsed = Fragment.fromArray(parsed.content.slice(1));
   }
-  if (parsed.childCount !== last - first + 1) return false;
-  for (let at = first; at <= last; at++) {
-    const shown = parent.child(at).type.name;
-    const reopened = parsed.child(at - first).type.name;
+  const shownBlocks = parent.children.slice(first, last + 1).filter(inBody);
+  if (parsed.childCount !== shownBlocks.length) return false;
+  for (const [at, { type }] of shownBlocks.entries()) {
+    const shown = type.name;
+    const reopened = parsed.child(at).type.name;
     // Without the project's files, an include reparses as its raw command.
     if (reopened !== shown && !(shown === 'latex_include' && reopened === 'latex_raw')) return false;
   }
@@ -1484,12 +1598,28 @@ function childrenSource(parent: Node) {
   return result;
 }
 
+/** The source of one block, without the spacing before it. */
+export const latexBlockSource = (node: Node) => blockSource(node);
+
+/** Where a block starts in the source of the container it stands in. */
+export function latexChildStart(parent: Node, index: number) {
+  let start = containerOpen(parent).length;
+  for (let at = 0; at <= index; at++)
+    start += separatorSource(parent, at).length + (at < index ? blockSource(parent.child(at)).length : 0);
+  return start;
+}
+
 export function serializeLatex(document: Node) {
   const suffix: string = document.attrs.suffix;
   // A comment ending the last block would hide the document's closing source on its line.
-  const last = document.lastChild;
+  const last = document.children.findLast(inBody);
   const endComment = last && suffix && endsInComment(last) && !/^\r?\n/.test(suffix) ? '\n' : '';
-  return document.attrs.prefix + childrenSource(document) + endComment + suffix;
+  return latexAuthoredPrefix(document) + childrenSource(document) + endComment + suffix;
+}
+
+/** The preamble as it is saved. Words the page shows for it are newer than `attrs.prefix`. */
+export function latexAuthoredPrefix(document: Node) {
+  return writeLatexFields(document, inlineSource);
 }
 
 /** Replace included files with the blocks they contain, as if written in one file. */
@@ -1619,7 +1749,8 @@ export function materializeLatexStructures(document: Node): Transform {
     }
     const environment = node.type.name === 'latex_raw' ? latexEnvironmentName(node.attrs.source) : undefined;
     const raw = node.type.name === 'latex_raw' && (
-      !!latexContentsLineAt(node.attrs.source, context.macros) || (!!environment && (
+      !!latexContentsLineAt(node.attrs.source, context.macros) ||
+      (context.composedPages && latexComposedPageAt(node.attrs.source)?.inheritedStart === false) || (!!environment && (
       ['landscape', 'itemize', 'enumerate', 'description'].includes(environment) ||
       (context.letter && environment === 'letter') || (context.boxes && environment === 'tcolorbox') ||
       (context.proof && environment === 'proof') || context.theorems.has(environment) || latexTextEnvironments.has(environment) || context.titled.has(environment)
@@ -1930,14 +2061,6 @@ export function replaceLatexSource(document: Node, source: string, file?: string
   return transform.replaceWith(start, stop, Fragment.fromArray(replacement));
 }
 
-const containerDefaults: Record<string, string> = {
-  bullet_list: '\\begin{itemize}\n',
-  ordered_list: '\\begin{enumerate}\n',
-  blockquote: '\\begin{quote}\n',
-  latex_landscape: '\\begin{landscape}\n',
-  list_item: '\\item ',
-};
-
 type SourceBlock = { position: number; node: Node; offset: number; end: number; depth: number };
 export type LatexSourcePoint = { file?: string | undefined; offset: number };
 
@@ -1963,13 +2086,14 @@ export function latexSourceMap(document: Node) {
           visit(node, at + 1, 0, depth + 1, path);
         }
       } else if (!node.isTextblock && !node.isAtom && node.childCount) {
-        const open = node.attrs.open ?? containerDefaults[node.type.name] ?? '';
+        const open = wrappers.has(node.type.name) ? containerOpen(node) : String(node.attrs.open ?? '');
         visit(node, at + 1, offset + open.length, depth + 1, file);
       }
       offset = end;
     });
   }
-  visit(document, 0, String(document.attrs.prefix).length, 0, entry);
+  const prefix = latexAuthoredPrefix(document);
+  visit(document, 0, prefix.length, 0, entry);
 
   function blockAt({ file = entry, offset }: LatexSourcePoint) {
     return files.get(file)?.findLast(block => offset >= block.offset && offset < block.end);
@@ -2058,6 +2182,10 @@ export function latexSourceMap(document: Node) {
         }
       }
       if (!match) return;
+      if (isLatexField(match.node)) {
+        const written = latexPreambleCommand(prefix, String(match.node.attrs.command));
+        match = { ...match, offset: written?.from ?? 0 };
+      }
       const offsets = match.node.isTextblock ? inlineOffsets(match) : [];
       return { file, offset: offsets[position - match.position - 1] ?? match.offset };
     },

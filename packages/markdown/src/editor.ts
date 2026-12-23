@@ -5,7 +5,7 @@ import { latexState } from './latex-editor';
 export {
   insertLatexMath,
   latexHeading,
-  latexLetterPartSpec,
+  latexHeldReferences,
   latexNumberSpec,
   type LatexNumberSpec,
 } from './latex-editor';

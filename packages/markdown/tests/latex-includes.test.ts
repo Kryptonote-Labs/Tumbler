@@ -3,7 +3,7 @@ import { receiveTransaction, sendableSteps } from 'prosemirror-collab';
 import { redo, undo } from 'prosemirror-history';
 import { latexState } from '../src/latex-editor';
 import {
-  detachLatexInclude, latexProjectFileUsage, materializeLatexStructures,
+  detachLatexInclude, latexNumbering, latexProjectFileUsage, materializeLatexStructures,
   parseLatexProject, serializeLatexProject,
 } from '../src/latex';
 
@@ -106,4 +106,23 @@ test('usage includes literal references in TeX groups outside the editor body', 
   ]));
   expect(document.firstChild?.type.name).not.toBe('latex_include');
   expect(latexProjectFileUsage(document).get(component)).toBe(1);
+});
+
+test('tables read into a float from other files take part in the numbering', () => {
+  const files = new Map([
+    ['main.tex', String.raw`\documentclass{article}
+\begin{document}
+\input{parts/body}
+\end{document}`],
+    ['parts/body.tex', String.raw`\begin{table}
+\begin{minipage}{2in}\input{left}\end{minipage}
+\begin{minipage}{2in}\input{tables/right}\end{minipage}
+\end{table}
+
+\begin{table}\caption{Third}\label{third}\end{table}`],
+    ['parts/left.tex', String.raw`\caption{Left}\label{left}`],
+    ['tables/right.tex', String.raw`\caption{Right}\label{right}`],
+  ]);
+  const labels = latexNumbering(parseLatexProject('main.tex', files))?.labels;
+  expect(Object.fromEntries(labels ?? [])).toMatchObject({ left: '1', right: '2', third: '3' });
 });

@@ -1,11 +1,8 @@
-import { latexBaseClass } from './latex-class';
 import { latexEffectivePrefix } from './latex-project';
 import type { Node } from 'prosemirror-model';
 import { Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { ReplaceStep } from 'prosemirror-transform';
 import { Decoration, DecorationSet } from 'prosemirror-view';
-import { readLatexClass } from './latex-flow';
-import { readLatexLetterParts, type LatexLetterPart } from './latex-letter';
 import { latexNumbering } from './latex-numbering';
 import { latexPrintedReference, readLatexReferenceNames } from './latex-cleveref';
 
@@ -23,6 +20,7 @@ export type LatexNumberSpec =
   | { latexListing: string };
 
 const key = new PluginKey<DecorationSet>('latex-numbering');
+const references = /\\(?:eqref|[cC]?ref)\s*\{[^{}]+\}/g;
 const label = /^\\label\s*\{[^{}]+\}$/;
 
 function isLabelParagraph(node: Node) {
@@ -57,11 +55,6 @@ function decorate(document: Node) {
     decorations.push(
       Decoration.node(position, position + document.nodeAt(position)!.nodeSize, {}, spec),
     );
-  if (latexBaseClass(readLatexClass(latexEffectivePrefix(document)).name) === 'letter')
-    for (const [position, part] of readLatexLetterParts(document)) {
-      const node = document.nodeAt(position);
-      if (node) decorations.push(Decoration.node(position, position + node.nodeSize, {}, { latexLetterPart: part }));
-    }
   if (numbers) {
     for (const [position, { title, kind, style }] of numbers.containers) {
       const node = document.nodeAt(position);
@@ -96,6 +89,14 @@ function decorate(document: Node) {
       node.type.name === 'latex_inline'
     )
       decorations.push(Decoration.node(position, position + node.nodeSize, {}, { latexPreviewPrefix }));
+    // A float prints the references in its caption and cells itself, so it hears when they change.
+    const held = node.type.name === 'latex_raw' && String(node.attrs.source).match(references);
+    if (held) {
+      const latexHeldReferences = held
+        .map((source) => latexPrintedReference(source, numbers, referenceNames)?.text ?? '')
+        .join('\n');
+      decorations.push(Decoration.node(position, position + node.nodeSize, {}, { latexHeldReferences }));
+    }
     if (isLabelParagraph(node))
       decorations.push(
         Decoration.node(position, position + node.nodeSize, { 'data-latex-label-only': '' }),
@@ -153,10 +154,8 @@ export function latexNumberSpec(decorations: readonly Decoration[]) {
   }
 }
 
-export function latexLetterPartSpec(decorations: readonly Decoration[]): LatexLetterPart | undefined {
-  for (const decoration of decorations) {
-    const part: unknown = decoration.spec.latexLetterPart;
-    if (part && typeof part === 'object' && 'kind' in part)
-      return decoration.spec.latexLetterPart;
-  }
+/** What the references inside a block's source print, one a line. */
+export function latexHeldReferences(decorations: readonly Decoration[]) {
+  for (const { spec } of decorations)
+    if (typeof spec.latexHeldReferences === 'string') return spec.latexHeldReferences;
 }

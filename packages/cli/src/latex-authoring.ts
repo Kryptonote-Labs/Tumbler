@@ -3,13 +3,12 @@ import {
   composeLatexPage,
   isLatex,
   isLatexHeading,
-  latexComposedPageKind,
+  latexComposedPageNode,
   latexFrontMatterBlocks,
   latexFrontMatterOrder,
   latexFrontMatterStartsRight,
   latexPageNumberFormats,
   latexThesis,
-  readLatexPageComposition,
   readLatexPageContents,
   readLatexPageNumberSection,
   replaceLatexSource,
@@ -85,8 +84,11 @@ export function inspectLatexDocument(document: Node, revision: string, offset: n
   document.forEach((node, at, index) => {
     if (index < offset || index >= end) return;
     const source = String(node.attrs.source ?? '');
-    const composition = latexComposedPageKind(source);
-    const firstLine = composition && readLatexPageComposition(source)?.lines[0];
+    const composition = latexComposedPageNode(node);
+    // Each block of a page is a line of its own.
+    const text = composition
+      ? node.children.find((child) => child.textContent)?.textContent
+      : node.textContent;
     const matter = front.get(at);
     const contentsTitle = readLatexPageContents(document, at);
     blocks.push({
@@ -94,10 +96,7 @@ export function inspectLatexDocument(document: Node, revision: string, offset: n
       kind:
         matter ??
         (composition ? composition + '-page' : isLatexHeading(node) ? 'heading' : node.type.name),
-      preview: (firstLine
-        ? source.slice(firstLine.from, firstLine.to)
-        : node.textContent || source || String(node.attrs.path ?? '')
-      ).slice(0, 160),
+      preview: (text || source || String(node.attrs.path ?? '')).slice(0, 160),
       ...(matter ? { startsRight: latexFrontMatterStartsRight(document, at) } : {}),
       ...(contentsTitle !== undefined ? { contentsTitle: contentsTitle.slice(0, 160) } : {}),
       numbering: readLatexPageNumberSection(document, at),

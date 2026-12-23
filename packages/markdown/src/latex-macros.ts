@@ -153,7 +153,7 @@ export function latexFormattingAlias(command: string, macros: Macros) {
 }
 
 export type LatexPrintedText = string |
-  { style: LatexTextStyle; content: LatexPrintedText[] } |
+  { style: LatexTextStyle | "superscript" | "subscript" | "underline"; content: LatexPrintedText[] } |
   { link: true; content: LatexPrintedText[] } |
   { colour: string; content: LatexPrintedText[] };
 
@@ -169,6 +169,7 @@ const symbols = new Map([
   ["textasciitilde", "~"],
   ["textasciicircum", "^"],
   [" ", "\u00a0"],
+  ["\n", "\u00a0"],
   ["quad", "\u2003"],
   ["qquad", "\u2003\u2003"],
   ["newblock", " "],

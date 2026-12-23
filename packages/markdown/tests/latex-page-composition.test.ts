@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { Transform } from 'prosemirror-transform';
 import {
-  editLatexPageComposition, interpretLatexComposedPage, latexComposedPageSource,
+  createLatexComposedPage, editLatexComposedPage, editLatexPageComposition, interpretLatexComposedPage, latexBlockSource,
+  latexComposedPageNode, latexComposedPageSource, parseLatexComposedPage, readLatexComposedPage,
   latexContentsEntries, latexFlow, latexPageLabel, latexPageLayout, latexPageNumbers,
   materializeLatexStructures, paginateLatexRegions, parseLatex, readLatexPageComposition, replaceLatexSource,
-  serializeLatex, setLatexFrontMatter, setLatexPageContents, splitLatexComposedText, updateLatexNodeSource,
+  serializeLatex, setLatexFrontMatter, setLatexPageContents, splitLatexComposedText,
   type PageBlock,
 } from '../src/latex';
 
@@ -57,7 +58,7 @@ test('a title page built with line and spacing edits matches pdfTeX baselines', 
   for (const [index, line] of lines.entries()) expect(Math.abs(line.y - expected[index]!)).toBeLessThan(0.5);
   const document = prefix + '\n\\begin{document}\n' + source + '\n\\end{document}\n';
   const parsed = parseLatex(document);
-  expect(parsed.firstChild?.attrs.source).toBe(source);
+  expect(latexBlockSource(parsed.firstChild!)).toBe(source);
   expect(serializeLatex(parsed)).toBe(document);
 });
 
@@ -129,9 +130,9 @@ test('an opener-less page between front matter pages keeps its contents entry an
   const previous = parseLatex(source.replace(dedication, '\\clearpage\n' + dedication));
   expect(replaceLatexSource(previous, source).doc.eq(document)).toBe(true);
   expect(serializeLatex(document)).toBe(source);
-  expect(document.child(4).attrs.source).toBe(dedication);
-  expect(readLatexPageComposition(document.child(4).attrs.source)?.lines).toHaveLength(2);
-  expect(document.child(5).attrs.source).toBe(following);
+  expect(latexBlockSource(document.child(4))).toBe(dedication);
+  expect(readLatexPageComposition(latexBlockSource(document.child(4)))?.lines).toHaveLength(2);
+  expect(latexBlockSource(document.child(5))).toBe(following);
 
   const position = document.children.slice(0, 4).reduce((at, node) => at + node.nodeSize, 0);
   const tr = new Transform(document);
@@ -147,8 +148,8 @@ test('an opener-less page between front matter pages keeps its contents entry an
   const folios = latexPageNumbers(flow, plan.breaks.map((item) => item.position), plan.folioLeadIns);
   expect(folios.map(latexPageLabel)).toEqual(['1', 'i', 'ii', '1']);
   const list = setLatexFrontMatter(tr, 'tableofcontents', true)!;
-  expect(tr.doc.nodeAt(list - 1)?.attrs.source).toBe(following);
-  expect(tr.doc.nodeAt(list + 1)?.attrs.source).toBe('\\pagenumbering{arabic}');
+  expect(latexBlockSource(tr.doc.resolve(list).nodeBefore!)).toBe(following);
+  expect(latexBlockSource(tr.doc.nodeAt(list + 1)!)).toBe('\\pagenumbering{arabic}');
 });
 
 test.each([
@@ -161,7 +162,7 @@ test.each([
 ])('a grouped page can inherit the boundary after %s', (_, prior) => {
   const source = prior + '\n% Retain the page boundary\n\\pagenumbering{roman}\n\\setcounter{page}{3}\n\n' + dedication;
   const document = parseLatex(source);
-  expect(document.lastChild?.attrs.source).toBe(dedication);
+  expect(latexBlockSource(document.lastChild!)).toBe(dedication);
   expect(serializeLatex(document)).toBe(source);
 });
 
@@ -175,7 +176,7 @@ test.each([
 ])('a group after %s needs a page boundary to become a composed page', (_, prior, close) => {
   const source = prior + '\n\n' + dedication + close;
   const document = parseLatex(source);
-  document.descendants(node => expect(node.attrs.source).not.toBe(dedication));
+  document.descendants(node => expect(latexComposedPageNode(node)).not.toBe('page'));
   expect(serializeLatex(document)).toBe(source);
 });
 
@@ -183,11 +184,11 @@ test('line and style edits preserve the inherited break, and the page start cont
   const source = ('Body text.\n\\cleardoublepage\n\\setcounter{page}{3}\n\n' + dedication + '\n').replaceAll('\n', '\r\n');
   const tr = new Transform(parseLatex(source));
   const position = tr.doc.content.size - tr.doc.lastChild!.nodeSize;
-  const page = String(tr.doc.lastChild!.attrs.source);
+  const page = latexBlockSource(tr.doc.lastChild!);
   const edited = editLatexPageComposition(fillLine(page, 1, 'Updated line'), 1, {
     kind: 'line-style', style: { italic: true },
   });
-  updateLatexNodeSource(tr, position, edited);
+  tr.replaceWith(position, tr.doc.content.size, parseLatexComposedPage(tr.doc, edited, tr.doc.lastChild!.attrs.before));
   const expected = source.replace('\\normalsize Sample line', '\\normalsize\\itshape Updated line');
   expect(serializeLatex(tr.doc)).toBe(expected);
   expect(serializeLatex(parseLatex(expected))).toBe(expected);
@@ -277,4 +278,34 @@ test('a contents entry stays ahead of page spacing and content through ribbon ed
   expect(page.spacing).toEqual({ stretch: '1.5', paragraphGap: '0pt' });
   expect(page.alignment).toBe('center');
   expect(page.blocks.map(({ kind }) => kind)).toEqual(['line', 'itemize']);
+});
+
+test('a line of a new title page is empty until it is written, and keeps its place meanwhile', () => {
+  const tr = new Transform(parseLatex('\\documentclass{report}\n\\begin{document}\nBody.\n\\end{document}'));
+  tr.insert(0, createLatexComposedPage(tr.doc, 'title'));
+  expect(tr.doc.firstChild!.child(0).childCount).toBe(0);
+  const empty = serializeLatex(tr.doc);
+  expect(empty).toContain('{\\centering\\normalsize \\mbox{}\\par}');
+  tr.insert(2, tr.doc.type.schema.text('A title'));
+  expect(serializeLatex(tr.doc)).toContain('{\\centering\\normalsize A title\\par}');
+  tr.delete(2, 9);
+  expect(serializeLatex(tr.doc)).toBe(empty);
+});
+
+test('setting how a page looks leaves its words, and a caret in them, where they are', () => {
+  let source = fillLine(latexComposedPageSource('title'), 0, 'First');
+  source = fillLine(editLatexPageComposition(source, 0, { kind: 'add-line' }), 1, 'Second');
+  const document = parseLatex('\\documentclass{report}\n\\begin{document}\n' + source + '\n\\end{document}');
+  const caret = 1 + document.firstChild!.child(0).nodeSize + 3;
+  expect(document.textBetween(caret - 2, caret)).toBe('Se');
+  const tr = new Transform(document);
+  const at = () => tr.mapping.map(caret);
+  editLatexComposedPage(tr, at(), { kind: 'line-style', style: { size: 'LARGE', bold: true } });
+  editLatexComposedPage(tr, at(), { kind: 'page-alignment', alignment: 'center' });
+  editLatexComposedPage(tr, at(), { kind: 'space', length: '6mm' });
+  expect(tr.doc.textBetween(at() - 2, at())).toBe('Se');
+  const page = readLatexComposedPage(tr.doc, at())!;
+  expect(page).toMatchObject({ index: 1, line: { style: { size: 'LARGE', bold: true } }, page: { alignment: 'center' } });
+  expect(page.source).toContain('\\LARGE\\bfseries Second\\par}\n\\vspace*{6mm}');
+  expect(parseLatex(serializeLatex(tr.doc)).eq(tr.doc)).toBe(true);
 });

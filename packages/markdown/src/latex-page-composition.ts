@@ -1,7 +1,6 @@
 import type { Node } from 'prosemirror-model';
 import { latexLength } from './latex-lengths';
-import { latexPageOpening, latexRightPageBreak, latexRightPagePrefix } from './latex-page-start';
-import { latexEffectivePrefix } from './latex-project';
+import { latexRightPageBreak, latexRightPagePrefix } from './latex-page-start';
 import { latexFontSizes } from './latex-size-table';
 import { readLatexContentsEntry } from './latex-state-command';
 import { commandEnd, environmentAt, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
@@ -23,6 +22,28 @@ export function latexComposedPageKind(source: string): LatexComposedPageKind | u
   if (titleOpen.test(source.slice(latexRightPagePrefix(source).length))) return 'title';
   const opener = open.exec(source);
   if (opener && (opener[1] || latexComposedPageAt(source)?.end === source.length)) return 'page';
+}
+
+/** The kind of page a block sets, when its blocks stand on a page of their own. */
+export function latexComposedPageNode(node: Node | null | undefined): LatexComposedPageKind | undefined {
+  if (node?.type.name !== 'latex_container') return;
+  const source = String(node.attrs.open ?? '');
+  if (titleOpen.test(source.slice(latexRightPagePrefix(source).length))) return 'title';
+  if (open.test(source) && /\\clearpage\s*\\endgroup$/.test(String(node.attrs.close))) return 'page';
+}
+
+/** Where the blocks of a page start, after its opening, contents entry and spacing. */
+export function latexComposedBody(source: string) {
+  const page = latexComposedPageAt(source)!;
+  return readLatexPageComposition(source)?.settingsEnd ?? latexComposedContents(source)?.end ?? page.from;
+}
+
+/** The spacing a page sets for itself in its opening source. */
+export function latexComposedSpacing(source: string) {
+  return {
+    stretch: /\\linespread\{([\d.]+)\}\\selectfont/.exec(source)?.[1],
+    paragraphGap: /\\setlength\{\\parskip\}\{([^{}]+)\}/.exec(source)?.[1],
+  };
 }
 
 /** Read a page at a block boundary. For a bare group, the caller must establish the page start. */
@@ -68,32 +89,36 @@ export function latexComposedPageSource(kind: LatexComposedPageKind, right = fal
     : (right ? latexRightPageBreak : '\\clearpage') + '\n\\begingroup\n' + line + '\n\\clearpage\n\\endgroup';
 }
 
-/** Read a contents entry placed at the start of the page's grouped material. */
-export function latexComposedContents(source: string) {
-  const page = latexComposedPageAt(source);
-  if (!page) return;
-  const start = whitespaceEnd(source, page.from);
+/** Where a page's own source starts after its opening command, and any contents entry there. */
+export function latexComposedOpening(source: string) {
+  const right = latexRightPagePrefix(source).length;
+  const title = titleOpen.exec(source.slice(right));
+  const at = title ? right + title[0].length : open.exec(source)?.[0].length ?? 0;
+  const start = whitespaceEnd(source, at);
   const entry = readLatexContentsEntry(source, start);
-  if (entry?.list === 'toc' && entry.end <= page.to) return { ...entry, start };
+  return { at, entry: entry?.list === 'toc' ? { ...entry, start } : undefined };
 }
 
-/** Create the source-backed page block used by the visual editor. */
-export function createLatexComposedPage(document: Node, kind: LatexComposedPageKind) {
-  const { chapterOnRight } = latexPageOpening(latexEffectivePrefix(document));
-  return document.type.schema.nodes.latex_raw!.create({ source: latexComposedPageSource(kind, chapterOnRight) });
+/** Read a contents entry placed at the start of the page's grouped material. */
+function latexComposedContents(source: string) {
+  const page = latexComposedPageAt(source);
+  const { entry } = latexComposedOpening(source);
+  if (page && entry && entry.end <= page.to) return entry;
 }
+
+const styledLine = new RegExp('^(\\\\raggedright|\\\\centering|\\\\raggedleft)(?:\\\\(' + latexFontSizes.join('|') + ')(?![A-Za-z]))?(\\\\bfseries)?(\\\\itshape)? ');
 
 function editableLine(source: string, start: number) {
   const group = groupAt(source, start);
   if (!group) return;
-  const commands = /^(\\raggedright|\\centering|\\raggedleft)\\([A-Za-z]+)(\\bfseries)?(\\itshape)? /.exec(source.slice(group.from, group.to));
-  if (!commands || !sizeCommands.has(commands[2]!)) return;
+  const commands = styledLine.exec(source.slice(group.from, group.to));
+  if (!commands) return;
   const alignment = commands[1] === alignments.left ? 'left' :
     commands[1] === alignments.center ? 'center' : 'right';
   const from = group.from + commands[0].length;
   const to = group.to - '\\par'.length;
   if (to < from || source.slice(to, group.to) !== '\\par') return;
-  const style: LineStyle = { alignment, size: commands[2]!, bold: !!commands[3], italic: !!commands[4] };
+  const style: LineStyle = { alignment, size: commands[2] ?? 'normalsize', bold: !!commands[3], italic: !!commands[4] };
   return { start, end: group.end, from, to, style };
 }
 

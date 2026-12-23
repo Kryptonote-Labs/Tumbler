@@ -10,6 +10,7 @@ import {
 } from 'prosemirror-model';
 import type { EditorProps, EditorView } from 'prosemirror-view';
 import { pasteLatexQuotes } from './latex-paste-quotes';
+import { latexLetterPart } from './latex-letter';
 import { latexAtomPasteRules, latexStructureNodes } from './latex-spec';
 import { isLatexProjectPath, readLatexInclude, resolveLatexProjectPath, type LatexProject } from './latex-project';
 
@@ -109,7 +110,8 @@ export function latexClipboard(schema: Schema, parseText: (text: string) => Frag
     nodes[name] = (node) => {
       const spec = base.nodes[name]!(node);
       const { before, open, close } = node.attrs;
-      return before === null && open === null && close === null
+      // The greeting of a letter is only that in its own place.
+      return (before === null && open === null && close === null) || latexLetterPart(node)
         ? spec
         : withDelimiters(spec, before, open, close);
     };

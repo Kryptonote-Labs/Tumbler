@@ -2,7 +2,7 @@ import type { Node } from 'prosemirror-model';
 import type { Transform } from 'prosemirror-transform';
 import { updateLatexBoundary, updateLatexNodeSource } from './latex-boundary-step';
 import { latexBreakCommand, readLatexPageDirective } from './latex-flow';
-import { latexComposedPageKind } from './latex-page-composition';
+import { latexComposedPageNode } from './latex-page-composition';
 import { enableLatexEmptyVersos, latexRightPageBreak, latexRightPagePrefix, latexPageOpening } from './latex-page-start';
 import { latexEffectivePrefix } from './latex-project';
 import type { LatexGeneratedList } from './latex-state-command';
@@ -52,6 +52,14 @@ export function hasStandardBookAbstract(prefix: string) {
   return prefix.includes(bookAbstract);
 }
 
+/** Books have no abstract environment. Define one that prints as an unnumbered chapter. */
+export function defineLatexBookAbstract(tr: Transform) {
+  if (hasStandardBookAbstract(latexEffectivePrefix(tr.doc))) return;
+  const authored = String(tr.doc.attrs.prefix);
+  const begin = /\\begin\s*\{document\}\s*$/.exec(authored);
+  if (begin) updateLatexBoundary(tr, 'prefix', authored.slice(0, begin.index) + bookAbstract + '\n' + authored.slice(begin.index));
+}
+
 function rawSource(node: Node | null) {
   return node?.type.name === 'latex_raw' ? String(node.attrs.source).trim() : '';
 }
@@ -80,7 +88,7 @@ function frontMatterPosition(document: Node, kind: LatexFrontMatter) {
   let precedingBreak: number | undefined;
   for (const node of document.children) {
     const source = rawSource(node);
-    const page = latexComposedPageKind(source);
+    const page = latexComposedPageNode(node);
     const directive = readLatexPageDirective(source);
     if (directive?.kind === 'numbering') {
       if (frontNumbering && directive.value === 'arabic') return precedingBreak ?? position;
@@ -113,11 +121,7 @@ export function setLatexFrontMatter(tr: Transform, kind: LatexFrontMatter, shown
   const { blockquote, paragraph, latex_raw } = tr.doc.type.schema.nodes;
   const before = tr.doc.nodeAt(at)?.attrs.before || '\n\n';
   if (kind === 'abstract') {
-    if (base === 'book' && !hasStandardBookAbstract(prefix)) {
-      const authored = String(tr.doc.attrs.prefix);
-      const begin = /\\begin\s*\{document\}\s*$/.exec(authored);
-      if (begin) updateLatexBoundary(tr, 'prefix', authored.slice(0, begin.index) + bookAbstract + '\n' + authored.slice(begin.index));
-    }
+    if (base === 'book') defineLatexBookAbstract(tr);
     tr.insert(at, blockquote!.create({
       before, open: (chapterOnRight ? latexRightPageBreak + '\n' : '') + '\\begin{abstract}',
       close: '\n\\end{abstract}',

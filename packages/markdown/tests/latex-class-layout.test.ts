@@ -53,7 +53,7 @@ Thanks to the reviewers.
   expect([...numbering!.headings.values()].map(heading => heading.number)).toEqual(['1','2','A','']);
 });
 
-test('a letter body is editable and its envelopes stay in the original source', () => {
+test('a letter is editable and its commands stay in the original source', () => {
   const source = String.raw`\documentclass{letter}
 \address{18 Pine Street\\Facilities Office}
 \begin{document}
@@ -67,7 +67,7 @@ The laundry room is closed.
   const document = parseLatex(source);
   const letter = document.lastChild!;
   expect(letter.type.name).toBe('latex_container');
-  expect(letter.child(1).textContent).toBe('The laundry room is closed.');
+  expect(letter.children.map((node) => node.textContent)).toContain('The laundry room is closed.');
   expect(serializeLatex(document)).toBe(source);
 });
 

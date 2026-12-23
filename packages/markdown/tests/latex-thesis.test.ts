@@ -1,16 +1,11 @@
 import { expect, test } from 'bun:test';
-import { latexComposedPageKind, latexThesis, parseLatex, readLatexPageComposition } from '../src/latex';
+import { latexComposedPageNode, latexThesis, parseLatex } from '../src/latex';
 
 function composedPages(source: string) {
   const pages: string[][] = [];
-  parseLatex(source).descendants((node) => {
-    const raw = String(node.attrs.source ?? '');
-    if (node.type.name === 'latex_raw' && latexComposedPageKind(raw))
-      pages.push(
-        readLatexPageComposition(raw)!.lines.map(({ from, to }) =>
-          raw.slice(from, to) === '\\mbox{}' ? '' : raw.slice(from, to)),
-      );
-    return true;
+  parseLatex(source).forEach((node) => {
+    if (latexComposedPageNode(node))
+      pages.push(node.children.filter((child) => child.isTextblock).map((child) => child.textContent));
   });
   return pages;
 }

@@ -93,10 +93,17 @@ test('numbering follows the standard classes and resolves labels to printed numb
   expect(
     latexNumbering(
       parseLatex(
-        '\\documentclass{article}\n\\begin{document}\n\\setcounter{section}{4}\n\\section{X}\n\\end{document}',
+        '\\documentclass{article}\n\\begin{document}\n\\setcounter{section}{\\value{page}}\n\\section{X}\n\\end{document}',
       ),
     ),
   ).toBeUndefined();
+  // A plain number can be followed, and a counter nothing here prints changes nothing.
+  const moved = latexNumbering(
+    parseLatex(
+      '\\documentclass{article}\n\\begin{document}\n\\setcounter{algorithm}{-1}\n\n\\setcounter{section}{4}\n\n\\section{X}\n\\end{document}',
+    ),
+  );
+  expect([...moved!.headings.values()].map(({ number }) => number)).toEqual(['5']);
   expect(
     latexNumbering(parseLatex('\\documentclass{beamer}\n\\begin{document}\nX\n\\end{document}')),
   ).toBeUndefined();

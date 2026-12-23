@@ -5,14 +5,21 @@ const titleCase = (name: string) => name.slice(0, 1).toUpperCase() + name.slice(
 const abbreviations = new Map([
   ['equation', ['eq.', 'eqs.']],
   ['figure', ['fig.', 'figs.']],
-  ['section', ['sec.', 'secs.']],
 ]);
+/** Types that print under another's name unless the document names them itself. */
+const families = new Map([
+  ['subsection', 'section'],
+  ['subsubsection', 'section'],
+  ...['enumi', 'enumii', 'enumiii', 'enumiv'].map((type) => [type, 'item'] as const),
+]);
+const plurals = new Map([['appendix', 'appendices'], ['corollary', 'corollaries']]);
 
 function referenceNames(prefix: string) {
   const lower = new Map<string, readonly [string, string]>();
   const upper = new Map<string, readonly [string, string]>();
   let enabled = false;
   let unabbreviated = false;
+  let capitalised = false;
   for (const command of latexCommands(prefix)) {
     const at = whitespaceEnd(prefix, command.end);
     if (command.name === 'usepackage' || command.name === 'RequirePackage') {
@@ -20,7 +27,9 @@ function referenceNames(prefix: string) {
       const packages = groupAt(prefix, whitespaceEnd(prefix, option?.end ?? at));
       if (packages && prefix.slice(packages.from, packages.to).split(',').some(name => name.trim() === 'cleveref')) {
         enabled = true;
-        unabbreviated = !!option && prefix.slice(option.from, option.to).split(',').some(name => name.trim() === 'noabbrev');
+        const options = option ? prefix.slice(option.from, option.to).split(',').map(name => name.trim()) : [];
+        unabbreviated = options.includes('noabbrev');
+        capitalised = options.includes('capitalise') || options.includes('capitalize');
       }
     }
     if (command.name !== 'crefname' && command.name !== 'Crefname') continue;
@@ -32,7 +41,7 @@ function referenceNames(prefix: string) {
     const forms = [prefix.slice(singular.from, singular.to), prefix.slice(plural.from, plural.to)] as const;
     (command.name === 'Crefname' ? upper : lower).set(name, forms);
   }
-  if (enabled) return { lower, upper, unabbreviated };
+  if (enabled) return { lower, upper, unabbreviated, capitalised };
 }
 
 /** Format ordinary and named references from the same labels used for heading and float numbering. */
@@ -51,27 +60,31 @@ export function latexPrintedReference(
   if (!names) return;
   const grouped = new Map<string, string[]>();
   for (const key of keys!.split(',').map(key => key.trim())) {
-    const type = numbers?.labelTypes.get(key);
+    const own = numbers?.labelTypes.get(key);
     const number = numbers?.labels.get(key);
-    if (!type || number === undefined) return { text: undefined };
+    if (!own || number === undefined) return { text: undefined };
+    const type = names.lower.has(own) || names.upper.has(own) ? own : families.get(own) ?? own;
     const entries = grouped.get(type) ?? [];
     if (!entries.includes(number)) entries.push(number);
     grouped.set(type, entries);
   }
-  const list = (items: readonly string[]) =>
-    items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1);
+  // The package ties a name to its number, and the last of a list to the word before it.
+  const list = (items: readonly string[], last = ' and\u00a0') =>
+    items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + last + items.at(-1);
   const format = (type: string, values: string[]) => {
-    const plural = values.length > 1;
-    const form = plural ? 1 : 0;
+    const form = values.length > 1 ? 1 : 0;
     const lower = names.lower.get(type)?.[form];
     const upper = names.upper.get(type)?.[form];
-    const abbreviation = names.unabbreviated ? undefined : abbreviations.get(type)?.[form];
-    const fallback = abbreviation ?? type + (plural ? 's' : '');
-    const name = command === 'Cref' ? upper ?? titleCase(lower ?? fallback) : lower ?? fallback;
+    const full = form ? plurals.get(type) ?? type + 's' : type;
+    const short = names.unabbreviated ? full : abbreviations.get(type)?.[form] ?? full;
+    const name = command === 'Cref'
+      ? upper ?? titleCase(lower ?? full)
+      : lower ?? (names.capitalised ? titleCase(short) : short);
     const sorted = [...values].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-    return name + ' ' + list(type === 'equation' ? sorted.map(value => '(' + value + ')') : sorted);
+    return name + '\u00a0' + list(type === 'equation' ? sorted.map(value => '(' + value + ')') : sorted);
   };
-  return { text: list([...grouped].map(([type, values]) => format(type, values))) };
+  const groups = [...grouped].map(([type, values]) => format(type, values));
+  return { text: list(groups, groups.length > 2 ? ', and\u00a0' : undefined) };
 }
 
 export { referenceNames as readLatexReferenceNames };

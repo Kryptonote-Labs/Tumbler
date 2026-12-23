@@ -82,6 +82,36 @@ export function readLatexInclude(source: string, start: number) {
   if (name && !/[{}\\%#]/.test(name)) return { name, end: group.end, command };
 }
 
+/** Source kept as written, with the project files it inputs read into it. */
+export function resolveLatexIncludes(document: Node, position: number, source: string) {
+  const project: LatexProject | null = document.attrs.latexProject ?? null;
+  if (!project || !/\\(?:input|include)\b/.test(source)) return source;
+  const files = new Map(Object.entries(project.files));
+  const $position = document.resolve(position);
+  let from = project.entry;
+  for (let depth = 1; depth <= $position.depth; depth++) {
+    const node = $position.node(depth);
+    if (node.type.name === 'latex_include') from = node.attrs.path;
+  }
+  const active = new Set<string>();
+  function expand(source: string, from: string): string {
+    let output = '';
+    let cursor = 0;
+    for (const { start } of latexCommands(source, { nested: true })) {
+      if (start < cursor) continue;
+      const include = readLatexInclude(source, start);
+      const path = include && latexProjectFile(files, project!.entry, from, include.name, '.tex');
+      if (!path || active.has(path)) continue;
+      active.add(path);
+      output += source.slice(cursor, start) + expand(files.get(path)!, path);
+      active.delete(path);
+      cursor = include.end;
+    }
+    return output + source.slice(cursor);
+  }
+  return expand(source, from);
+}
+
 /** Interpret literal definitions in local preamble files without evaluating arbitrary TeX. */
 export function resolveLatexProjectPrefix(
   prefix: string,

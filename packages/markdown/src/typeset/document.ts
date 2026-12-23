@@ -1,0 +1,828 @@
+import { resolveLatexConditionals } from '../latex-conditional';
+import type { Node } from 'prosemirror-model';
+import { latexSpacingRegion } from '../latex-spacing';
+import { latexBodySpacing } from '../latex-body-spacing';
+import { latexColumnWidth, type LatexPageLayout } from '../latex-layout';
+import { latexBreakCommand } from '../latex-flow';
+import { latexHeadings } from '../latex-headings';
+import { latexItemLabel, latexListOptions } from '../latex-list';
+import type { LatexNumbering } from '../latex-numbering';
+import { latexParagraphBoundary } from '../latex-prose';
+import { latexRomanNumber } from '../latex-number-format';
+import { isLatexLetter, latexLetterPart, latexLetterPreamble, readLatexLetterSetting } from '../latex-letter';
+import { isLatexHeading } from '../latex-spec';
+import { parseLatexFragment, readLatexInlineField } from '../latex';
+import { texPoint } from '../latex-size-table';
+import { latexFillShares, latexVerticalSpace, type LatexFill } from '../latex-vertical-space';
+import { latexBlockDeclaration } from '../latex-text-layout';
+import { latexDeclarations } from '../latex-presentation';
+import { holdsLatexLine } from '../latex-held-line';
+import { latexLength } from '../latex-lengths';
+import { isEditableLatexAbstract } from '../latex-front-matter';
+import { latexComposedPageNode, latexComposedSpacing } from '../latex-page-composition';
+import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments';
+import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
+import { createColumn, never, rigid, type Column, type Flex, type Opening } from './vertical';
+import type { Extent, Fonts, TextFace } from './fonts';
+import { setLetter } from './letter';
+import { setDisplay, type SetDisplay } from './display';
+import type { Maths } from './maths';
+import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
+
+/** Text the page prints that the document does not hold: list markers, numbers, names. */
+export type Mark = { text: string; look: Look; x: number; baseline: number };
+
+export type SetBlock = {
+  node: Node;
+  /** Where the node starts, and where the offsets in its lines count from. */
+  position: number;
+  start: number;
+  top: number;
+  bottom: number;
+  x: number;
+  width: number;
+  /** One baseline for each line. */
+  lines: readonly Line[];
+  baselines: readonly number[];
+  marks: readonly Mark[];
+  /** Drawn by the host in the space from `top` to `bottom`. */
+  object?: Extent;
+  /** The marks of an equation, which are drawn with the text instead. */
+  maths?: SetDisplay;
+  /** Where a page can start. Blocks that print nothing have none. */
+  opening?: Opening | undefined;
+  /** What TeX charges for a break after the first line, and between the others. */
+  penalties?: { club: number; line: number };
+  /** A figure or table, with the gap around it and all it takes from the text it stands in. */
+  float?: { gap: number; room: number; flex: Flex };
+};
+/** One run of text down to a page break the writer asked for, with the notes its text called for. */
+export type Sheet = {
+  blocks: SetBlock[];
+  height: number;
+  /** Positions of the commands, and what they print. Heights count from the top of the notes. */
+  footnotes: SetBlock[];
+  notesHeight: number;
+};
+
+export type DocumentContext = {
+  prefix: string;
+  layout: LatexPageLayout;
+  fonts: Fonts;
+  numbering: LatexNumbering | undefined;
+  /** The size of a block the host draws, such as a table, or an equation to draw with the text. */
+  block(node: Node, position: number, width: number): Extent | { maths: Maths } | undefined;
+  inline(node: Node, position: number): { label?: InlineLabel; note?: string; object?: ReturnType<NonNullable<InlineContext['object']>>; maths?: Maths };
+  /** An empty paragraph prints nothing. Only the one being written keeps a line. */
+  writing?: number;
+  cache: ReturnType<typeof createCache>;
+};
+
+type InlineLabel = ReturnType<NonNullable<InlineContext['label']>>;
+type Inline = ReturnType<DocumentContext['inline']>;
+type CachedParagraph = { shape: string; lead: Node | undefined; inline: { offset: number; node: Node; value: Inline }[]; lines: Line[] };
+/** What an edit leaves alone. Start a new one when the fonts or the preamble change. */
+export const createCache = () => ({
+  paragraphs: new WeakMap<Node, CachedParagraph>(),
+  /** Footnotes read from their commands. */
+  notes: new WeakMap<Node, Node>(),
+  /** Words the page prints that stand nowhere in the document. */
+  printed: new Map<string, Node>(),
+  /** The source of commands in notes that nothing can read. */
+  unread: new WeakMap<Node, InlineLabel>(),
+});
+
+/** The registers a paragraph reads. Environments hand their children a changed copy. */
+type State = {
+  left: number;
+  right: number;
+  align?: 'left' | 'center' | 'right' | undefined;
+  /** The type size and natural baseline skip in force, and the document's line spacing. */
+  size: number;
+  leading: number;
+  stretch: number;
+  paragraphGap: number;
+  paragraphFlex: Flex;
+  indent: number;
+  bullets: number;
+  numbers: number;
+  lists: number;
+  /** Fonts and gaps of \small, inside an abstract. */
+  small: boolean;
+  family: TextFace['family'];
+  bold: boolean;
+  italic: boolean;
+};
+
+const command = /^\\([A-Za-z]+)/;
+const alignments = { centering: 'center', raggedright: 'left', raggedleft: 'right' } as const;
+const bullets = ['•', '–', '∗', '·'];
+const roman: TextFace = { family: 'roman', bold: false, italic: false, size: 0 };
+
+function headingCommand(node: Node) {
+  return command.exec(String(node.attrs.open ?? ''))?.[1] ?? latexHeadings[Number(node.attrs.level) - 1] ?? 'section';
+}
+
+function counterText(value: number, format: 'arabic' | 'alph' | 'Alph' | 'roman' | 'Roman') {
+  if (format === 'arabic') return String(value);
+  if (format === 'alph' || format === 'Alph') {
+    const letter = value > 0 && value < 27 ? String.fromCharCode(64 + value) : '?';
+    return format === 'alph' ? letter.toLowerCase() : letter;
+  }
+  const number = latexRomanNumber(value);
+  return format === 'roman' ? number.toLowerCase() : number;
+}
+
+/** A block moved down its sheet. One that opens the page still does, with the gap above it. */
+function lowered(block: SetBlock, by: number): SetBlock {
+  return {
+    ...block,
+    top: block.top + by,
+    bottom: block.bottom + by,
+    baselines: block.baselines.map((baseline) => baseline + by),
+    marks: block.marks.map((mark) => ({ ...mark, baseline: mark.baseline + by })),
+    ...(block.opening && block.opening.origin > 0.01 && { opening: { ...block.opening, origin: block.opening.origin + by } }),
+  };
+}
+
+/** \footnotesep, in points. */
+const noteStrut = { 10: 6.65, 11: 7.7, 12: 8.4 } as const;
+
+/** Whether a paragraph puts anything on the page. */
+const prints = (node: Node, prefix: string) => (!node.childCount && holdsLatexLine(node)) || node.children.some((child) => child.isText ? /\S/.test(child.text!) :
+  child.type.name !== 'latex_inline' || !silent.test(resolveLatexConditionals(String(child.attrs.source), prefix).trim()));
+/** Whether a paragraph is all that stands between the greeting of a letter and its closing. */
+function opensLetter(parent: Node, node: Node) {
+  if (!isLatexLetter(parent)) return false;
+  const index = parent.children.indexOf(node);
+  return latexLetterPart(parent.children[index - 1]!) === 'opening' && latexLetterPart(parent.children[index + 1]!) === 'closing';
+}
+/** The room between the text of a sheet and its notes. */
+export const noteGap = 9 * texPoint;
+/** Commands that leave nothing on the page. */
+const silent = /^(?:\\label\s*\{[^{}]*\}|\\(?:set|addto)counter\s*\{[^{}]*\}\s*\{[^{}]*\}|%[^\n]*)?$/;
+
+/**
+ * Set a whole document. Text runs on without pages: a new sheet starts only where the writer asked
+ * for one. Paragraphs come from the cache, so an edit costs one paragraph and a restack.
+ */
+export function setDocument(document: Node, context: DocumentContext): Sheet[] {
+  const { layout, fonts, numbering, cache } = context;
+  const rules: ClassRules = classRules(context.prefix, layout);
+  const urlStyle = /^[^%\n]*\\urlstyle\s*\{(tt|same|sf|rm)\}/m.exec(context.prefix)?.[1] ?? 'tt';
+  const url = urlStyle === 'same' ? undefined : urlStyle === 'sf' ? 'sans' : urlStyle === 'rm' ? 'roman' : 'mono';
+  const { regions, spacing, initial } = latexBodySpacing(document);
+  const measure = latexColumnWidth(layout);
+  const normal = rules.size('normalsize');
+  const topSkip = rules.points * texPoint;
+
+  const sheets: Sheet[] = [];
+  let sheet: Sheet;
+  let column: Column;
+  /** Gaps that stretch to fill the sheet, and how many blocks stand above each. */
+  let fills: { fill: LatexFill; above: number }[] = [];
+  function open() {
+    fills = [];
+    sheets.push((sheet = { blocks: [], height: 0, footnotes: [], notesHeight: 0 }));
+    column = createColumn(topSkip);
+  }
+  open();
+  /** End a sheet that holds something, and start the next. */
+  function turn(state: State) {
+    settle(state);
+    if (column.empty) return;
+    finish();
+    open();
+  }
+  /** Share out what is left of the page between the gaps that fill it. */
+  function finish() {
+    sheet.height = column.bottom;
+    if (!fills.length) return;
+    const notes = sheet.footnotes.length ? noteGap + sheet.notesHeight : 0;
+    const left = Math.max(0, layout.height - layout.top - layout.bottom - notes - column.reach);
+    const shares = latexFillShares(fills.map(({ fill }) => fill));
+    let down = 0;
+    let next = 0;
+    sheet.blocks = sheet.blocks.map((block, index) => {
+      for (; next < fills.length && fills[next]!.above <= index; next++) down += left * shares[next]!;
+      return down ? lowered(block, down) : block;
+    });
+    sheet.height = Math.max(sheet.height + down, column.reach + left);
+  }
+  /** The sheet above holds a page of its own, such as a dedication. */
+  let closed = false;
+
+  /** Straight after a heading: no gap above the next block and no indent. */
+  let afterHeading = false;
+  /** A list marker or a run-in heading, waiting for the paragraph it opens. */
+  let label: { text: string; look: Look; right: number } | undefined;
+  let runIn: { node: Node; position: number; indent: number; number?: string } | undefined;
+
+  const face = ({ family, bold, italic, size }: State): TextFace => ({ family, bold, italic, size });
+  const em = (state: State) => fonts(face(state)).quad;
+  const leadingOf = (state: State) => state.leading * state.stretch;
+
+  function place(node: Node, position: number, start: number, lines: Line[], leading: number, marks: Omit<Mark, 'baseline'>[], extra = { height: 0, depth: 0 }) {
+    const baselines: number[] = [];
+    let top: number | undefined;
+    const { held } = column;
+    for (const [index, line] of lines.entries()) {
+      const height = index ? line.height : Math.max(line.height, extra.height);
+      const depth = index ? line.depth : Math.max(line.depth, extra.depth);
+      const baseline = column.line(height, depth, leading);
+      top ??= baseline - height;
+      baselines.push(baseline);
+      if (line.after) column.skip(line.after);
+    }
+    const block: SetBlock = {
+      node, position, start, lines, baselines,
+      top: top ?? column.bottom,
+      bottom: column.bottom,
+      x: Math.min(...lines.map(({ x }) => x)),
+      width: Math.max(...lines.map(({ width }) => width)),
+      marks: marks.map((mark) => ({ ...mark, baseline: baselines[0] ?? column.bottom })),
+      opening: column.open(),
+      penalties: isLatexHeading(node) ? { club: never, line: never } : { club: held ? never : 150, line: 0 },
+    };
+    sheet.blocks.push(block);
+    return block;
+  }
+
+  /** The state inside a group that opens with declarations such as `{\centering\LARGE\bfseries`. */
+  function declared(state: State, open: string, ends: boolean): State {
+    const at = latexBlockDeclaration(open, 1)?.end ?? 1;
+    const { family, bold, italic, size, leading, scale } = latexDeclarations(open, at, normal.size);
+    return {
+      ...state,
+      size: size ?? (scale === undefined ? state.size : scale * normal.size),
+      // A paragraph takes the baseline skip in force where it ends.
+      leading: ends && leading !== undefined ? leading : state.leading,
+      family: family ?? state.family,
+      bold: bold ?? state.bold,
+      italic: italic ?? state.italic,
+    };
+  }
+
+  /** Break a paragraph into lines, or reuse the last ones when nothing they depend on moved. */
+  function lines(node: Node, start: number, shape: ParagraphShape, type: TextFace, lead?: Lead & { node: Node }, inline = (child: Node, offset: number) => context.inline(child, start + offset)) {
+    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.family, type.bold, type.italic, lead?.number, lead?.offset].join();
+    const saved = cache.paragraphs.get(node);
+    if (saved?.shape === key && saved.lead === lead?.node && saved.inline.every(({ node, offset, value }) => {
+      const next = inline(node, offset);
+      return next.label === value.label && next.note === value.note && next.object === value.object && next.maths === value.maths;
+    })) return saved.lines;
+    const held: CachedParagraph['inline'] = [];
+    const seen = new Map<Node, Map<number, Inline>>();
+    const read = (child: Node, offset: number) => {
+      let known = seen.get(child);
+      if (!known) seen.set(child, (known = new Map()));
+      let value = known.get(offset);
+      if (!value) {
+        known.set(offset, (value = inline(child, offset)));
+        held.push({ node: child, offset, value });
+      }
+      return value;
+    };
+    const result = setParagraph(node.children, shape, {
+      fonts,
+      face: type,
+      normalSize: normal.size,
+      measure: shape.width,
+      hyphenate: layout.typography?.hyphenation === 'english',
+      sentenceSpacing: layout.typography?.sentenceSpacing ?? true,
+      ...(url && { url }),
+      label: (child, offset) => read(child, offset).label,
+      note: (child, offset) => read(child, offset).note,
+      object: (child, offset) => read(child, offset).object,
+      maths: (child, offset) => read(child, offset).maths,
+    }, lead);
+    cache.paragraphs.set(node, { shape: key, lead: lead?.node, inline: held, lines: result });
+    return result;
+  }
+
+  const shaped = (state: State, extra: Partial<ParagraphShape> = {}): ParagraphShape => ({
+    left: state.left,
+    width: measure - state.left - state.right,
+    indent: state.indent,
+    ...(state.align && { align: state.align }),
+    // Two columns set the text \sloppy.
+    ...(rules.narrow && { tolerance: 9999, emergencyStretch: 3 * rules.quad }),
+    ...extra,
+  });
+
+  /** An empty paragraph closes up, unless it is the `only` place to write in its block. */
+  function paragraph(node: Node, position: number, given: State, joined: boolean, only: boolean) {
+    const start = position + 1;
+    let state = given;
+    const own = node.attrs.latexAlignment as State['align'] | null | undefined;
+    if (own) state = declared({ ...given, align: own, indent: 0 }, String(node.attrs.open), true);
+    if (!only && !prints(node, context.prefix) && !runIn && !label) {
+      const { writing } = context;
+      const caret = writing !== undefined && writing >= position && writing <= position + node.nodeSize;
+      if (!caret) {
+        sheet.blocks.push({ node, position, start, lines: [], baselines: [], marks: [], top: column.bottom, bottom: column.bottom, x: state.left, width: 0 });
+        return;
+      }
+    }
+    if (!joined) column.skip(state.paragraphGap, state.paragraphFlex);
+    const marks: Omit<Mark, 'baseline'>[] = [];
+    let extra: Extent | undefined;
+    if (label) {
+      const { look, text, right } = label;
+      extra = look.font.measure(text);
+      marks.push({ text, look, x: right - extra.width });
+    }
+    let lead: (Lead & { node: Node }) | undefined;
+    if (runIn) {
+      const { node: heading, position: at, number } = runIn;
+      lead = {
+        node: heading, content: heading.children, offset: at + 1 - start, gap: fonts(face(state)).quad,
+        face: { ...face(state), size: normal.size, bold: true }, ...(number && { number }),
+      };
+    }
+    const indent = runIn ? runIn.indent : label || afterHeading || joined ? 0 : state.indent;
+    label = runIn = undefined;
+    afterHeading = false;
+    const set = lines(node, start, shaped(state, { indent }), face(state), lead);
+    const struck = set.some(({ height }) => height) ? undefined : fonts(face(state)).measure('x');
+    place(node, position, start, set, leadingOf(state), marks, extra ?? struck);
+    footnotes(node, start);
+  }
+
+  /** What a command inside a note prints. The document knows it by the note's position. */
+  function inNote(node: Node, position: number): Inline {
+    const { label, maths } = context.inline(node, position);
+    if (label || maths || node.type.name !== 'latex_inline') return { ...(label && { label }), ...(maths && { maths }) };
+    let source = cache.unread.get(node);
+    if (!source) {
+      const text = String(node.attrs.source);
+      cache.unread.set(node, (source = /^\s*(?:\\label\b|%)/.test(text) ? [] : [text]));
+    }
+    return { label: source };
+  }
+
+  /** Set the notes a paragraph calls for, to stand at the foot of its sheet. */
+  function footnotes(node: Node, start: number) {
+    node.forEach((child, offset) => {
+      if (child.type.name !== 'latex_inline') return;
+      const body = /^\\footnote(?:text)?\s*(?:\[[^\]]*\])?\s*\{([\s\S]*)\}$/.exec(String(child.attrs.source).trim())?.[1];
+      if (body === undefined) return;
+      const position = start + offset;
+      let content = cache.notes.get(child);
+      if (!content) {
+        const { schema } = child.type;
+        const line = readLatexInlineField(document, body) ?? parseLatexFragment(context.prefix, body).firstChild;
+        content = line?.type.name === 'paragraph' ? line : schema.nodes.paragraph!.create(null, body ? schema.text(body) : null);
+        cache.notes.set(child, content);
+      }
+      const small = rules.size('footnotesize');
+      const type: TextFace = { ...roman, size: small.size };
+      const { quad } = fonts(type);
+      const set = lines(content, position, { left: 0, width: measure, indent: 1.8 * quad }, type, undefined, (inner) => inNote(inner, position));
+      const number = context.inline(child, position).note;
+      const look: Look = { font: fonts({ ...type, size: small.size * 0.75 }), rise: 0.36 * small.size };
+      let y = sheet.notesHeight;
+      const baselines = set.map((_, index) => {
+        // A strut keeps notes apart, and each line at the notes' own baseline skip.
+        y += index ? small.leading : noteStrut[rules.points > 11 ? 12 : rules.points > 10 ? 11 : 10] * texPoint;
+        return y;
+      });
+      y += 0.3 * small.leading;
+      sheet.footnotes.push({
+        node: content, position, start: position, lines: set, baselines, top: sheet.notesHeight, bottom: y, x: 0, width: measure,
+        marks: number === undefined ? [] : [{ text: number, look, x: 1.8 * quad - look.font.measure(number).width, baseline: baselines[0]! }],
+      });
+      sheet.notesHeight = y;
+    });
+  }
+
+  /** Print a run-in heading or marker that no paragraph followed. */
+  function settle(state: State) {
+    if (!runIn) return;
+    const { node, position, indent, number } = runIn;
+    runIn = undefined;
+    column.skip(state.paragraphGap, state.paragraphFlex);
+    const type = { ...face(state), size: normal.size, bold: true };
+    const numbered = number ? fonts(type).measure(number).width + fonts(type).quad : 0;
+    const set = lines(node, position + 1, shaped(state, { left: state.left + indent + numbered, width: measure - state.left - state.right - indent - numbered, indent: 0 }), type);
+    place(node, position, position + 1, set, leadingOf(state), number ? [{ text: number, look: { font: fonts(type), rise: 0 }, x: state.left + indent }] : []);
+    afterHeading = false;
+  }
+
+  function heading(node: Node, position: number, state: State) {
+    const name = headingCommand(node);
+    const entry = numbering?.headings.get(position);
+    const ex = fonts({ ...roman, size: normal.size }).xHeight;
+    const start = position + 1;
+    /** Set one bold paragraph, with any number hanging to its left. */
+    function print(size: 'normalsize' | 'large' | 'Large' | 'huge' | 'Huge', align: State['align'], number?: string, above?: string) {
+      const font = rules.size(size);
+      const type = { ...roman, bold: true, size: font.size };
+      const look: Look = { font: fonts(type), rise: 0 };
+      if (above) return { type, look, leading: font.leading * state.stretch };
+      const hang = number ? look.font.measure(number).width + look.font.quad : 0;
+      column.skip(state.paragraphGap, state.paragraphFlex);
+      const set = lines(node, start, shaped(state, { left: state.left + hang, width: measure - state.left - state.right - hang, indent: 0, align }), type);
+      const struck = set.some(({ height }) => height) ? undefined : look.font.measure('x');
+      place(node, position, start, set, font.leading * state.stretch, number ? [{ text: number, look, x: state.left }] : [], number ? look.font.measure(number) : struck);
+      return { type, look, leading: font.leading * state.stretch };
+    }
+    /** `Chapter 1` or `Part I` on a line of its own above the title. */
+    function title(text: string, size: 'Large' | 'huge', centred: boolean) {
+      const font = rules.size(size);
+      const look: Look = { font: fonts({ ...roman, bold: true, size: font.size }), rise: 0 };
+      const extent = look.font.measure(text);
+      column.skip(state.paragraphGap, state.paragraphFlex);
+      const baseline = column.line(extent.height, extent.depth, font.leading * state.stretch);
+      return { text, look, baseline, x: centred ? state.left + (measure - state.left - state.right - extent.width) / 2 : state.left };
+    }
+    const attach = (mark: Mark | undefined) => {
+      const block = sheet.blocks.at(-1)!;
+      if (mark) sheet.blocks[sheet.blocks.length - 1] = { ...block, marks: [...block.marks, mark] };
+    };
+
+    if (name === 'chapter' && rules.chaptered) {
+      column.anchor();
+      column.skip(50 * texPoint);
+      column.settle();
+      const mark = entry && title((entry.appendix ? 'Appendix ' : 'Chapter ') + entry.number, 'huge', false);
+      if (mark) column.skip(20 * texPoint);
+      print('Huge', 'left');
+      attach(mark || undefined);
+      column.penalty(never);
+      column.skip(40 * texPoint);
+    } else if (name === 'part') {
+      // A report gives a part its own page. Text that runs on keeps the same type with room around it.
+      column.space((rules.chaptered ? 12 : 4) * ex);
+      const align = rules.chaptered ? 'center' : 'left';
+      const mark = entry && title('Part ' + entry.number, rules.chaptered ? 'huge' : 'Large', rules.chaptered);
+      if (mark && rules.chaptered) column.skip(20 * texPoint);
+      print(rules.chaptered ? 'Huge' : 'huge', align);
+      attach(mark || undefined);
+      column.skip((rules.chaptered ? 12 : 3) * ex);
+      // Only an article takes the indent off the text below a part.
+      afterHeading = !rules.chaptered;
+      return;
+    } else {
+      const { size, above, below } = sections[name in sections ? (name as keyof typeof sections) : 'section'];
+      settle(state);
+      column.penalty(-300);
+      if (!afterHeading) column.space(above * ex - rules.headingTrim, [ex, 0.2 * ex]);
+      if (below === undefined) {
+        runIn = { node, position, indent: name === 'subparagraph' ? layout.paragraphIndent : 0, ...(entry && { number: entry.number }) };
+        return;
+      }
+      print(size, undefined, entry?.number);
+      column.penalty(never);
+      column.skip(below * ex - rules.headingTrim, [0.2 * ex, 0]);
+    }
+    afterHeading = true;
+  }
+
+  /** \list or \trivlist around some blocks. */
+  function list(state: State, given: ListSpacing, joined: boolean, items: (item: () => void) => void, trivial = false) {
+    // A run-in heading starts a paragraph, so the list below it continues one.
+    const above = given.top + (joined || runIn ? 0 : given.partial);
+    settle(state);
+    const outer = state.paragraphGap;
+    const inner = trivial ? outer : given.paragraph;
+    const innerFlex = trivial ? state.paragraphFlex : given.flex.paragraph;
+    // A list that opens an item shares the item's first line.
+    const inline = !!label;
+    let first = true;
+    items(() => {
+      if (!inline || !first) column.penalty(-51);
+      if (!first) column.space(given.item, given.flex.item);
+      else if (!inline) {
+        if (afterHeading) column.space(outer - inner, [state.paragraphFlex[0] - innerFlex[0], state.paragraphFlex[1] - innerFlex[1]]);
+        else {
+          column.space(above + outer, [given.flex.top[0] + state.paragraphFlex[0], given.flex.top[1] + state.paragraphFlex[1]]);
+          column.space(-inner, [-innerFlex[0], -innerFlex[1]]);
+        }
+      }
+      first = false;
+    });
+    if (label) {
+      // An item with no words still prints its marker.
+      const { text, look, right } = label;
+      const extent = look.font.measure(text);
+      label = undefined;
+      column.skip(inner);
+      const baseline = column.line(extent.height, extent.depth, leadingOf(state));
+      const block = sheet.blocks.at(-1);
+      if (block) sheet.blocks[sheet.blocks.length - 1] = { ...block, marks: [...block.marks, { text, look, x: right - extent.width, baseline }] };
+    }
+    if (inline) return;
+    if (column.last > 0) column.widen(inner - outer);
+    column.penalty(-51);
+    column.space(above, given.flex.top);
+  }
+
+  function bulleted(node: Node, position: number, state: State, joined: boolean) {
+    const ordered = node.type.name === 'ordered_list';
+    const source = node.attrs.open === null ? undefined : String(node.attrs.open);
+    const spacing = rules.list(state.lists, source ?? (ordered ? '\\begin{enumerate}' : '\\begin{itemize}'), state.paragraphGap, em(state), state.small);
+    const inside: State = {
+      ...state, left: state.left + spacing.margin, align: undefined, paragraphGap: spacing.paragraph, paragraphFlex: spacing.flex.paragraph, indent: 0,
+      lists: state.lists + 1, [ordered ? 'numbers' : 'bullets']: state[ordered ? 'numbers' : 'bullets'] + 1,
+    };
+    const options = ordered && source ? latexListOptions(source, context.prefix)?.label : undefined;
+    const depth = ordered ? state.numbers : state.bullets;
+    const look: Look = { font: fonts({ ...face(state), bold: !ordered && depth === 1 }), rise: 0 };
+    const right = inside.left - rules.quad / 2;
+    list(state, spacing, joined, (item) => {
+      node.forEach((child, offset, index) => {
+        item();
+        const custom = latexItemLabel(String(child.attrs.open ?? ''));
+        const value = Number(node.attrs.order ?? 1) + index;
+        const text = custom ?? (!ordered
+          ? (bullets[depth] ?? '•')
+          : options
+            ? options.before + counterText(value, options.counter) + options.after
+            : depth === 1 ? '(' + counterText(value, 'alph') + ')' : counterText(value, (['arabic', 'alph', 'roman', 'Alph'] as const)[depth] ?? 'arabic') + '.');
+        label = { text, look, right };
+        visit(child, position + offset + 2, inside);
+      });
+    });
+  }
+
+  function quotation(node: Node, position: number, state: State, joined: boolean, source: string) {
+    const abstract = isEditableLatexAbstract(node);
+    let inside = state;
+    if (abstract) {
+      if (!rules.titlePage && !rules.narrow) {
+        const { size, leading } = rules.size('small');
+        inside = { ...state, size, leading, small: true };
+      }
+      abstractTitle(node, position, inside);
+      if (rules.titlePage || rules.narrow) return visit(node, position + 1, state);
+    }
+    const spacing = rules.list(state.lists, undefined, state.paragraphGap, em(state), inside.small);
+    const style = latexQuotationStyle(abstract ? '\\begin{quotation}' : source, rules.quad);
+    if (style?.name === 'quotation') {
+      spacing.paragraph = 0;
+      spacing.flex.paragraph = [texPoint, 0];
+    }
+    inside = {
+      ...inside, left: state.left + spacing.margin + (style?.hanging ?? 0), right: state.right + spacing.margin, align: undefined,
+      paragraphGap: spacing.paragraph, paragraphFlex: spacing.flex.paragraph, indent: style?.name === 'verse' ? -style.hanging : (style?.indent ?? 0), lists: state.lists + 1,
+    };
+    list(state, spacing, joined, (item) => {
+      item();
+      visit(node, position + 1, inside);
+    });
+  }
+
+  function abstractTitle(node: Node, position: number, state: State) {
+    const look: Look = { font: fonts({ ...face(state), bold: true }), rise: 0 };
+    const width = measure - state.left - state.right;
+    const spacing = rules.list(state.lists, undefined, state.paragraphGap, em(state));
+    const mark = (): Mark => {
+      const extent = look.font.measure('Abstract');
+      const baseline = column.line(extent.height, extent.depth, leadingOf(state));
+      return { text: 'Abstract', look, baseline, x: state.left + (width - extent.width) / 2 };
+    };
+    let printed: Mark | undefined;
+    list(state, spacing, false, (item) => {
+      item();
+      column.skip(state.paragraphGap, state.paragraphFlex);
+      printed = mark();
+      if (!rules.titlePage) {
+        column.skip(-look.font.quad / 2);
+        column.settle();
+      }
+    }, true);
+    sheet.blocks.push({ node, position, start: position + 1, lines: [], baselines: [], marks: [printed!], top: printed!.baseline - look.font.size, bottom: printed!.baseline, x: state.left, width, opening: column.open() });
+  }
+
+  /** A letter starts a sheet, and so does what follows it. */
+  function letter(node: Node, position: number, state: State) {
+    turn(state);
+    const type = face(state);
+    const preamble = latexLetterPreamble(context.prefix);
+    const above = new Map(preamble);
+    document.nodesBetween(0, position, (block, at) => {
+      if (at < position) readLatexLetterSetting(block, above);
+      return block.type.name === 'latex_include';
+    });
+    setLetter(node, position, { preamble, above }, {
+      column: () => column,
+      lines: (part, start, width) => lines(part, start, { left: 0, width, indent: 0, align: 'left' }, type, undefined,
+        start > position ? undefined : (inner) => inNote(inner, position)),
+      printed(source) {
+        let set = cache.printed.get(source);
+        if (!set) {
+          const { schema } = node.type;
+          set = readLatexInlineField(document, source) ?? schema.nodes.paragraph!.create(null, schema.text(source));
+          cache.printed.set(source, set);
+        }
+        return set;
+      },
+      add(block) {
+        sheet.blocks.push({
+          ...block, x: Math.min(...block.lines.map(({ x }) => x)), width: Math.max(...block.lines.map(({ width }) => width)), opening: column.open(),
+        });
+      },
+      visit: (take) => visit(node, position + 1, state, take),
+      notes: footnotes,
+      writing: (part, at) => context.writing !== undefined && context.writing >= at && context.writing <= at + part.nodeSize,
+      look: { font: fonts(type), rise: 0 },
+      measure,
+      leading: leadingOf(state),
+      paragraphGap: state.paragraphGap,
+    });
+    closed = true;
+  }
+
+  function container(node: Node, position: number, state: State, joined: boolean) {
+    if (isLatexLetter(node)) return letter(node, position, state);
+    const name = latexEnvironmentName(String(node.attrs.open ?? '').trim());
+    const region = regions.get(position);
+    if (region) {
+      const kind = latexSpacingRegion(String(node.attrs.open))?.name;
+      const inner = region.stretch * state.leading;
+      const outer = leadingOf(state);
+      if (kind === 'singlespace') column.skip(outer);
+      if (kind?.startsWith('single')) column.skip(-inner);
+      visit(node, position + 1, state);
+      if (kind === 'singlespace*') column.skip(-inner / 2);
+      else if (kind !== 'singlespace') {
+        // setspace puts the old skip back as a gap of its own, which \addvspace then sees.
+        column.skip(inner);
+        column.skip(-outer);
+      }
+      return;
+    }
+    if (name === 'center' || name === 'flushleft' || name === 'flushright') {
+      const align = name === 'center' ? 'center' : name === 'flushleft' ? 'left' : 'right';
+      const spacing = rules.list(Math.max(0, state.lists - 1), undefined, state.paragraphGap, em(state));
+      list(state, spacing, joined, (item) => {
+        item();
+        visit(node, position + 1, { ...state, align, indent: 0 });
+      }, true);
+      return;
+    }
+    if (latexComposedPageNode(node)) {
+      const { paragraphGap } = latexComposedSpacing(String(node.attrs.open));
+      const gap = paragraphGap === undefined ? undefined : latexLength(paragraphGap);
+      turn(state);
+      visit(node, position + 1, gap === undefined ? state : { ...state, paragraphGap: gap, paragraphFlex: rigid });
+      closed = true;
+      return;
+    }
+    const open = String(node.attrs.open ?? '');
+    if (open.startsWith('{')) {
+      visit(node, position + 1, declared(state, open, /\\par(?![A-Za-z@])/.test(String(node.attrs.close))));
+      return;
+    }
+    visit(node, position + 1, state);
+  }
+
+  /** A block the host draws. Floats, equations and front matter differ in the room around them. */
+  function object(node: Node, position: number, state: State, joined: boolean) {
+    const source = String(node.attrs.source ?? '');
+    const width = measure - state.left - state.right;
+    const found = context.block(node, position, width);
+    if (!found) return;
+    const equation = 'maths' in found
+      ? setDisplay(found.maths, { size: state.size, width, leading: leadingOf(state), indent: layout.mathIndent })
+      : undefined;
+    const extent = equation?.extent ?? (found as Extent);
+    let top: number;
+    let float: SetBlock['float'];
+    let short: boolean | undefined;
+    const floats = /^\\begin\s*\{(?:figure|table|algorithm)\*?\}/.test(resolveLatexConditionals(source, context.prefix).trimStart());
+    // A float leaves a run-in heading waiting for its paragraph.
+    if (!floats) settle(state);
+    if (floats) {
+      const gap = (rules.points === 12 ? 14 : 12) * texPoint;
+      const height = extent.height + extent.depth;
+      const give = (rules.points === 12 ? 4 : 2) * texPoint;
+      const [stretch, shrink] = state.paragraphFlex;
+      top = column.float(height, gap, state.paragraphGap, [give, give], state.paragraphFlex);
+      float = { gap, room: height + 2 * gap - state.paragraphGap, flex: [2 * give - stretch, 2 * give - shrink] };
+    } else if (node.type.name === 'latex_display_math') {
+      const above = sheet.blocks.at(-1)?.lines.at(-1);
+      const last = above?.cells.at(-1);
+      // Text never leaves the equation it leads into.
+      if (above) column.penalty(never);
+      let end = joined && last ? last.x + last.width - state.left : undefined;
+      if (!joined) {
+        column.skip(state.paragraphGap, state.paragraphFlex);
+        if (!afterHeading) {
+          // Starting a paragraph with an equation leaves the paragraph's own empty line above it.
+          column.line(0, 0, leadingOf(state));
+          end = state.indent;
+        }
+      }
+      const rows = /^\\begin\s*\{(?:align|gather|multline)/.test(String(node.attrs.open));
+      short = equation
+        ? !rows && (end === undefined || (layout.mathIndent === undefined && equation.left > end + 2 * em(state)))
+        : (found as Extent).short;
+      const big = rules.points > 10;
+      const gap = rules.points * texPoint;
+      const flex: Flex = [(big ? 3 : 2) * texPoint, (rules.points > 11 ? 7 : big ? 6 : 5) * texPoint];
+      if (short) column.skip(0, [3 * texPoint, 0]);
+      else column.skip(gap, flex);
+      if (rows) {
+        // The first and last rows hold a strut, which the lines around them are spaced from.
+        const [strut, below] = [0.7 * state.leading, 0.3 * state.leading];
+        const rest = Math.max(0, extent.height + extent.depth - strut - below);
+        top = column.line(strut, 0, leadingOf(state)) - strut;
+        column.line(rest, below, rest);
+      } else top = column.line(extent.height, extent.depth, leadingOf(state)) - extent.height;
+      if (short) column.skip((big ? 6.5 : 6) * texPoint, [(big ? 3.5 : 3) * texPoint, 3 * texPoint]);
+      else column.skip(gap, flex);
+      afterHeading = false;
+    } else {
+      column.space(leadingOf(state) / 2);
+      top = column.line(extent.height, extent.depth, 0) - extent.height;
+      column.skip(leadingOf(state) / 2);
+      afterHeading = false;
+    }
+    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: short ? { ...extent, short } : extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) });
+  }
+
+  /** A gap that fills the page. TeX drops one with nothing above it. */
+  function fill(amount: LatexFill) {
+    if (!column.empty) fills.push({ fill: amount, above: sheet.blocks.length });
+  }
+
+  /** Set the blocks inside a node, other than those the caller takes. */
+  function visit(parent: Node, from: number, given: State, take?: (node: Node, position: number) => boolean) {
+    let outer = given;
+    let previous: Node | undefined;
+    parent.forEach((node, offset) => {
+      const position = from + offset;
+      if (take?.(node, position)) {
+        previous = undefined;
+        return;
+      }
+      const state = { ...outer, stretch: spacing.get(position) ?? initial };
+      // Text straight above without a blank line keeps the paragraph going.
+      const equation = previous?.type.name === 'latex_display_math';
+      const follows = equation || (previous?.type.name === 'paragraph' && prints(previous, context.prefix));
+      const joined = follows && !latexParagraphBoundary(node.attrs.before as string | null);
+      previous = node;
+      if (closed && !(node.type.name === 'latex_raw' && latexBreakCommand(String(node.attrs.source)))) {
+        closed = false;
+        turn(state);
+      }
+      if (isLatexHeading(node)) return heading(node, position, state);
+      switch (node.type.name) {
+        case 'paragraph':
+          return paragraph(node, position, state, joined && equation, parent.childCount === 1 || opensLetter(parent, node));
+        case 'bullet_list':
+        case 'ordered_list':
+          return bulleted(node, position, state, joined);
+        case 'blockquote':
+          return quotation(node, position, state, joined, String(node.attrs.open ?? '\\begin{quote}'));
+        case 'latex_container':
+        case 'latex_landscape':
+          return container(node, position, state, joined);
+        case 'latex_include':
+          return visit(node, position + 1, state);
+        case 'latex_raw': {
+          const source = String(node.attrs.source).trim();
+          if (rules.letter && readLatexLetterSetting(node)) return;
+          const boundary = latexBreakCommand(source);
+          if (boundary) {
+            closed = false;
+            // A break with nothing above it has nothing to end.
+            return turn(state);
+          }
+          const gap = latexVerticalSpace(source);
+          if (gap && gap.end === source.length) {
+            settle(state);
+            if (gap.starred) column.anchor();
+            if (gap.fill) fill(gap.fill);
+            column.skip(gap.height * (gap.unit === 'em' ? rules.quad : gap.unit === 'ex' ? fonts(face(state)).xHeight : 1));
+            return column.settle();
+          }
+          const declaration = latexBlockDeclaration(source);
+          if (declaration?.end === source.length) {
+            if (declaration.command === 'vfill') {
+              settle(state);
+              fill({ order: 2, weight: 1 });
+              return column.settle();
+            }
+            // It holds to the end of the group it stands in.
+            outer = { ...outer, align: alignments[declaration.command], indent: 0 };
+            return;
+          }
+        }
+      }
+      if (node.isAtom) object(node, position, state, joined);
+      else visit(node, position + 1, state);
+    });
+  }
+
+  const state: State = {
+    left: 0, right: 0, ...normal, stretch: initial, paragraphGap: layout.paragraphSpacing, paragraphFlex: [layout.paragraphStretch ?? 0, layout.paragraphShrink], indent: layout.paragraphIndent,
+    bullets: 0, numbers: 0, lists: 0, small: false, family: 'roman', bold: false, italic: false,
+  };
+  visit(document, 0, state);
+  settle(state);
+  finish();
+  return sheets;
+}

@@ -51,7 +51,8 @@ export function latexFloatQueue(body: number, point: number) {
     return true;
   }
 
-  function place(sheet: number, used: number) {
+  /** `inText` counts the floats already left among the text of this sheet. */
+  function place(sheet: number, used: number, inText = 0) {
     if (!waiting.length) return;
     const count = counts.get(sheet) ?? { top: 0, bottom: 0 };
     while (waiting.length) {
@@ -62,7 +63,7 @@ export function latexFloatQueue(body: number, point: number) {
       const bottom = bottoms.get(sheet) ?? 0;
       // Standard LaTeX topnumber, bottomnumber, totalnumber and textfraction.
       const strict = placement && !placement.relaxed;
-      if (strict && count.top + count.bottom >= 3) break;
+      if (strict && count.top + count.bottom + inText >= 3) break;
       const available = body - Math.max(used, strict ? body * 0.2 : 0) - top - bottom;
       const fits = (span: number) => size + (span ? between : textGap) < available;
       if ((!placement || placement.top) && fits(top) &&

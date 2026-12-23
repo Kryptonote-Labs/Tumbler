@@ -4,7 +4,7 @@ import { isLatexBibliographyBlock } from './latex-bibliography';
 import { latexBaseClass } from './latex-class';
 import { updateLatexBoundary, updateLatexNodeSource } from './latex-boundary-step';
 import { isEditableLatexAbstract, latexAbstractAt } from './latex-front-matter';
-import { latexComposedContents, latexComposedPageAt, latexComposedTextSource } from './latex-page-composition';
+import { latexComposedOpening, latexComposedPageNode, latexComposedTextSource } from './latex-page-composition';
 import { latexFlow, readLatexClass, type LatexBlockFlow } from './latex-flow';
 import { latexNumbering } from './latex-numbering';
 import { latexEffectivePrefix } from './latex-project';
@@ -45,13 +45,12 @@ function pageContents(node: Node | null) {
     const open = latexAbstractAt(source)!;
     const start = whitespaceEnd(source, open.end);
     const entry = readLatexContentsEntry(source, start);
-    return { source, at: open.end, entry: entry?.list === 'toc' ? { ...entry, start } : undefined, attribute: 'open' as const };
+    return { source, at: open.end, entry: entry?.list === 'toc' ? { ...entry, start } : undefined };
   }
-  if (node.type.name !== 'latex_raw') return;
-  const source = String(node.attrs.source);
-  const page = latexComposedPageAt(source);
-  if (page?.end === source.length)
-    return { source, at: page.from, entry: latexComposedContents(source), attribute: 'source' as const };
+  if (!latexComposedPageNode(node)) return;
+  const source = String(node.attrs.open);
+  const { at, entry } = latexComposedOpening(source);
+  return { source, at, entry };
 }
 
 /** Read the source title of an explicit contents entry on a composed page or abstract. */
@@ -63,7 +62,7 @@ export function readLatexPageContents(document: Node, position: number) {
 export function setLatexPageContents(tr: Transform, position: number, title: string | null) {
   const page = pageContents(tr.doc.nodeAt(position));
   if (!page) return;
-  const { source, at, entry, attribute } = page;
+  const { source, at, entry } = page;
   const name = latexBaseClass(readLatexClass(latexEffectivePrefix(tr.doc)).name);
   const chaptered = name === 'book' || name === 'report';
   const text = title?.trim().replace(/\s*\r?\n\s*/g, ' ');
@@ -73,8 +72,7 @@ export function setLatexPageContents(tr: Transform, position: number, title: str
     ? command ? source.slice(0, entry.start) + command + source.slice(entry.end) : source.slice(0, at) + source.slice(entry.end)
     : command ? source.slice(0, at) + newline + command + source.slice(at) : source;
   if (next === source) return;
-  if (attribute === 'open') tr.setNodeAttribute(position, attribute, next);
-  else updateLatexNodeSource(tr, position, next);
+  tr.setNodeAttribute(position, 'open', next);
 }
 
 function headingEntry(document: Node, position: number, heading: Node) {
@@ -278,7 +276,7 @@ export function latexContentsEntries(document: Node): LatexContentsEntry[] {
     const page = pageContents(node);
     if (page?.entry) {
       let at = position;
-      if (page.attribute === 'open') {
+      if (isEditableLatexAbstract(node)) {
         flow ??= latexFlow(document);
         node.descendants((child, offset) => {
           const candidate = position + offset + 1;

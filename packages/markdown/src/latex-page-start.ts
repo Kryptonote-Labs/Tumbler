@@ -17,7 +17,10 @@ export function latexPageOpening(prefix: string) {
   const geometry = readGeometry(prefix);
   const { twoSided } = geometrySides(base, options, geometry.loaded ? geometry.options : []);
   const openRight = !options.includes('openany') && (book || options.includes('openright'));
-  return { base, options, chaptered, twoSided, openRight, chapterOnRight: chaptered && twoSided && openRight };
+  // Reports, books and any class asked for a title page put the title and abstract on pages of their own.
+  const titleOption = options.findLast((option) => option === 'titlepage' || option === 'notitlepage');
+  const titlePage = (chaptered || base === 'article') && (titleOption ? titleOption === 'titlepage' : chaptered);
+  return { base, options, chaptered, titlePage, twoSided, openRight, chapterOnRight: chaptered && twoSided && openRight };
 }
 
 function redefinesDoublePage(prefix: string, after = -1) {
