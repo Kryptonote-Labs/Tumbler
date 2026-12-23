@@ -17,7 +17,7 @@ test.each([
   [String.raw`\qty{20}{\percent}`, "20'%"], [String.raw`\qty{45}{\degree}`, '45°'], [String.raw`\qty{25}{\degreeCelsius}`, "25'°C"], [String.raw`\ang{12;30;}`, '12°30′'],
   [String.raw`\qty{2}{\micro\molar}`, "2'µM"], [String.raw`\unit{\ohm\cm}`, "Ω'cm"], [String.raw`\numrange{1}{5}`, '1 to 5'],
   [String.raw`\qtyrange{1}{5}{\kWh}`, "1'kWh to 5'kWh"], [String.raw`\numlist{1;2;3}`, '1, 2 and 3'], [String.raw`\speed{3}`, "3'm's^{−1}"],
-  [String.raw`\ce{H2SO4}`, 'H_{2}SO_{4}'], [String.raw`\ce{SO4^2-}`, 'SO_{4}^{2−}'], [String.raw`\ce{Na+}`, 'Na^{+}'], [String.raw`\ce{[Fe(CN)6]^{4-}}`, '[Fe(CN)_{6}]^{4−}'],
+  [String.raw`\ce{H2SO4}`, 'H_{2}SO_{4}'], [String.raw`\ce{SO4^2-}`, 'SO_{4}^{2−}'], [String.raw`\ce{Na+}`, 'Na^{+}'], [String.raw`\ce{Fe^{III}}`, 'Fe^{III}'], [String.raw`\ce{[Fe(CN)6]^{4-}}`, '[Fe(CN)_{6}]^{4−}'],
   [String.raw`\ce{2H2 + O2 -> 2H2O}`, "2'H_{2} + O_{2} → 2'H_{2}O"], [String.raw`\ce{CuSO4.5H2O (s)}`, "CuSO_{4} ⋅ 5'H_{2}O (s)"], [String.raw`\ce{^{14}C}`, '^{14}C'],
 ])('%s prints as its package sets it', (source, expected) => expect(shown(read(source))).toBe(expected));
 
@@ -37,4 +37,5 @@ test('a formula gets its quantities in plain maths, inside commands of the write
   expect(latexPlainMaths(String.raw`\frac{\speed{2}}{2}`, macros)).toBe(String.raw`\frac{{{2\,\mathrm{m}\,\mathrm{s}^{-1}}}}{2}`);
   expect(latexPlainMaths(String.raw`\ce{H2O} + \nosuch{1}`, macros)).toBe(String.raw`{\mathrm{H}_{2}\mathrm{O}} + \nosuch{1}`);
   expect(latexPlainMaths(String.raw`\ce{H2O}`, macros, { chemistry: false })).toBe(String.raw`\ce{H2O}`);
+  expect(latexPlainMaths(String.raw`\ce{A ->[heat][Pt] B}`, macros)).toBe(String.raw`{\mathrm{A}\xrightarrow[\mathrm{Pt}]{\text{heat}}\mathrm{B}}`);
 });

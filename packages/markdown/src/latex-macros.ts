@@ -2,7 +2,7 @@ import { readLatexColours, resolveLatexColour } from './latex-colour';
 import { latexDeclarations } from './latex-presentation';
 import { latexLength } from './latex-lengths';
 import { latexAccent, latexSymbols, latexTextWrappers } from './latex-symbols';
-import { latexChemistry } from './latex-chemistry';
+import { latexChemistry, latexChemistryMaths } from './latex-chemistry';
 import { latexLogos } from './latex-logos';
 import { usesLatexPackage } from './latex-preamble';
 import { latexUnitCommands, type LatexPrintCommand } from './latex-units';
@@ -429,8 +429,8 @@ export function latexPlainMaths(source: string, macros: Macros, { chemistry = tr
     if (!given) continue;
     let plain: string | undefined;
     if (macro.print) {
-      const content = macro.print(given.args);
-      plain = content && formulaOf(content);
+      const content = name === 'ce' ? undefined : macro.print(given.args);
+      plain = name === 'ce' ? latexChemistryMaths(given.args[0] ?? '', formulaOf) : content && formulaOf(content);
     } else {
       // A command of the writer's is opened only when it holds something to print.
       const inner = expanded(macro, given.args, 8000);
