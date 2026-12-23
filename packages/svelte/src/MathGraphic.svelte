@@ -8,6 +8,7 @@
     type MathPosition,
     type MathSelection,
   } from '@tumblerjs/core/math';
+  import { mathFamily, type MathFaces } from './math-measure.ts';
 
   // Draws a Tumbler equation layout in its own units, scaled to `width` × `height` CSS pixels.
   // With `selection`, it also draws the caret or selection; `focused` makes the caret blink.
@@ -17,6 +18,7 @@
     width,
     height,
     fontFamily,
+    faces,
     color = 'currentColor',
     selection,
     focused = false,
@@ -27,6 +29,8 @@
     width: number;
     height: number;
     fontFamily: string;
+    /** The families of a layout that uses more than one, as given to `browserMathMeasure`. */
+    faces?: MathFaces | undefined;
     color?: string;
     selection?: MathSelection;
     focused?: boolean;
@@ -39,6 +43,8 @@
   const caret = $derived(
     selection && isMathCollapsed(selection) ? mathCaretRect(layout, selection.focus) : undefined,
   );
+  /** One and a half CSS pixels, however tall the equation is. */
+  const caretWidth = $derived((1.5 * span) / Math.max(height, 0.01));
   const highlighted = $derived(selection ? mathSelectionRects(layout, selection) : []);
   let svg = $state<SVGSVGElement>();
 
@@ -101,6 +107,7 @@
           ? `translate(${item.x} ${item.y}) scale(1 ${item.scaleY})`
           : undefined}
         font-size={item.size}
+        font-family={mathFamily(faces, item)}
         font-style={item.italic ? 'italic' : undefined}
         font-weight={item.bold ? 700 : undefined}>{item.text}</text
       >
@@ -131,9 +138,9 @@
   {#if caret && focused}
     <rect
       class="caret"
-      x={caret.x - span * 0.012}
+      x={caret.x - caretWidth / 2}
       y={caret.top}
-      width={Math.max(span * 0.025, 0.5)}
+      width={caretWidth}
       height={caret.bottom - caret.top}
     />
   {/if}
