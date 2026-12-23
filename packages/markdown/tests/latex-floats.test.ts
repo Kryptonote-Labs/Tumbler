@@ -120,6 +120,7 @@ describe('tables', () => {
 
   test('inserting after the header places the new row below the header rule', () => {
     const inserted = insertLatexTableRow(source, 0, true);
+    expect(insertLatexTableRow(source, 1, false)).toBe(inserted);
     const [head, newRow, formerFirstRow] = readLatexTabular(inserted)!.rows;
     expect(head?.rules.trim()).toBe('\\toprule');
     expect(newRow?.rules.trim()).toBe('\\midrule');
