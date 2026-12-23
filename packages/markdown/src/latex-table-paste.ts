@@ -1,6 +1,6 @@
 import { Fragment, Slice, type Node } from 'prosemirror-model';
 import type { EditorState, Transaction } from 'prosemirror-state';
-import { growLatexTable } from './latex-tables';
+import { growLatexTable, latexTableSource } from './latex-tables';
 import { changeLatexTable, latexCellAt, latexTableCells } from './latex-table-commands';
 import { isLatexCell, latexCellSpan, latexTextTable, settableCell } from './latex-table-text';
 
@@ -30,6 +30,30 @@ function copiedCells({ content, openStart }: Slice): Cells | undefined {
   return table?.children.map((row) => row.children.flatMap((cell) =>
     [oneLine(isLatexCell(cell) ? Fragment.from(cell.type.schema.nodes.paragraph!.create(null, cell.content)) : cell.content),
       ...Array<Fragment>((isLatexCell(cell) ? latexCellSpan(cell).columns : Number(cell.attrs.colspan) || 1) - 1).fill(Fragment.empty)]));
+}
+
+/** Turn tables from other apps into LaTeX tables. One around other tables only arranges a page, so it falls away. */
+export function pasteLatexTables(slice: Slice, parse: (text: string) => Fragment): Slice {
+  const { content } = slice;
+  const converted = content.content.map((node) => {
+    if (node.type.name !== 'table') return node;
+    let nested = false;
+    node.descendants((child) => void (nested ||= child.type.name === 'table'));
+    const cells = nested ? undefined : copiedCells(new Slice(Fragment.from(node), 0, 0));
+    const width = Math.max(0, ...(cells ?? []).map((row) => row.length));
+    if (!cells || cells.length * width < 2) return node;
+    const float = parse(latexTableSource(cells.length, width)).firstChild!;
+    const table = latexTextTable(float)?.table;
+    if (!table) return node;
+    const filled = table.copy(Fragment.fromArray(table.children.map((row, index) =>
+      row.copy(Fragment.fromArray(row.children.map((cell, column) => cell.copy(cells[index]?.[column] ?? Fragment.empty)))))));
+    // Without spacing of its own, the table is set apart like any new block.
+    return float.type.create({ ...float.attrs, before: null }, float.children.map((child) => (child === table ? filled : child)));
+  });
+  if (converted.every((node, index) => node === content.child(index))) return slice;
+  return new Slice(Fragment.fromArray(converted),
+    converted[0] === content.firstChild ? slice.openStart : 0,
+    converted.at(-1) === content.lastChild ? slice.openEnd : 0);
 }
 
 /** Text copied from a spreadsheet has a tab between its cells. */

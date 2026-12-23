@@ -183,3 +183,16 @@ test('joining split paragraphs preserves source newlines in the second half', as
     }
   });
 });
+
+test('a table from another app becomes a LaTeX table, with its words and formatting', async () => {
+  await withLatexEditor('Before.', (view) => {
+    view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+    view.pasteHTML('<p>Then:</p><table><tr><td><p>Name</p></td><td>Cost &amp; <b>tax</b></td></tr><tr><td colspan="2">50%</td></tr></table>');
+    view.state.doc.check();
+    const source = serializeLatex(view.state.doc);
+    expect(source).toStartWith('Before.Then:\n\n\\begin{table}');
+    expect(source).toMatch(/\\begin\{tabular\}\{ll\}/);
+    expect(source).toMatch(/Name\s*&\s*Cost \\& \\textbf\{tax\}\s*\\\\/);
+    expect(source).toMatch(/50\\%\s*&\s*\\\\/);
+  });
+});

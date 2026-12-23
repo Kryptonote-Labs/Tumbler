@@ -10,7 +10,7 @@ import {
 } from 'prosemirror-model';
 import type { EditorProps, EditorView } from 'prosemirror-view';
 import { pasteLatexQuotes, quotedLatexSlice } from './latex-paste-quotes';
-import { pasteInLatexTable } from './latex-table-paste';
+import { pasteInLatexTable, pasteLatexTables } from './latex-table-paste';
 import { latexLetterPart } from './latex-letter';
 import { latexAtomPasteRules, latexStructureNodes } from './latex-spec';
 import { isLatexProjectPath, readLatexInclude, resolveLatexProjectPath, type LatexProject } from './latex-project';
@@ -199,7 +199,7 @@ export function latexClipboard(schema: Schema, parseText: (text: string) => Frag
       view.dispatch(cells.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
       return true;
     },
-    transformPasted: pasteLatexIncludes,
+    transformPasted: (slice, view) => pasteLatexTables(pasteLatexIncludes(slice, view), parseText),
     clipboardSerializer: new DOMSerializer(nodes, marks),
     clipboardParser: new DOMParser(schema, [
       ...latexAtomPasteRules,
