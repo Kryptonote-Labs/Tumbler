@@ -13,8 +13,9 @@ import { isLatexFloat } from '../latex-float';
 import { latexNodeSource } from '../latex';
 import { isLatexTitle } from '../latex-title';
 import { classRules } from './class-rules';
-import type { Mark, SetBlock, Sheet } from './document';
+import { lowered, type Mark, type SetBlock, type Sheet } from './document';
 import type { Fonts } from './fonts';
+import { sliceLongTable } from './long-table';
 import { partRows, rowsOf, wholeRows, type PlacedSheet, type Row } from './geometry';
 import type { Look } from './inline';
 import { never, rigid, type Flex } from './vertical';
@@ -52,6 +53,8 @@ type Item = {
   /** Stretch and shrink that stays even at the top of a page. */
   within: Flex;
   notes: SetBlock[];
+  /** The heading of a long table, which prints again where a page starts with this. */
+  heading?: SetBlock;
   boundary?: LatexBreak | undefined;
   /** A break the writer asked for comes before any change to the page numbers. */
   explicit?: boolean;
@@ -77,7 +80,7 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
     let hints = 0;
     for (const set of sheet.blocks) {
       const { parts, hint = 0, ...bare } = set;
-      const table = parts?.filter(({ bars }) => bars);
+      const table = hint ? parts?.filter(({ bars }) => bars).map((part) => lowered(part, set.top - part.top)) : undefined;
       const block: SetBlock = hint ? { ...bare, bottom: set.bottom - hint, ...(table?.length && { parts: table }) } : set;
       const raised = hints;
       hints += hint;
@@ -99,7 +102,16 @@ function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: 
           if (boundary) after = { boundary, end: Math.max(end, after?.end ?? 0) };
         }
       }
-      for (const [index, row] of wholeRows([block], -raised).entries()) {
+      const slices = sliceLongTable(block);
+      for (const { block, heading } of slices.length > 1 ? slices : []) {
+        const [row] = wholeRows([block], -raised);
+        items.push({
+          row: row!, reach: row!.bottom, notes: notes.splice(0, notes.findIndex(({ position }) => position >= block.start) >>> 0),
+          ...(heading && { heading }),
+          ...(block.opening ? { ...block.opening, origin: block.opening.origin - raised, boundary: pending, explicit } : { origin: row!.top, stretch: 0, shrink: 0, within: rigid, penalty: 0 }),
+        });
+      }
+      for (const [index, row] of slices.length > 1 ? [] : wholeRows([block], -raised).entries()) {
         const { line } = row;
         const last = index === block.lines.length - 1;
         const above = block.lines[index - 1]?.cells.at(-1);
@@ -254,7 +266,14 @@ export function printPages(
         inText.count++;
         inText.room += float.room;
       }
-      if (!started) shift = -origin;
+      if (!started) {
+        shift = -origin;
+        if (item.heading) {
+          const { top, bottom } = item.heading;
+          shift += bottom - top;
+          kept.push({ index, row: moved(wholeRows([item.heading], 0)[0]!, -top) });
+        }
+      }
       else {
         stretch += item.stretch;
         shrink += item.shrink;

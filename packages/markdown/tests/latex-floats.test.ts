@@ -77,8 +77,25 @@ describe('tables', () => {
     expect(insertLatexTableColumn(merged, 0, true)).toBe('\\begin{tabular}{lll}\\multicolumn{3}{c}{Head}\\\\ a & & b\\end{tabular}');
     expect(insertLatexTableColumn(merged, 1, true)).toContain('Head} & \\\\ a & b & ');
     expect(deleteLatexTableColumn(merged, 0)).toBe('\\begin{tabular}{l}\\multicolumn{1}{c}{Head}\\\\  b\\end{tabular}');
-    const reaching = '\\begin{tabular}{l}\\multirow{2}{*}{a}\\\\ \\end{tabular}';
-    expect(insertLatexTableRow(reaching, 0, true)).toBe(reaching);
+  });
+
+  test('a cell that spans rows grows and shrinks with them', () => {
+    const merged = '\\begin{tabular}{ll}\n\\multirow{2}{*}{a} & b \\\\\n & c \\\\\nd & e \\\\\n\\end{tabular}';
+    expect(insertLatexTableRow(merged, 0, true)).toContain('{3}{*}{a} & b \\\\\n & \\\\\n & c');
+    expect(insertLatexTableRow(merged, 1, true)).toContain('{2}{*}{a} & b \\\\\n & c \\\\\n & \\\\\nd');
+    expect(deleteLatexTableRow(merged, 0)).toContain('{1}{*}{a} & c');
+    expect(deleteLatexTableRow(merged, 1)).toContain('{1}{*}{a} & b \\\\\nd');
+  });
+
+  test('a long table counts the rows it shows, and keeps what other pages repeat', () => {
+    const long = '\\begin{longtable}{ll}\n\\caption{W} \\\\\n\\hline\nH & I \\\\\n\\endfirsthead\nAgain & I \\\\\n\\endhead\n\\cline{2-2}\n\\endlastfoot\na & b \\\\\nc & d \\\\\n\\end{longtable}';
+    expect(insertLatexTableRow(long, 0, true)).toBe(long.replace('\na &', '\n & \\\\\na &'));
+    expect(insertLatexTableRow(long, 2, true)).toBe(long.replace('\n\\end{long', '\n & \\\\\n\\end{long'));
+    expect(deleteLatexTableRow(long, 0)).toBe(long.replace('\nH & I \\\\', ''));
+    expect(deleteLatexTableRow(long, 1)).toBe(long.replace('\na & b \\\\', ''));
+    const column = insertLatexTableColumn(long, 0, true);
+    expect(column).toContain('Again & & I');
+    expect(column).toContain('\\cline{3-3}');
   });
 
   test('inserting after the header places the new row below the header rule', () => {

@@ -83,7 +83,7 @@ export function paintRows(context: Context, { sheets, marks = [] }: Pick<PlacedD
   }
   function row({ block, line, top, baseline }: Row) {
     if (block.maths) for (const { x, y, marks } of block.maths.parts) maths(marks, left + block.x + x, top + y, block.maths.size, ink);
-    for (const { x, y, width, height } of block.bars ?? []) bar(left + block.x + x, top + y, width, height, ink);
+    for (const { x, y, width, height, colour } of block.bars ?? []) bar(left + block.x + x, top + y, width, height, colour ? shade(colour) : ink);
     if (!line) return;
     for (const cell of line.cells) {
       const { look } = cell;

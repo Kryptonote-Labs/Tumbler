@@ -142,6 +142,14 @@ export function createColumn(topSkip: number) {
       placed(baseline - Math.max(topSkip, height));
       return baseline;
     },
+    /** Place something the baseline skip of the lines around it takes no notice of. */
+    insert(height: number) {
+      const above = depth;
+      depth = undefined;
+      const bottom = this.line(height, 0, 0);
+      depth = above;
+      return bottom - height;
+    },
     /** Place a float where it was written. TeX inserts it without the lines around it noticing. */
     float(height: number, gap: number, paragraphGap: number, give: Flex, paragraphGive: Flex) {
       const top = empty ? y : y + glue + gap;

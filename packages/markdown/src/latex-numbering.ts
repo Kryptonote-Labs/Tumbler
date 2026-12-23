@@ -3,6 +3,8 @@ import { latexHeadings } from './latex-headings';
 import { latexNodeSource } from './latex';
 import { resolveLatexConditionals } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
+import { isLatexCaption } from './latex-float';
+import { latexTextTable } from './latex-table-text';
 import { isLatexHeading } from './latex-spec';
 import { latexEffectivePrefix, resolveLatexIncludes } from './latex-project';
 import { readLatexSubfigures } from './latex-figures';
@@ -356,6 +358,8 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       });
       return false;
     }
+    // A long table takes a number even when no caption prints it.
+    if (type === 'latex_table' && /^\\begin\s*\{longtable\}/.test(String(node.attrs.open))) floatCount.table++;
     if (type === 'latex_raw' || type === 'latex_inline' || type === 'latex_float') {
       const source = resolveLatexIncludes(
         document, position, resolveLatexConditionals(latexNodeSource(node), prefix),
@@ -375,7 +379,9 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         if (/\\footnote(?:mark|text)?\b/.test(source.slice(9))) footnotes.known = false;
         return false;
       }
-      if (/\\footnote(?:mark|text)?\b/.test(source)) footnotes.known = false;
+      // The notes of a table whose cells are text are counted one by one, below.
+      const cells = type === 'latex_float' ? latexTextTable(node) : undefined;
+      if (!cells && /\\footnote(?:mark|text)?\b/.test(source)) footnotes.known = false;
       const literal = literalCounter.exec(source.trim());
       if (literal && !['secnumdepth', 'tocdepth'].includes(literal[2]!)) {
         const [, command, name] = literal;
@@ -439,6 +445,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         environment === 'table' || environment === 'longtable' ? 'table' : undefined;
       if (kind) {
         const body = source.replace(subfloats, '');
+        const long = environment === 'longtable' ? chapterNumber(++floatCount.table) : undefined;
         const captions: { scope: LatexCommandScope | undefined; number: string }[] = [];
         for (const command of numberingCommands(body)) {
           let scope = captions.at(-1)?.scope;
@@ -453,7 +460,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
             continue;
           }
           if (command.name !== 'caption' || body[whitespaceEnd(body, command.end)] === '*') continue;
-          const number = chapterNumber(++floatCount[kind]);
+          const number = long ?? chapterNumber(++floatCount[kind]);
           captions.push({ scope: command.scope, number });
           if (!result.floats.has(position)) {
             result.floats.set(position, { kind, number });
@@ -463,14 +470,14 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
             });
           }
         }
-        return false;
+        return !!cells;
       }
       if (rawCounters.test(source)) {
         opaque = true;
         return false;
       }
       // A label in plain text refers to the most recent numbered heading.
-      if (type === 'latex_inline' && current) labelsIn(source, current.number, current.type);
+      if (type === 'latex_inline' && current && !isLatexCaption(parent)) labelsIn(source, current.number, current.type);
       return false;
     }
     return true;

@@ -6,10 +6,21 @@ import { commandEnd, environmentAt, groupAt, latexCommands, latexDocumentStartCo
 import { latexFontSize } from './latex-size-table';
 export { latexFontSize } from './latex-size-table';
 
+type Typeface = { family?: 'sans' | 'roman' | 'mono' | 'smallCaps'; bold?: boolean; italic?: boolean };
+const upright = { family: 'roman', bold: false, italic: false } as const;
+/** What each declaration changes. The old two-letter ones start from the normal face. */
+const typefaces = new Map<string, Typeface>(Object.entries({
+  sffamily: { family: 'sans' }, rmfamily: { family: 'roman' }, ttfamily: { family: 'mono' }, scshape: { family: 'smallCaps' },
+  bfseries: { bold: true }, mdseries: { bold: false },
+  itshape: { italic: true }, slshape: { italic: true }, em: { italic: true }, upshape: { italic: false },
+  normalfont: upright, rm: upright, bf: { ...upright, bold: true }, it: { ...upright, italic: true }, sl: { ...upright, italic: true },
+  sf: { ...upright, family: 'sans' }, tt: { ...upright, family: 'mono' }, sc: { ...upright, family: 'smallCaps' },
+}));
+
 /** Read scoped declarations without absorbing the text or environment they format. */
 export function latexDeclarations(source: string, start = 0, normalSize = 10 * texPoint) {
   let end = start;
-  let family: 'sans' | 'roman' | 'mono' | undefined;
+  let family: 'sans' | 'roman' | 'mono' | 'smallCaps' | undefined;
   let bold: boolean | undefined;
   let italic: boolean | undefined;
   let size: number | undefined;
@@ -26,12 +37,11 @@ export function latexDeclarations(source: string, start = 0, normalSize = 10 * t
       scale = selected.size / normalSize;
       size = undefined;
       leading = selected.leading;
-    } else if (command === 'sffamily' || command === 'rmfamily' || command === 'ttfamily') {
-      family = command === 'sffamily' ? 'sans' : command === 'ttfamily' ? 'mono' : 'roman';
-    } else if (command === 'bfseries' || command === 'bf' || command === 'mdseries') {
-      bold = command !== 'mdseries';
-    } else if (command === 'itshape' || command === 'slshape' || command === 'upshape') {
-      italic = command !== 'upshape';
+    } else if (typefaces.has(command)) {
+      const face = typefaces.get(command)!;
+      family = face.family ?? family;
+      bold = face.bold ?? bold;
+      italic = face.italic ?? italic;
     } else if (command === 'color' || command === 'fontsize' || command === 'rowcolors') {
       const first = groupAt(source, whitespaceEnd(source, next));
       if (!first) break;
@@ -60,6 +70,12 @@ export function latexDeclarations(source: string, start = 0, normalSize = 10 * t
     end = next;
   }
   return { end, family, bold, italic, size, leading, scale, colour, rows };
+}
+
+/** Whether some source only changes the type of the text after it, such as `\small`. */
+export function isLatexDeclaration(source: string) {
+  const text = source.trim();
+  return text.length > 1 && !text.includes('\\rowcolors') && latexDeclarations(text).end === text.length;
 }
 
 /** Read simple titlesec formatting and leave complex styles to the TeX compiler. */

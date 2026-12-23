@@ -21,6 +21,8 @@ import { holdsLatexLine } from '../latex-held-line';
 import { latexLength } from '../latex-lengths';
 import { isEditableLatexAbstract } from '../latex-front-matter';
 import { latexComposedPageNode, latexComposedSpacing } from '../latex-page-composition';
+import { readLatexColours } from '../latex-colour';
+import { readLatexColumnTypes } from '../latex-column-types';
 import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments';
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
 import { createColumn, never, rigid, type Column, type Flex, type Opening } from './vertical';
@@ -67,6 +69,9 @@ export type SetBlock = {
   parts?: readonly SetBlock[];
   /** The rules of a table, whose cells are its parts. They count from its own top left corner. */
   bars?: readonly Bar[];
+  /** Where the rows of a long table start, and how many of them are its heading. */
+  stops?: readonly number[];
+  heads?: number;
   /** The figure or table that holds this one in the document. */
   owner?: number;
   /** The box of a cell. Its lines can take less. */
@@ -154,7 +159,7 @@ function counterText(value: number, format: 'arabic' | 'alph' | 'Alph' | 'roman'
 }
 
 /** A block moved down its sheet. One that opens the page still does, with the gap above it. */
-function lowered(block: SetBlock, by: number): SetBlock {
+export function lowered(block: SetBlock, by: number): SetBlock {
   return {
     ...block,
     top: block.top + by,
@@ -179,6 +184,7 @@ function opensLetter(parent: Node, node: Node) {
   const index = parent.children.indexOf(node);
   return latexLetterPart(parent.children[index - 1]!) === 'opening' && latexLetterPart(parent.children[index + 1]!) === 'closing';
 }
+const longTables = /^\\begin\s*\{longtable\}/;
 /** The room between the text of a sheet and its notes. */
 export const noteGap = 9 * texPoint;
 /** Commands that leave nothing on the page. */
@@ -196,6 +202,8 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   const { regions, spacing, initial } = latexBodySpacing(document);
   const measure = latexColumnWidth(layout);
   const normal = rules.size('normalsize');
+  const columnTypes = readLatexColumnTypes(context.prefix);
+  const colours = readLatexColours(context.prefix);
   const arrays = readLatexPackages(context.prefix).some(({ name }) => /^(?:array|tabularx|colortbl|makecell|dcolumn)$/.test(name));
   const topSkip = rules.points * texPoint;
 
@@ -739,8 +747,8 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     visit(node, position + 1, state);
   }
 
-  /** The caption of a figure or table, with its name and number before the words. */
-  function caption(float: Node, position: number, state: State, object: Extent) {
+  /** The words of a caption, with its name and number before them. */
+  function captionLines(float: Node, position: number, state: State) {
     const above = isLatexCaption(float.firstChild);
     const node = above ? float.firstChild! : float.lastChild!;
     const at = position + 1 + (above ? 0 : float.firstChild!.nodeSize);
@@ -755,6 +763,12 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const width = measure - state.left - state.right;
     const shape = shaped(state, { indent: 0, align: undefined });
     const printed = centredCaption(lines(node, at + 1, shape, face(set), lead), state.left, width);
+    return { node, position: at, printed, set, source };
+  }
+
+  /** The caption of a figure or table, stacked over or under what it is for. */
+  function caption(float: Node, position: number, state: State, object: Extent) {
+    const { node, position: at, printed, set, source } = captionLines(float, position, state);
     const strut = printed.some(({ height }) => height) ? { width: 0, height: 0, depth: 0 } : fonts(face(set)).measure('x');
     const place = stackCaption(object, printed, {
       first: strut, leading: set.leading, over: captionAbove(float),
@@ -772,28 +786,66 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   /** A table whose cells are text, as a block that starts at the top left of its own box. */
   function table(node: Node, position: number, given: State, float?: Node): SetBlock | undefined {
     const open = String(float?.attrs.open ?? '') + String(node.attrs.open);
-    const size = readLatexTableSetup(open)?.size;
-    const state = { ...(size ? declared(given, '{' + size + ' ', true) : given), ...(float && { stretch: 1 }) };
-    const type = face(state);
+    const setup = readLatexTableSetup(open, columnTypes);
+    if (!setup) return;
+    const { size, long, placement } = setup;
+    // Line spacing leaves floats alone, and a long table is none.
+    const state = { ...(size ? declared(given, '{' + size + ' ', true) : given), ...(float && !long && { stretch: 1 }) };
     const { separation, rowStretch } = layout.typography?.table ?? { separation: 6 * texPoint, rowStretch: 1 };
     const line = measure - state.left - state.right;
     const set = setTable(node, position, open, {
-      lines: (cell, start, width, align) => lines(cell, start, {
+      types: columnTypes, colours,
+      lines: (cell, start, width, align, type) => lines(cell, start, {
         left: 0, width: width ?? 1e5, indent: 0,
         ...(width !== undefined && { tolerance: 9999, emergencyStretch: 3 * rules.quad, ...(align !== 'justify' && { align }) }),
-      }, type),
+      }, face(type ? declared(state, '{' + type + ' ', false) : state)),
       leading: leadingOf(state), quad: em(state), em: rules.quad, ex: fonts({ ...roman, size: normal.size }).xHeight,
       line, text: measure, array: arrays, separation, stretch: rowStretch,
     });
     if (!set) return;
-    const centred = float ? /\\centering(?![A-Za-z@])/.test(open) : state.align === 'center';
+    const centred = long ? !/^[lr]$/.test(placement ?? '') : float ? /\\centering(?![A-Za-z@])/.test(open) : state.align === 'center';
     const spare = Math.max(0, line - set.width);
-    const x = state.left + (centred ? spare / 2 : !float && state.align === 'right' ? spare : 0);
+    const x = state.left + (centred ? spare / 2 : (long ? placement === 'r' : !float && state.align === 'right') ? spare : 0);
     const parts = set.cells.map((cell) => ({
       ...cell, x: cell.x + x, frame: { ...cell.frame!, x: cell.frame!.x + x },
       lines: cell.lines.map((line) => ({ ...line, x: line.x + x, cells: line.cells.map((piece) => ({ ...piece, x: piece.x + x })) })),
     }));
-    return { node, position, start: position, top: 0, bottom: set.height, x, width: set.width, lines: [], baselines: [], marks: [], parts, bars: set.bars };
+    return { node, position, start: position, top: 0, bottom: set.height, x, width: set.width, lines: [], baselines: [], marks: [], parts, bars: set.bars, ...(set.stops && { stops: set.stops, heads: set.heads }) };
+  }
+
+  /** A table that pages can divide, across the text with room around it. Its caption is its first row. */
+  function longTable(node: Node, position: number, state: State) {
+    settle(state);
+    const { table: inner, offset } = latexTextTable(node)!;
+    const float = inner === node ? undefined : node;
+    let block = table(inner, position + offset, state, float);
+    if (!block) return false;
+    const leading = leadingOf(state);
+    if (float) {
+      const width = 4 * 72 * texPoint;
+      const left = state.left + (measure - state.left - state.right - width) / 2;
+      const { printed, position: at, node: words } = captionLines(float, position, { ...state, left, right: measure - left - width });
+      const first = 0.7 * leading;
+      const baselines = printed.map((_, index) => first + index * leading);
+      const height = baselines.at(-1)! + printed.at(-1)!.depth + leading;
+      const caption: SetBlock = {
+        node: words, position: at, start: at + 1, lines: printed, baselines, marks: [], top: 0, bottom: height - leading,
+        x: Math.min(...printed.map(({ x }) => x)), width: Math.max(...printed.map(({ width }) => width)),
+      };
+      block = { ...block, node, position, start: position, bottom: height + block.bottom, bars: [], parts: [caption, { ...lowered(block, height), owner: position }] };
+      delete block.stops;
+    }
+    const gap = 12 * texPoint;
+    column.skip(gap, [4 * texPoint, 4 * texPoint]);
+    const top = column.insert(block.bottom);
+    column.skip(gap, [4 * texPoint, 4 * texPoint]);
+    afterHeading = false;
+    sheet.blocks.push({ ...lowered(block, top), opening: column.open() });
+    inner.descendants((cell, at) => {
+      if (cell.isTextblock) footnotes(cell, position + offset + at + 2);
+      return !cell.isTextblock;
+    });
+    return true;
   }
 
   /** A table that stands in the text, in the middle of a line of its own. */
@@ -960,6 +1012,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           }
         }
       }
+      if (longTables.test(String(node.attrs.open)) && longTable(node, position, state)) return;
       if (isLatexTable(node)) tabular(node, position, state, joined);
       else if (node.isAtom) object(node, position, state, joined);
       else visit(node, position + 1, state);
