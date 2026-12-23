@@ -29,7 +29,7 @@ export { latexContentsLineStyle } from './latex-contents-line';
 export { readLatexHyperref } from './latex-links';
 import { latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
-export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
+export { latexMathMacros, latexPlainMaths, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarationEnd, latexDeclarations, latexTikzFragment } from './latex-presentation';
 import { latexHiddenEnd } from './latex-hidden';
 import { latexAccent, latexSymbols } from './latex-symbols';

@@ -2,11 +2,14 @@ import { readLatexColours, resolveLatexColour } from './latex-colour';
 import { latexDeclarations } from './latex-presentation';
 import { latexLength } from './latex-lengths';
 import { latexAccent, latexSymbols, latexTextWrappers } from './latex-symbols';
+import { latexChemistry } from './latex-chemistry';
+import { latexLogos } from './latex-logos';
 import { usesLatexPackage } from './latex-preamble';
+import { latexUnitCommands, type LatexPrintCommand } from './latex-units';
 import { commandEnd, groupAt, latexCommands, lineEnd, verbatimEnd, whitespaceEnd, type Group } from "./latex-syntax";
 
 export type LatexTextStyle = "strong" | "em" | "sans" | "mono" | "normal" | "smallCaps" | "roman" | "upright" | "medium";
-type Macro = { count: number; optional?: string; replacement: string };
+type Macro = { count: number; optional?: string; replacement: string; /** Prints from its arguments, in place of standing for other LaTeX. */ print?: LatexPrintCommand["print"] };
 type Macros = ReadonlyMap<string, Macro>;
 
 const styles: ReadonlyMap<string, LatexTextStyle> = new Map([
@@ -112,14 +115,8 @@ export function latexCommandDefinition(source: string, { name, end }: { name: st
 export function readLatexTextMacros(prefix: string) {
   const macros = new Map<string, Macro>();
   if (usesLatexPackage(prefix, 'xspace')) macros.set('xspace', { count: 0, replacement: '' });
-  if (usesLatexPackage(prefix, 'siunitx')) {
-    for (const name of ['qty', 'SI']) macros.set(name, { count: 2, replacement: '#1~#2' });
-    macros.set('num', { count: 1, replacement: '#1' });
-    for (const [name, replacement] of Object.entries({
-      ampere: 'A', volt: 'V', watt: 'W', joule: 'J', kelvin: 'K',
-      degreeCelsius: '°C', metre: 'm', second: 's', kilogram: 'kg', percent: '%',
-    })) macros.set(name, { count: 0, replacement: replacement === '%' ? '\\%' : replacement });
-  }
+  if (usesLatexPackage(prefix, 'mhchem')) macros.set('ce', { count: 1, replacement: '', print: ([source = '']) => latexChemistry(source) });
+  for (const [name, command] of latexUnitCommands(prefix)) macros.set(name, { ...command, optional: '', replacement: '' });
   let consumed = 0;
   for (const token of latexCommands(prefix)) {
     if (token.start < consumed) continue;
@@ -160,7 +157,35 @@ export function latexFormattingAlias(command: string, macros: Macros) {
 export type LatexPrintedText = string |
   { style: LatexTextStyle | "superscript" | "subscript" | "underline"; content: LatexPrintedText[] } |
   { link: true; content: LatexPrintedText[] } |
+  /** Letters moved from where they would stand: the space before them and how far they rise, in ems, and whether they are the size of a script. */
+  { kern: number; rise?: number; small?: true; content: LatexPrintedText[] } |
   { colour: string; content: LatexPrintedText[] };
+
+/** The arguments of a command, with what an optional one left out stands for. */
+function commandArguments(source: string, position: number, count: number, optional?: string) {
+  const args: string[] = [];
+  if (optional !== undefined) {
+    const option = groupAt(source, position, "[", "]");
+    if (option) position = whitespaceEnd(source, option.end);
+    args.push(option ? source.slice(option.from, option.to) : optional);
+  }
+  while (args.length < count) {
+    const group = groupAt(source, position);
+    if (!group) return;
+    args.push(source.slice(group.from, group.to));
+    position = args.length < count ? whitespaceEnd(source, group.end) : group.end;
+  }
+  return { args, end: position };
+}
+
+/** What a macro stands for with these arguments, unless that is longer than `limit`. */
+function expanded({ replacement }: Macro, args: readonly string[], limit: number) {
+  const parameters = /\\[A-Za-z@]+|\\[^\n]|##|#([1-9])/g;
+  let size = replacement.length;
+  for (const match of replacement.matchAll(parameters))
+    if (match[1]) size += (args[Number(match[1]) - 1]?.length ?? 2) - 2;
+  if (size <= limit) return replacement.replace(parameters, (token, index) => (index ? (args[Number(index) - 1] ?? token) : token));
+}
 
 /** Expand a source-backed inline command into text and native formatting. */
 export function interpretLatexText(
@@ -234,36 +259,30 @@ export function interpretLatexTextFragment(
       const textColour = command === 'textcolor';
       const link = command === 'href';
       if (!macro && !style && !textColour && !link && !wrapper) {
+        const logo = latexLogos.get(command);
+        if (logo) {
+          result.push(...logo);
+          continue;
+        }
         if (symbol === undefined) return;
         result.push(symbol);
         continue;
       }
       if (active.has(command)) return;
-      const args: string[] = [];
-      const count = macro?.count ?? (textColour || link ? 2 : 1);
-      if (macro?.optional !== undefined) {
-        const option = groupAt(input, position, "[", "]");
-        if (option) position = whitespaceEnd(input, option.end);
-        args.push(option ? input.slice(option.from, option.to) : macro.optional);
-      }
-      while (args.length < count) {
-        const group = groupAt(input, position);
-        if (!group) return;
-        args.push(input.slice(group.from, group.to));
-        position = args.length < count ? whitespaceEnd(input, group.end) : group.end;
+      const given = commandArguments(input, position, macro?.count ?? (textColour || link ? 2 : 1), macro?.optional);
+      if (!given) return;
+      const { args } = given;
+      position = given.end;
+      if (macro?.print) {
+        const content = macro.print(args);
+        if (!content) return;
+        result.push(...content);
+        continue;
       }
       if (macro) {
         active.add(command);
-        let projectedSize = macro.replacement.length;
-        const parameters = /\\[A-Za-z@]+|\\[^\n]|##|#([1-9])/g;
-        for (const match of macro.replacement.matchAll(parameters)) {
-          if (!match[1]) continue;
-          projectedSize += (args[Number(match[1]) - 1]?.length ?? 2) - 2;
-        }
-        if (projectedSize > remainingText) return;
-        const replacement = macro.replacement.replace(parameters, (token, index) =>
-          index ? (args[Number(index) - 1] ?? token) : token,
-        );
+        const replacement = expanded(macro, args, remainingText);
+        if (replacement === undefined) return;
         const content = read(replacement, depth + 1);
         active.delete(command);
         if (!content) return;
@@ -363,7 +382,7 @@ export function interpretLatexParagraphMacro(source: string, prefix: string) {
 /** KaTeX accepts parameterized replacements, with TeX execution disabled by its caller. */
 export function latexMathMacros(prefix: string) {
   const macros = Object.fromEntries([...readLatexTextMacros(prefix)]
-    .filter(([, macro]) => macro.optional === undefined)
+    .filter(([, macro]) => macro.optional === undefined && !macro.print)
     .map(([name, macro]) => ['\\' + name, macro.replacement]));
   for (const { name, end } of latexCommands(prefix)) {
     if (name !== 'DeclareMathOperator') continue;
@@ -376,4 +395,51 @@ export function latexMathMacros(prefix: string) {
     macros[command] = '\\operatorname' + (star ? '*' : '') + '{' + prefix.slice(text.from, text.to) + '}';
   }
   return macros;
+}
+
+/** Printed text as a formula. */
+function formulaOf(content: readonly LatexPrintedText[]): string {
+  return content.map((part) => {
+    if (typeof part !== 'string') {
+      const inner = formulaOf(part.content);
+      const script = 'style' in part && (part.style === 'superscript' ? '^' : part.style === 'subscript' ? '_' : undefined);
+      return script ? script + '{' + inner + '}' : inner;
+    }
+    return part.replace(/ [a-z]+ |[A-Za-z]+|[^\x00-\x7f]| |%|,(?=\d)/g, (text) =>
+      /^ ?[A-Za-z]/.test(text) ? (text[0] === ' ' ? '\\text{' : '\\mathrm{') + text + '}' : printedMaths.get(text) ?? text);
+  }).join('');
+}
+const printedMaths: ReadonlyMap<string, string> = new Map([
+  ['\u202f', '\\,'], [' ', '\\ '], ['\u00a0', '~'], ['−', '-'], ['×', '\\times '], ['±', '\\pm '], ['⋅', '\\cdot '], ['%', '\\%'], [',', '{,}'], ['Ω', '\\Omega '],
+  ['≤', '\\le '], ['≥', '\\ge '], ['→', '\\longrightarrow '], ['←', '\\longleftarrow '], ['↔', '\\longleftrightarrow '], ['⇌', '\\rightleftharpoons '],
+  ['↑', '\\uparrow '], ['↓', '\\downarrow '], ['≡', '\\equiv '], ['′', "'"], ['″', "''"], ['Å', '\\mathring{\\mathrm{A}}'],
+]);
+
+/**
+ * A formula with its quantities, and its chemistry unless the reader knows `\\ce` itself, written in
+ * the commands every reader of maths has. What cannot be printed stays as it is.
+ */
+export function latexPlainMaths(source: string, macros: Macros, { chemistry = true } = {}, depth = 0): string {
+  let result = '';
+  let from = 0;
+  for (const { name, start, end } of latexCommands(source, { nested: true })) {
+    const macro = macros.get(name);
+    if (start < from || !macro || depth > 8 || (name === 'ce' && !chemistry)) continue;
+    const given = commandArguments(source, whitespaceEnd(source, end), macro.count, macro.optional);
+    if (!given) continue;
+    let plain: string | undefined;
+    if (macro.print) {
+      const content = macro.print(given.args);
+      plain = content && formulaOf(content);
+    } else {
+      // A command of the writer's is opened only when it holds something to print.
+      const inner = expanded(macro, given.args, 8000);
+      const read = inner && latexPlainMaths(inner, macros, { chemistry }, depth + 1);
+      if (read !== inner) plain = read;
+    }
+    if (plain === undefined) continue;
+    result += source.slice(from, start) + '{' + plain + '}';
+    from = given.args.length ? given.end : end;
+  }
+  return result + source.slice(from);
 }

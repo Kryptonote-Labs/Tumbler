@@ -142,6 +142,13 @@ export function createColumn(topSkip: number) {
       placed(baseline - Math.max(topSkip, height));
       return baseline;
     },
+    /** Place a rule, which stands against the lines around it. */
+    rule(height: number, below: number) {
+      depth = undefined;
+      const baseline = this.line(height, below, 0);
+      depth = undefined;
+      return baseline;
+    },
     /** Place something the baseline skip of the lines around it takes no notice of. */
     insert(height: number) {
       const above = depth;

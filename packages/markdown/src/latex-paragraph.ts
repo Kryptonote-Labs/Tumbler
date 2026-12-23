@@ -19,6 +19,32 @@ export function latexBreakPenalty(source: string) {
   return match[1] || !value ? value : -value;
 }
 
+const rulePattern = /^(?:\s*(?:height|depth|width)\s*=?\s*-?\d*\.?\d+\s*(?:pt|cm|mm|in|ex|em|bp|pc|sp|\\(?:textwidth|linewidth|columnwidth|hsize)))*/;
+
+/** A rule across the text on a line of its own, `\hrule` with any sizes after it. */
+export function latexParagraphRule(source: string, em: number) {
+  if (!/^\\hrule(?![A-Za-z@])/.test(source)) return;
+  const sizes = source.slice(6);
+  if (rulePattern.exec(sizes)![0].length !== sizes.trimEnd().length) return;
+  const read = (name: string) => new RegExp(name + '\\s*=?\\s*([^a-z]*\\s*(?:[a-z]{2}|\\\\[a-z]+))').exec(sizes)?.[1];
+  const [width, height, depth] = [read('width'), read('height'), read('depth')];
+  const share = width === undefined ? 1 : latexMeasureFraction(width);
+  return {
+    width: share === undefined ? latexLength(width, em) ?? 0 : { fraction: share },
+    height: latexLength(height ?? '0.4pt', em) ?? 0,
+    depth: (depth && latexLength(depth, em)) || 0,
+  };
+}
+
+const fills = new Map([['hfil', 1], ['hfill', 1e6], ['hrulefill', 1e6], ['dotfill', 1e6]]);
+/** Space that takes what is left of its line, and what fills it. `\hfill` beats the space that ends a paragraph. */
+export function latexHorizontalFill(source: string): { weight: number; leader?: 'rule' | 'dots' } | undefined {
+  if (/^\\hspace\*?\s*\{\s*\\fill\s*\}$/.test(source)) return { weight: 1e6 };
+  const name = /^\\([a-z]+)\s*(?:\{\})?$/.exec(source)?.[1] ?? '';
+  const weight = fills.get(name);
+  if (weight) return { weight, ...(name === 'hrulefill' ? { leader: 'rule' } : name === 'dotfill' && { leader: 'dots' }) };
+}
+
 /** Control words consume separating whitespace. Only linebreak and nolinebreak take a strength, and penalty a number. */
 export function latexInlineControlEnd(source: string, command: string, after: number) {
   if (command === '\\label') return groupAt(source, whitespaceEnd(source, after))?.end;
@@ -26,6 +52,7 @@ export function latexInlineControlEnd(source: string, command: string, after: nu
     const amount = /^\s*[-+]?\d+ ?/.exec(source.slice(after, after + 32))?.[0];
     return amount === undefined ? undefined : after + amount.length;
   }
+  if (command === '\\hrule') return after + rulePattern.exec(source.slice(after, after + 200))![0].length;
   const strength = command === '\\linebreak' || command === '\\nolinebreak';
   if (!strength && command !== '\\noindent' && command !== '\\newline' && command !== '\\allowbreak') return;
   const at = whitespaceEnd(source, after);

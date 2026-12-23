@@ -42,7 +42,7 @@ import { setReferences } from './references';
 import { latexReferencesHeading, type LatexReferenceList } from '../latex-reference-list';
 import { setDisplay, type SetDisplay } from './display';
 import type { Maths } from './maths';
-import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
+import { setParagraph, unbounded, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
 
 /** Text the page prints that the document does not hold: list markers, numbers, names. */
 export type Mark = { text: string; look: Look; x: number; baseline: number };
@@ -280,7 +280,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     for (const [index, line] of lines.entries()) {
       const height = index ? line.height : Math.max(line.height, extra.height);
       const depth = index ? line.depth : Math.max(line.depth, extra.depth);
-      const baseline = column.line(height, depth, typeof leading === 'number' ? leading : leading[index]!);
+      const baseline = line.rule ? column.rule(line.height, line.depth) : column.line(height, depth, typeof leading === 'number' ? leading : leading[index]!);
       top ??= baseline - height;
       baselines.push(baseline);
       if (line.after) column.skip(line.after);
@@ -785,7 +785,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       lines: (part, start, size) => lines(part, start, { left: 0, width, indent: 0, align: 'center' }, { ...face(state), size }),
       parts: titleAuthors,
       leadings: (part, { size, leading }, set) => leadings(part, { ...state, align: 'center', size, leading: leading / state.stretch }, set),
-      natural: (part, start, size) => lines(part, start, { left: 0, width: 1e5, indent: 0, align: 'left' }, { ...face(state), size }),
+      natural: (part, start, size) => lines(part, start, { left: 0, width: unbounded, indent: 0, align: 'left' }, { ...face(state), size }),
       width,
       height: (size) => fonts({ ...face(state), size }).measure('x').height,
       add: (block) => blocks.push({
@@ -909,7 +909,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const set = setTable(node, position, open, {
       types: columnTypes, colours,
       lines: (cell, start, width, align, type) => lines(cell, start, {
-        left: 0, width: width ?? 1e5, indent: 0,
+        left: 0, width: width ?? unbounded, indent: 0,
         ...(width !== undefined && { tolerance: 9999, emergencyStretch: 3 * rules.quad, ...(align !== 'justify' && { align }) }),
       }, face(type ? declared(state, '{' + type + ' ', false) : state)),
       leading: leadingOf(state), quad: em(state), em: rules.quad, ex: fonts({ ...roman, size: normal.size }).xHeight,
