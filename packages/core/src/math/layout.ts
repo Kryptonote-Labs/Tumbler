@@ -15,6 +15,8 @@ export interface MathLayoutOptions {
   readonly size: number;
   readonly measure: MathMeasure;
   readonly bold?: boolean;
+  /** Set as an equation on its own line, with full-size fractions and tall operators. */
+  readonly display?: boolean;
   /** Text shown in an empty equation instead of a slot box. */
   readonly prompt?: string;
 }
@@ -128,6 +130,11 @@ class MathLayouter {
     return { before: 0, after: 0 };
   }
 
+  /** Whether a display's own size applies here. Inside a fraction or a script it no longer does. */
+  private tall(path: MathPath, size: number) {
+    return !!this.options.display && size === this.options.size && !path.some(({ slot }) => slot === "num" || slot === "den");
+  }
+
   private node(node: MathNode, path: MathPath, index: number, size: number): Box {
     const slot = (name: string) => [...path, { index, slot: name }];
     const box: Box = { width: 0, ascent: 0, descent: 0, items: [], rows: [] };
@@ -141,7 +148,7 @@ class MathLayouter {
         return { ...box, width, ascent: size * ASCENT, descent: size * DESCENT };
       }
       case "fraction": {
-        const childSize = small(0.8);
+        const childSize = this.tall(path, size) ? size : small(0.8);
         const num = this.row(node.num, slot("num"), childSize);
         const den = this.row(node.den, slot("den"), childSize);
         if (node.style === "linear" || node.style === "skewed") {
@@ -234,7 +241,7 @@ class MathLayouter {
       }
       case "nary": {
         const side = node.side ?? false;
-        const operatorSize = size * (side ? 1.3 : 1.4);
+        const operatorSize = size * (this.tall(path, size) ? 2 : side ? 1.3 : 1.4);
         const operatorWidth = this.width(node.operator, operatorSize, false);
         const y = operatorSize * AXIS - size * AXIS;
         const operatorTop = y - operatorSize * ASCENT;
