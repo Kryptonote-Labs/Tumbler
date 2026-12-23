@@ -1,4 +1,5 @@
 import { BLACKBOARD_LETTERS, LINE_ENVIRONMENTS } from "./latex-symbols.ts";
+import { lookBox } from "./layout-looks.ts";
 import { matrixGrid } from "./layout-matrix.ts";
 import { mathLines, type MathEquation, type MathFont, type MathMatrix, type MathNode, type MathPath, type MathRow } from "./model.ts";
 import { isMathOperator as isOperator, MATH_BINARY, MATH_PUNCTUATION, MATH_RELATIONS } from "./templates.ts";
@@ -84,7 +85,7 @@ const HEAVY = new Set<MathFont>(["boldsymbol", "bm", "mathbf"]);
 /** How wide each space is, in ems. */
 const SPACES: Readonly<Record<string, number>> = { "\u2009": 0.17, "\u205f": 0.22, "\u2004": 0.28, "\u2005": 0.28, "\u2003": 1 };
 /** Commands that change what is around them and draw nothing themselves. */
-const INVISIBLE = /^\\(?:displaystyle|textstyle|scriptstyle|limits|nolimits|strut|mathstrut|nobreak|allowbreak|hline|[!]|vphantom|smash|label|tag|notag|nonumber)(?![A-Za-z])/;
+const INVISIBLE = /^\\(?:displaystyle|textstyle|scriptstyle|limits|nolimits|strut|mathstrut|nobreak|allowbreak|hline|[!]|middle|label|tag|notag|nonumber)(?![A-Za-z])/;
 /** Commands that draw a longer arrow than the character they stand for. */
 const LONG: Readonly<Record<string, string>> = { implies: "⟹", iff: "⟺" };
 /** Relations Computer Modern strikes through with a slash of its own, at a private code point. */
@@ -110,6 +111,8 @@ interface GlyphStyle {
 }
 
 class MathLayouter {
+  /** Inside a sealed command, where an empty row is no place to write in. */
+  private sealed = false;
   constructor(private readonly options: MathLayoutOptions) {}
 
   /** Computer Modern has the double bar only as the sign for parallel. */
@@ -141,6 +144,7 @@ class MathLayouter {
   /** `display` sets the row at a display's own size; `follows` is set when something stands before it. */
   row(row: MathRow, path: MathPath, size: number, display: boolean, { prompt, follows = false }: { prompt?: string | undefined; follows?: boolean } = {}): Box {
     const box: Box = { width: 0, ascent: size * ASCENT, descent: size * DESCENT, items: [], rows: [] };
+    if (!row.length && this.sealed) return box;
     if (!row.length) {
       if (prompt) {
         const width = this.width(prompt, size);
@@ -226,7 +230,15 @@ class MathLayouter {
         const line = { ascent: size * ASCENT, descent: size * DESCENT };
         if (INVISIBLE.test(node.value)) return { ...box, ...line, width: size * 0.04 };
         if (node.shown) {
-          return { ...this.row(node.shown, path, size, display), rows: [] };
+          const { look, shown } = node;
+          const arrow = typeof look === "object";
+          const { sealed } = this;
+          this.sealed = true;
+          const set = (row: MathRow) => this.row(row, path, arrow ? small(0.7) : size, !arrow && display);
+          const body = set(shown);
+          const drawn = look ? lookBox(look, body, arrow && look.under ? set(look.under) : undefined, size) : body;
+          this.sealed = sealed;
+          return { ...drawn, rows: [] };
         }
         // The one thing here that is not math, so it shows its source in a frame.
         const text = node.value.replace(/\s+/g, " ");
@@ -477,7 +489,11 @@ class MathLayouter {
         return this.row(cell, path, size, full, { follows: lines && c % 2 === 1 });
       });
     });
-    return matrixGrid(node, cells, size, !!this.options.tex);
+    const between = node.rows.map(([first]) => {
+      const words = first?.find((atom) => atom.kind === "source" && atom.look === "between");
+      return words?.kind === "source" && words.shown ? this.row(words.shown, [], size, false) : undefined;
+    });
+    return matrixGrid(node, cells, size, !!this.options.tex, between);
   }
 }
 
