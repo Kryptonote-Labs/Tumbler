@@ -1,5 +1,6 @@
 import type { Node } from 'prosemirror-model';
 import { latexFlow, latexPageLabel, latexPageNumbers, type LatexBreak, type LatexPageNumber } from '../latex-flow';
+import { isEditableLatexAbstract } from '../latex-front-matter';
 import { latexFloatPlacement, latexFloatQueue } from '../latex-float-queue';
 import { latexColumnWidth, type LatexPageLayout } from '../latex-layout';
 import { pageCost } from '../latex-page-cost';
@@ -58,18 +59,23 @@ const stronger = (a: LatexBreak | undefined, b: LatexBreak | undefined) =>
 type Flow = ReturnType<typeof latexFlow>;
 
 /** Every line of a document in order, with the breaks its class and its writer ask for. */
-function itemsOf(sheets: readonly Sheet[], flow: Flow, topSkip: number) {
+function itemsOf(document: Node, sheets: readonly Sheet[], flow: Flow, topSkip: number) {
   const effects = [...flow].sort(([a], [b]) => a - b);
   const items: Item[] = [];
   let next = 0;
   let pending: LatexBreak | undefined;
   let explicit = false;
+  /** A break that waits for the end of the content it follows, such as an abstract. */
+  let after: { boundary: LatexBreak; end: number } | undefined;
   for (const sheet of sheets) {
     const notes = [...sheet.footnotes];
     for (const block of sheet.blocks) {
       const { opening, penalties } = block;
       if (!opening) continue;
-      let after: LatexBreak | undefined;
+      if (after && block.position >= after.end) {
+        pending = stronger(pending, after.boundary);
+        after = undefined;
+      }
       for (; next < effects.length && effects[next]![0] < block.position + block.node.nodeSize; next++) {
         const [position, effect] = effects[next]!;
         if (effect.kind === 'break') {
@@ -77,7 +83,9 @@ function itemsOf(sheets: readonly Sheet[], flow: Flow, topSkip: number) {
           explicit = true;
         } else if (effect.kind === 'content' && position >= block.position) {
           pending = stronger(pending, effect.before);
-          after = stronger(after, effect.after);
+          const boundary = stronger(after?.boundary, effect.after);
+          const end = position + (document.nodeAt(position)?.nodeSize ?? 0);
+          if (boundary) after = { boundary, end: Math.max(end, after?.end ?? 0) };
         }
       }
       for (const [index, row] of rowsOf([block], 0).entries()) {
@@ -99,12 +107,14 @@ function itemsOf(sheets: readonly Sheet[], flow: Flow, topSkip: number) {
             : { ...opening, boundary: pending, explicit }),
         });
       }
-      pending = after;
+      pending = undefined;
       explicit = false;
     }
   }
   return items;
 }
+
+const isMakeTitle = (node: Node) => /^\\maketitle\b/.test(String(node.attrs.source).trim());
 
 const moved = (row: Row, by: number): Row => ({
   ...row, top: row.top + by, bottom: row.bottom + by, baseline: row.baseline + by,
@@ -122,7 +132,7 @@ export function printPages(
   const body = layout.height - layout.top - layout.bottom;
   const noteGap = (rules.points > 11 ? 10.8 : rules.points > 10 ? 10 : 9) * texPoint;
   const flow = latexFlow(document, layout);
-  const items = itemsOf(sheets, flow, topSkip);
+  const items = itemsOf(document, sheets, flow, topSkip);
   const { columns } = layout;
   const queue = latexFloatQueue(body, texPoint);
   /** Figures that left their place in the text for the top, the foot or a page of their own. */
@@ -134,7 +144,16 @@ export function printPages(
   const starts: number[] = [];
   const blanks = new Set<number>();
   /** Both columns start below a title set across them. */
-  const title = columns === 2 && items[0]?.row.block.object && /^\\maketitle\b/.test(String(items[0].row.block.node.attrs.source).trim()) ? items[0] : undefined;
+  const title = columns === 2 && items[0]?.row.block.object && isMakeTitle(items[0].row.block.node) ? items[0] : undefined;
+  /** A title page leaves a third of its empty space above what it holds. */
+  const sink = ({ row: { block: { node } } }: Item, room: number) => {
+    if (!rules.titlePage) return 0;
+    if (isMakeTitle(node)) return Math.max(0, room / 3);
+    if (!isEditableLatexAbstract(node)) return 0;
+    // An empty line stands above and below an abstract, which keeps the gap over its heading.
+    const { top, partial } = rules.list(0, undefined, layout.paragraphSpacing, rules.quad);
+    return Math.max(0, (room + layout.leading + 2 * (top + partial)) / 3);
+  };
   const titleRoom = title && items[1] ? items[1].row.top - title.row.top : 0;
 
   /** Fill one column from an item on, and return the item the next one starts with. */
@@ -224,7 +243,8 @@ export function printPages(
     // The last line of a document can overfill its page too.
     if (cut === items.length && best !== undefined && usedBottom + notes - capacity() > goal()) cut = best;
     // A figure can claim the top of the page its text is on.
-    const down = layout.top + above + Math.max(top, queue.tops.get(slot) ?? 0);
+    const first = kept[0] && items[kept[0].index];
+    const down = layout.top + above + Math.max(top, queue.tops.get(slot) ?? 0) + (first ? sink(first, goal() - used - notes) : 0);
     for (const { index, row } of kept) {
       if (index >= cut) break;
       column.rows.push(moved(row, down));
@@ -277,7 +297,8 @@ export function printPages(
   }
   if (title) {
     // It was set in one column, and stands in the middle of the page.
-    const row = moved(title.row, layout.top - title.row.top);
+    const { top, bottom } = title.row;
+    const row = moved(title.row, layout.top - top + sink(title, body - (bottom - top)));
     const across = (layout.width - layout.left - layout.right - latexColumnWidth(layout)) / 2;
     filled[0]!.rows.unshift({ ...row, block: { ...row.block, x: row.block.x + across } });
   }

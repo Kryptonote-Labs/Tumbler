@@ -1,8 +1,9 @@
-import { latexBaseClass, latexBaseSize, readLatexClass, type LatexBaseSize } from '../latex-class';
+import { latexBaseSize, type LatexBaseSize } from '../latex-class';
 import { latexEnvironmentName } from '../latex-environments';
 import { latexLength } from '../latex-lengths';
 import type { LatexPageLayout } from '../latex-layout';
 import { latexListOptions } from '../latex-list';
+import { latexPageOpening } from '../latex-page-start';
 import { readLatexPackages } from '../latex-preamble';
 import { latexBaseFontMetrics, texPoint } from '../latex-size-table';
 import { rigid, type Flex } from './vertical';
@@ -33,9 +34,7 @@ function listFlex(points: LatexBaseSize, depth: number, small: boolean): ListSpa
 /** The spacing rules of the standard classes, read once from the preamble. */
 export function classRules(prefix: string, layout: LatexPageLayout) {
   const points = latexBaseSize(prefix);
-  const { name, options } = readLatexClass(prefix);
-  const base = latexBaseClass(name);
-  const chaptered = base === 'report' || base === 'book';
+  const { base, chaptered, titlePage } = latexPageOpening(prefix);
   const quad = layout.typography?.text.quad ?? layout.fontSize;
   const letter = base === 'letter';
   const spaced = layout.paragraphSpacing > 0 && readLatexPackages(prefix).some((item) => item.name === 'parskip');
@@ -52,8 +51,7 @@ export function classRules(prefix: string, layout: LatexPageLayout) {
     letter,
     /** What the parskip package takes off the gaps around a heading. */
     headingTrim: spaced ? layout.paragraphSpacing : 0,
-    /** Reports and any class asked for a title page put the title and abstract on their own page. */
-    titlePage: options.findLast((option) => /^(?:no)?titlepage$/.test(option)) === 'titlepage' || (chaptered && !options.includes('notitlepage')),
+    titlePage,
     size: (command: Parameters<typeof latexBaseFontMetrics>[1]) => latexBaseFontMetrics(points, command),
     list(depth: number, open: string | undefined, paragraphGap: number, em: number, small = false): ListSpacing {
       const [top, paragraph] = (small && smallLists[points]) || listSizes[points];

@@ -1,5 +1,4 @@
 import { latexFloatPlacement } from './latex-float-queue';
-import { readLatexClass } from './latex-class';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
 import { latexComposedPageAt } from './latex-page-composition';
 import { hasStandardBookAbstract, latexAbstractAt, latexGeneratedListAt } from './latex-front-matter';
@@ -150,7 +149,7 @@ export function readLatexPageDirective(source: string, position = 0) {
  * explicit break commands. The measured layout and edit history remain independent. */
 export function latexFlow(document: Node, initialLayout?: LatexPageLayout): ReadonlyMap<number, LatexBlockFlow> {
   const prefix = latexEffectivePrefix(document);
-  const { base: name, options, chaptered: chapters, openRight } = latexPageOpening(prefix);
+  const { base: name, titlePage, chaptered: chapters, openRight } = latexPageOpening(prefix);
   const macros = readLatexTextMacros(prefix);
   const customTitle = latexCustomTitlePage(prefix, macros);
   const titled = readLatexTitledEnvironments(prefix, macros);
@@ -158,10 +157,6 @@ export function latexFlow(document: Node, initialLayout?: LatexPageLayout): Read
   let layout = initial;
   const geometryLoaded = readGeometry(prefix).loaded;
   const standard = chapters || name === 'article';
-  const titleOption = options.findLast(
-    (option) => option === 'titlepage' || option === 'notitlepage',
-  );
-  const titlePage = standard && (titleOption ? titleOption === 'titlepage' : chapters);
   const flow = new Map<number, LatexBlockFlow>();
   const bounded: { node: Node; position: number; before?: LatexBreak | undefined; after?: LatexBreak | undefined; title?: { restartAfter: boolean } }[] = [];
   let titlePrinted = false;

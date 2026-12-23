@@ -161,3 +161,12 @@ test('a chapter leaves a title set across two columns on its own page', () => {
   expect(pages).toHaveLength(2);
   expect(pageAt(chapter)).toBe(1);
 });
+
+test('a report abstract sits a third of the way down the space on its page', () => {
+  const doc = parseLatex('\\documentclass[a4paper]{report}\n\\begin{document}\n\\begin{abstract}\nWater moves downhill all year.\n\\end{abstract}\n\n\\chapter{Source}\n\nWater rises here.\n\\end{document}\n');
+  const [page] = typeset(doc).print().pages;
+  const baselines = page!.columns[0]!.sheet.rows.map(({ baseline }) => baseline * 0.75);
+  // Measured from pdfTeX, in PDF points from the top of the page.
+  expect(baselines[0]).toBeCloseTo(334.3, 0);
+  expect(baselines[1]).toBeCloseTo(356.3, 0);
+});
