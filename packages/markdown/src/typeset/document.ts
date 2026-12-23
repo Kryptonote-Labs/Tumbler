@@ -4,6 +4,7 @@ import { latexSpacingRegion } from '../latex-spacing';
 import { latexBodySpacing } from '../latex-body-spacing';
 import { latexColumnWidth, type LatexPageLayout } from '../latex-layout';
 import { latexBreakCommand } from '../latex-flow';
+import { latexInlineFlow } from '../latex-paragraph';
 import { latexHeadings } from '../latex-headings';
 import { latexItemLabel, latexListOptions } from '../latex-list';
 import type { LatexNumbering } from '../latex-numbering';
@@ -11,12 +12,14 @@ import { latexParagraphBoundary } from '../latex-prose';
 import { latexRomanNumber } from '../latex-number-format';
 import { isLatexLetter, latexLetterPart, latexLetterPreamble, readLatexLetterSetting } from '../latex-letter';
 import { isLatexHeading } from '../latex-spec';
-import { isLatexTitle } from '../latex-title';
+import { isLatexAuthorBreak, isLatexTitle } from '../latex-title';
 import { latexNodeSource, parseLatexFragment, readLatexInlineField } from '../latex';
 import { texPoint } from '../latex-size-table';
-import { latexFillShares, latexVerticalSpace, type LatexFill } from '../latex-vertical-space';
+import { latexFillShares, latexParagraphSkip, latexVerticalSpace, type LatexFill } from '../latex-vertical-space';
 import { latexBlockDeclaration } from '../latex-text-layout';
-import { latexDeclarations } from '../latex-presentation';
+import { isLatexDeclaration, latexDeclarations, latexPresentationColour } from '../latex-presentation';
+import { latexHiddenCommand, latexParagraphSetting } from '../latex-hidden';
+import { readLatexTextMacros } from '../latex-macros';
 import { holdsLatexLine } from '../latex-held-line';
 import { latexLength } from '../latex-lengths';
 import { isEditableLatexAbstract } from '../latex-front-matter';
@@ -111,6 +114,8 @@ export const createCache = () => ({
   paragraphs: new WeakMap<Node, CachedParagraph>(),
   /** Footnotes read from their commands. */
   notes: new WeakMap<Node, Node>(),
+  /** The people named by the author line of a title. */
+  authors: new WeakMap<Node, { offset: number; node: Node }[]>(),
   /** Words the page prints that stand nowhere in the document. */
   printed: new Map<string, Node>(),
   /** The source of commands in notes that nothing can read. */
@@ -137,11 +142,17 @@ type State = {
   family: TextFace['family'];
   bold: boolean;
   italic: boolean;
+  colour?: string | undefined;
+  /** The paragraph that ends a group without a blank line, and the baseline skip outside the group. */
+  trailing?: { node: Node; leading: number } | undefined;
 };
+/** How undecorated text looks. */
+type Type = TextFace & { colour?: string };
 
 const command = /^\\([A-Za-z]+)/;
 const alignments = { centering: 'center', raggedright: 'left', raggedleft: 'right' } as const;
 const bullets = ['•', '–', '∗', '·'];
+const plain = { family: 'roman', bold: false, italic: false, colour: undefined } as const;
 const roman: TextFace = { family: 'roman', bold: false, italic: false, size: 0 };
 
 function headingCommand(node: Node) {
@@ -177,7 +188,7 @@ const noteStrut = { 10: 6.65, 11: 7.7, 12: 8.4 } as const;
 
 /** Whether a paragraph puts anything on the page. */
 const prints = (node: Node, prefix: string) => (!node.childCount && holdsLatexLine(node)) || node.children.some((child) => child.isText ? /\S/.test(child.text!) :
-  child.type.name !== 'latex_inline' || !silent.test(resolveLatexConditionals(String(child.attrs.source), prefix).trim()));
+  child.type.name !== 'latex_inline' || !silent(resolveLatexConditionals(String(child.attrs.source), prefix).trim()));
 /** Whether a paragraph is all that stands between the greeting of a letter and its closing. */
 function opensLetter(parent: Node, node: Node) {
   if (!isLatexLetter(parent)) return false;
@@ -187,8 +198,8 @@ function opensLetter(parent: Node, node: Node) {
 const longTables = /^\\begin\s*\{longtable\}/;
 /** The room between the text of a sheet and its notes. */
 export const noteGap = 9 * texPoint;
-/** Commands that leave nothing on the page. */
-const silent = /^(?:\\label\s*\{[^{}]*\}|\\(?:set|addto)counter\s*\{[^{}]*\}\s*\{[^{}]*\}|%[^\n]*)?$/;
+/** Whether a command leaves nothing on the page. */
+const silent = (source: string) => !source || isLatexDeclaration(source) || !!latexHiddenCommand(source) || !!latexParagraphSkip(source, 0, 0);
 
 /**
  * Set a whole document. Text runs on without pages: a new sheet starts only where the writer asked
@@ -204,6 +215,11 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   const normal = rules.size('normalsize');
   const columnTypes = readLatexColumnTypes(context.prefix);
   const colours = readLatexColours(context.prefix);
+  const macros = readLatexTextMacros(context.prefix);
+  const swallows = (source: string) => {
+    const name = /^\\([A-Za-z@]+)$/.exec(source)?.[1];
+    return !!name && !/\\xspace\s*$/.test(macros.get(name)?.replacement ?? '');
+  };
   const arrays = readLatexPackages(context.prefix).some(({ name }) => /^(?:array|tabularx|colortbl|makecell|dcolumn)$/.test(name));
   const topSkip = rules.points * texPoint;
 
@@ -249,18 +265,18 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   let label: { text: string; look: Look; right: number } | undefined;
   let runIn: { node: Node; position: number; indent: number; number?: string } | undefined;
 
-  const face = ({ family, bold, italic, size }: State): TextFace => ({ family, bold, italic, size });
+  const face = ({ family, bold, italic, size, colour }: State): Type => ({ family, bold, italic, size, ...(colour && { colour }) });
   const em = (state: State) => fonts(face(state)).quad;
   const leadingOf = (state: State) => state.leading * state.stretch;
 
-  function place(node: Node, position: number, start: number, lines: Line[], leading: number, marks: Omit<Mark, 'baseline'>[], extra = { height: 0, depth: 0 }) {
+  function place(node: Node, position: number, start: number, lines: Line[], leading: number | readonly number[], marks: Omit<Mark, 'baseline'>[], extra = { height: 0, depth: 0 }) {
     const baselines: number[] = [];
     let top: number | undefined;
     const { held } = column;
     for (const [index, line] of lines.entries()) {
       const height = index ? line.height : Math.max(line.height, extra.height);
       const depth = index ? line.depth : Math.max(line.depth, extra.depth);
-      const baseline = column.line(height, depth, leading);
+      const baseline = column.line(height, depth, typeof leading === 'number' ? leading : leading[index]!);
       top ??= baseline - height;
       baselines.push(baseline);
       if (line.after) column.skip(line.after);
@@ -282,9 +298,11 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   /** The state inside a group that opens with declarations such as `{\centering\LARGE\bfseries`. */
   function declared(state: State, open: string, ends: boolean): State {
     const at = latexBlockDeclaration(open, 1)?.end ?? 1;
-    const { family, bold, italic, size, leading, scale } = latexDeclarations(open, at, normal.size);
+    const { family, bold, italic, size, leading, scale, colour: named } = latexDeclarations(open, at, normal.size);
+    const colour = latexPresentationColour(named, colours) ?? state.colour;
     return {
       ...state,
+      ...(colour && { colour }),
       size: size ?? (scale === undefined ? state.size : scale * normal.size),
       // A paragraph takes the baseline skip in force where it ends.
       leading: ends && leading !== undefined ? leading : state.leading,
@@ -294,9 +312,63 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     };
   }
 
+  /** The state after a paragraph, whose changes of type hold until the group around it ends. */
+  function changed(node: Node, state: State, step?: (child: Node, offset: number, state: State) => void): State {
+    let next = state;
+    const groups: State[] = [];
+    node.forEach((child, offset) => {
+      step?.(child, offset, next);
+      if (child.type.name !== 'latex_inline' || child.marks.length) return;
+      const source = String(child.attrs.source).trim();
+      if (source === '\\begingroup') groups.push(next);
+      else if (source === '\\endgroup') next = groups.pop() ?? next;
+      else if (isLatexDeclaration(source)) next = declared(next, '{' + source + ' ', true);
+      else next = adjusted(next, source);
+    });
+    return next;
+  }
+
+  /** The baseline skip above each line. TeX spaces a paragraph by the type in force where it ends. */
+  function leadings(node: Node, state: State, set: readonly Line[]): readonly number[] {
+    const ends: { at: number; leading: number }[] = [];
+    // In centred and ragged text each manual break ends a paragraph.
+    const final = leadingOf(changed(node, state, (child, offset, state) => {
+      if (child.type.name === 'hard_break' || (child.type.name === 'latex_inline' && latexInlineFlow(String(child.attrs.source).trim()) === 'line-break'))
+        ends.push({ at: offset + child.nodeSize, leading: leadingOf(state) });
+    }));
+    return set.map(({ to }) => (state.align && ends.find(({ at }) => at >= to)?.leading) || final);
+  }
+
+  /** The state after a command that sets the indent of paragraphs or the gap between them. */
+  function adjusted(state: State, source: string): State {
+    const setting = latexParagraphSetting(source);
+    const length = setting && latexLength(setting.value, em(state), fonts(face(state)).xHeight);
+    if (length === undefined) return state;
+    return setting!.name === 'parindent'
+      ? { ...state, indent: length + (setting!.adds ? state.indent : 0) }
+      : { ...state, paragraphGap: length + (setting!.adds ? state.paragraphGap : 0), paragraphFlex: rigid };
+  }
+
+  /** Follow the commands before the first words of a paragraph. Room asked for there goes above it. */
+  function opened(node: Node, given: State): State {
+    let state = given;
+    for (const child of node.children) {
+      if (child.isText && !child.text!.trim()) continue;
+      if (child.type.name !== 'latex_inline') break;
+      const source = String(child.attrs.source).trim();
+      const above = latexParagraphSkip(source, em(state), fonts(face(state)).xHeight);
+      if (above) {
+        settle(state);
+        column.skip(above.height, [above.flex, above.flex]);
+      } else if (silent(source)) state = adjusted(state, source);
+      else break;
+    }
+    return state;
+  }
+
   /** Break a paragraph into lines, or reuse the last ones when nothing they depend on moved. */
-  function lines(node: Node, start: number, shape: ParagraphShape, type: TextFace, lead?: Lead & { node: Node }, inline = (child: Node, offset: number) => context.inline(child, start + offset)) {
-    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.family, type.bold, type.italic, lead?.number, lead?.offset, lead && Object.values(lead.face).join()].join();
+  function lines(node: Node, start: number, shape: ParagraphShape, type: Type, lead?: Lead & { node: Node }, inline = (child: Node, offset: number) => context.inline(child, start + offset)) {
+    const key = [shape.left, shape.width, shape.indent, shape.align, type.size, type.family, type.bold, type.italic, type.colour, lead?.number, lead?.offset, lead && Object.values(lead.face).join()].join();
     const saved = cache.paragraphs.get(node);
     if (saved?.shape === key && saved.lead === lead?.node && saved.inline.every(({ node, offset, value }) => {
       const next = inline(node, offset);
@@ -317,6 +389,8 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const result = setParagraph(node.children, shape, {
       fonts,
       face: type,
+      ...(type.colour && { colour: type.colour }),
+      colours, swallows,
       normalSize: normal.size,
       measure: shape.width,
       hyphenate: layout.typography?.hyphenation === 'english',
@@ -347,9 +421,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   /** An empty paragraph closes up, unless it is the `only` place to write in its block. */
   function paragraph(node: Node, position: number, given: State, joined: boolean, only: boolean) {
     const start = position + 1;
-    let state = given;
+    let state = opened(node, given);
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
-    if (own) state = declared({ ...given, align: own, indent: 0 }, String(node.attrs.open), true);
+    if (own) state = declared({ ...state, align: own, indent: 0 }, String(node.attrs.open), true);
     if (!only && !prints(node, context.prefix) && !runIn && !label) {
       if (!writingIn(node, position)) {
         sheet.blocks.push({ node, position, start, lines: [], baselines: [], marks: [], top: column.bottom, bottom: column.bottom, x: state.left, width: 0 });
@@ -377,7 +451,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     afterHeading = false;
     const set = lines(node, start, shaped(state, { indent }), face(state), lead);
     const struck = set.some(({ height }) => height) ? undefined : fonts(face(state)).measure('x');
-    place(node, position, start, set, leadingOf(state), marks, extra ?? struck);
+    // The last paragraph of a group can end outside it, in the type around the group.
+    const ended = given.trailing?.node === node ? { ...state, leading: given.trailing.leading } : state;
+    place(node, position, start, set, leadings(node, ended, set), marks, extra ?? struck);
     footnotes(node, start);
   }
 
@@ -397,7 +473,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   function footnotes(node: Node, start: number) {
     node.forEach((child, offset) => {
       if (child.type.name !== 'latex_inline') return;
-      const body = /^\\footnote(?:text)?\s*(?:\[[^\]]*\])?\s*\{([\s\S]*)\}$/.exec(String(child.attrs.source).trim())?.[1];
+      const body = /^\\(?:footnote(?:text)?|thanks)\s*(?:\[[^\]]*\])?\s*\{([\s\S]*)\}$/.exec(String(child.attrs.source).trim())?.[1];
       if (body === undefined) return;
       const position = start + offset;
       let content = cache.notes.get(child);
@@ -449,7 +525,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     /** Set one bold paragraph, with any number hanging to its left. */
     function print(size: 'normalsize' | 'large' | 'Large' | 'huge' | 'Huge', align: State['align'], number?: string, above?: string) {
       const font = rules.size(size);
-      const type = { ...roman, bold: true, size: font.size };
+      const type = { ...roman, bold: true, size: font.size, ...(state.colour && { colour: state.colour }) };
       const look: Look = { font: fonts(type), rise: 0 };
       if (above) return { type, look, leading: font.leading * state.stretch };
       const hang = number ? look.font.measure(number).width + look.font.quad : 0;
@@ -580,7 +656,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
 
   function quotation(node: Node, position: number, state: State, joined: boolean, source: string) {
     const abstract = isEditableLatexAbstract(node);
-    let inside = state;
+    let inside = opens(state, source);
     if (abstract) {
       if (!rules.titlePage && !rules.narrow) {
         const { size, leading } = rules.size('small');
@@ -590,7 +666,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       if (rules.titlePage || rules.narrow) return visit(node, position + 1, state);
     }
     const spacing = rules.list(state.lists, undefined, state.paragraphGap, em(state), inside.small);
-    const style = latexQuotationStyle(abstract ? '\\begin{quotation}' : source, rules.quad);
+    const style = latexQuotationStyle(abstract ? '\\begin{quotation}' : source, em(inside));
     if (style?.name === 'quotation') {
       spacing.paragraph = 0;
       spacing.flex.paragraph = [texPoint, 0];
@@ -603,6 +679,12 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       item();
       visit(node, position + 1, inside);
     });
+  }
+
+  /** The state after declarations that follow the opening of an environment. */
+  function opens(state: State, source: string) {
+    const declarations = source.slice(/^\\begin\s*\{[^{}]*\}/.exec(source)?.[0].length ?? 0).trim();
+    return isLatexDeclaration(declarations) ? declared(state, '{' + declarations + ' ', true) : state;
   }
 
   function abstractTitle(node: Node, position: number, state: State) {
@@ -667,6 +749,23 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     closed = true;
   }
 
+  /** The people `\and` puts side by side, each as a field of their own at its place in the line. */
+  function titleAuthors(node: Node) {
+    let parts = cache.authors.get(node);
+    if (!parts) {
+      parts = [];
+      let from = 0;
+      node.forEach((child, offset) => {
+        if (!isLatexAuthorBreak(child)) return;
+        parts!.push({ offset: from, node: node.cut(from, offset) });
+        from = offset + child.nodeSize;
+      });
+      parts.push({ offset: from, node: from ? node.cut(from) : node });
+      cache.authors.set(node, parts);
+    }
+    return parts;
+  }
+
   /** A title, on a sheet of its own where the class gives it a page. */
   function title(node: Node, position: number, state: State) {
     if (rules.titlePage) turn(state);
@@ -677,15 +776,20 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const set = (column: Column, blocks: SetBlock[], width: number, screen: boolean) => setTitle(node, position, {
       column,
       lines: (part, start, size) => lines(part, start, { left: 0, width, indent: 0, align: 'center' }, { ...face(state), size }),
+      parts: titleAuthors,
+      leadings: (part, { size, leading }, set) => leadings(part, { ...state, align: 'center', size, leading: leading / state.stretch }, set),
+      natural: (part, start, size) => lines(part, start, { left: 0, width: 1e5, indent: 0, align: 'left' }, { ...face(state), size }),
+      width,
       height: (size) => fonts({ ...face(state), size }).measure('x').height,
       add: (block) => blocks.push({
         ...block, x: block.lines.length ? Math.min(...block.lines.map(({ x }) => x)) : 0, width: Math.max(0, ...block.lines.map(({ width }) => width)),
-        opening: block.lines.length ? column.open() : undefined, penalties: { club: never, line: never },
+        opening: block.lines.length || block.parts ? column.open() : undefined, penalties: { club: never, line: never },
       }),
       notes: (part, start) => screen && footnotes(part, start),
       writing: (part, at) => screen && writingIn(part, at),
       fill: (weight) => screen && fill({ order: 1, weight }),
       sizes: { title: { size: titleSize, leading: titleLeading * state.stretch }, byline: { size, leading: leading * state.stretch }, leading: leadingOf(state) },
+      byline: { quad: fonts({ ...face(state), size }).quad, inset: layout.typography?.table.separation ?? 6 * texPoint },
       page: rules.titlePage,
       em: em(state),
       around: { gap: top + partial + state.paragraphGap, flex: flex.top },
@@ -741,7 +845,8 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     }
     const open = String(node.attrs.open ?? '');
     if (open.startsWith('{')) {
-      visit(node, position + 1, declared(state, open, /\\par(?![A-Za-z@])/.test(String(node.attrs.close))));
+      const closes = /\\par(?![A-Za-z@])|\n[ \t]*\n/.test(String(node.attrs.close));
+      visit(node, position + 1, { ...declared(state, open, true), trailing: closes ? undefined : { node: node.lastChild!, leading: state.leading } });
       return;
     }
     visit(node, position + 1, state);
@@ -869,8 +974,11 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   }
 
   /** A block the host draws. Floats, equations and front matter differ in the room around them. */
-  function object(node: Node, position: number, state: State, joined: boolean) {
+  function object(node: Node, position: number, given: State, joined: boolean) {
     const source = latexNodeSource(node);
+    const floats = /^\\begin\s*\{(?:figure|table|algorithm)\*?\}/.test(resolveLatexConditionals(source, context.prefix).trimStart());
+    // The type around a float stays outside it.
+    const state: State = floats ? { ...given, ...normal, ...plain } : given;
     const width = measure - state.left - state.right;
     const text = latexTextTable(node);
     const drawnTable = text && table(text.table, position + text.offset, state, node);
@@ -887,7 +995,6 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const drawnHeight = extent.height + extent.depth;
     const total = captioned?.height ?? drawnHeight;
     const hint = captioned && isUnwrittenCaption(captioned.block.node) ? total - drawnHeight : 0;
-    const floats = /^\\begin\s*\{(?:figure|table|algorithm)\*?\}/.test(resolveLatexConditionals(source, context.prefix).trimStart());
     // A float leaves a run-in heading waiting for its paragraph.
     if (!floats) settle(state);
     if (floats) {
@@ -959,6 +1066,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
         return;
       }
       const state = { ...outer, stretch: spacing.get(position) ?? initial };
+      if (node.type.name === 'paragraph' && !String(node.attrs.open ?? '').startsWith('{')) outer = changed(node, outer);
       // Text straight above without a blank line keeps the paragraph going.
       const equation = previous?.type.name === 'latex_display_math';
       const follows = equation || (previous?.type.name === 'paragraph' && prints(previous, context.prefix));
@@ -984,6 +1092,11 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           return visit(node, position + 1, state);
         case 'latex_raw': {
           const source = String(node.attrs.source).trim();
+          if (latexHiddenCommand(source)) {
+            outer = adjusted(outer, source);
+            sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top: column.bottom, bottom: column.bottom, x: state.left, width: 0 });
+            return;
+          }
           if (rules.letter && readLatexLetterSetting(node)) return;
           const boundary = latexBreakCommand(source);
           if (boundary) {

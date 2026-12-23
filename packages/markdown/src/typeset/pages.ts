@@ -383,7 +383,8 @@ export function printPages(
       marks: marksOf(folio, page, left),
       columns: filled.slice(page * columns, (page + 1) * columns).map(({ rows, notes }, column) => {
         const height = notes.reduce((sum, note) => sum + note.bottom - note.top, 0);
-        let y = layout.height - layout.bottom - height;
+        // The last note hangs below the text, by the depth of its strut.
+        let y = layout.height - layout.bottom - height + (notes.length ? 0.3 * rules.size('footnotesize').leading : 0);
         const foot = y;
         const footnotes = notes.flatMap((note) => {
           const set = rowsOf([note], y - note.top);

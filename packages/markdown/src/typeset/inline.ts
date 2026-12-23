@@ -1,8 +1,11 @@
 import type { Mark, Node } from 'prosemirror-model';
 import { hyphenateLatexEnglish } from '../latex-hyphenation';
 import { latexHorizontalSpace, latexHorizontalWidth } from '../latex-horizontal-space';
+import { latexHiddenCommand } from '../latex-hidden';
+import { isLatexDeclaration, latexDeclarations, latexPresentationColour } from '../latex-presentation';
 import { latexBreakPenalty, latexInlineFlow, latexInlineRule, latexLineBreakSkip } from '../latex-paragraph';
 import { latexFontSize, texPoint } from '../latex-size-table';
+import { latexParagraphSkip } from '../latex-vertical-space';
 import type { LatexPrintedText } from '../latex-macros';
 import { breakLines, type BreakOptions, type Item, type Skip } from './break-lines';
 import type { Extent, Font, Fonts, TextFace } from './fonts';
@@ -27,6 +30,12 @@ export type InlineContext = {
   fonts: Fonts;
   /** The face of undecorated text. */
   face: TextFace;
+  /** The colour of undecorated text, when the writer chose one. */
+  colour?: string;
+  /** The names of colours, for commands that change it. */
+  colours: ReadonlyMap<string, string>;
+  /** Whether a command takes the space typed after it, as those named in letters do. */
+  swallows(source: string): boolean;
   /** The document's body size, which size commands scale from. */
   normalSize: number;
   /** The width of a line, for lengths given as a share of it. */
@@ -63,7 +72,7 @@ export type Line = {
   after?: number;
 };
 
-type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; maths?: readonly MathsMark[]; rule?: { rise: number; height: number }; printed?: boolean; /** Printed by a command, which holds no caret inside. */ atom?: true };
+type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; maths?: readonly MathsMark[]; rule?: { rise: number; height: number }; printed?: boolean; /** Room asked for below the line this stands in. */ below?: number; /** Printed by a command, which holds no caret inside. */ atom?: true };
 /** What a mark or a command does to the text inside it. */
 type Style = { style: string; size?: string; colour?: string; href?: string; open?: string };
 
@@ -78,10 +87,19 @@ function flat(content: readonly LatexPrintedText[], around: readonly Style[]): {
   });
 }
 
+/** The changes of type in force, each with the groups it stands in. */
+type Ambient = { marks: readonly Mark[]; style: Style };
+/** The styles of some content, with each change of type after the groups around it. */
+function styled(marks: readonly Mark[], ambient: readonly Ambient[]) {
+  const styles = stylesOf(marks);
+  for (const { marks: around, style } of ambient.toReversed()) styles.splice(around.length, 0, style);
+  return styles;
+}
+
+const boxed = (styles: readonly Style[]) => styles.some(({ style }) => style === 'box');
 const isUrl = (open: string | undefined) => /^\\url\b/.test(open ?? '');
 /** The places the url package breaks an address, and what each costs. */
 const urlBreak = /(?<=:)(?!:)|(?<=[.@\\/!_|;>\]),?&'+=#](?<!:\/))(?!$)/;
-const labelCommand = /^\\label\s*\{[^{}]*\}$/;
 const isSpace = /^[ \t\r\n\f]+/;
 /** Script sizes LaTeX pairs with each text size, in points. */
 const scripts = [[5, 5], [6, 5], [7, 5], [8, 6], [9, 6], [10, 7], [10.95, 8], [12, 8], [14.4, 10], [17.28, 12], [20.74, 14.4], [24.88, 20.74]] as const;
@@ -105,11 +123,11 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   let spaced: Piece | undefined;
 
   function appearance(styles: readonly Style[]) {
-    const key = styles.map(({ style, size, colour, href, open }) => [style, size, colour, href, isUrl(open)].join()).join('|');
+    const key = styles.map(({ style, size, colour, href, open }) => [style, size, colour, href, style === 'declared' ? open : isUrl(open)].join()).join('|');
     const known = looks.get(key);
     if (known) return known;
     const face = { ...context.face };
-    const look: Omit<Look, 'font'> = { rise: 0 };
+    const look: Omit<Look, 'font'> = { rise: 0, ...(context.colour && { colour: context.colour }) };
     let solid = false;
     let script = false;
     for (const { style, ...attrs } of styles) {
@@ -123,11 +141,26 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         case 'em':
           face.italic = !context.face.italic;
           break;
+        case 'upright':
+          face.italic = false;
+          break;
+        case 'medium':
+          face.bold = false;
+          break;
+        case 'roman':
         case 'sans':
         case 'mono':
         case 'smallCaps':
           face.family = style;
           break;
+        case 'declared': {
+          const { family, bold, italic, size, scale, colour } = latexDeclarations(attrs.open!, 0, context.normalSize);
+          Object.assign(face, { ...(family && { family }), ...(bold !== undefined && { bold }), ...(italic !== undefined && { italic }) });
+          face.size = size ?? (scale === undefined ? face.size : scale * context.normalSize);
+          const paint = latexPresentationColour(colour, context.colours);
+          if (paint) look.colour = paint;
+          break;
+        }
         case 'size':
           if (attrs.size) face.size = latexFontSize(attrs.size, context.normalSize)?.size ?? face.size;
           break;
@@ -152,7 +185,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         }
       }
       // ulem sets each word as a box, which can no longer be hyphenated.
-      if (style === 'underline' || style === 'strike' || style === 'highlight') solid = true;
+      if (style === 'underline' || style === 'strike' || style === 'highlight' || style === 'box') solid = true;
     }
     const entry = { look: { ...look, font: fonts(face) }, solid, script };
     looks.set(key, entry);
@@ -190,6 +223,15 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
     for (const character of text) follow(character);
   }
 
+  /** The dots TeX prints are full stops, each with a little room after it. */
+  function ellipsis(from: number, to: number, look: Look) {
+    const { width } = look.font.measure('.');
+    for (let dot = 0; dot < 3; dot++)
+      pieces.push({ kind: 'box', width, from, to, text: '.', look, atom: true }, { kind: 'kern', width: look.font.stretch, from, to });
+    // The last one ends a sentence, like any other.
+    factor = 3000;
+  }
+
   /** An address stands for its whole command, and breaks between its parts. */
   function address(value: string, from: number, to: number, look: Look) {
     for (const [index, part] of value.split(urlBreak).entries()) {
@@ -214,7 +256,10 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         // Neighbouring spaces print as one. The caret still has a place in each.
         if (last?.kind === 'glue' && last.look) last.to = start + at + blank.length;
         else if (last && last === spaced) pieces.push((spaced = { kind: 'box', width: 0, from: start + at, to: start + at + blank.length, look }));
-        else space(look, start + at, start + at + blank.length);
+        else {
+          if (boxed(styles)) pieces.push({ kind: 'penalty', cost: 10_000, from: start + at, to: start + at });
+          space(look, start + at, start + at + blank.length);
+        }
         at += blank.length;
         continue;
       }
@@ -235,8 +280,12 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   function printed(content: readonly LatexPrintedText[], from: number, to: number, marks: readonly Style[]) {
     for (const { text, styles } of flat(content, marks)) {
       const { look, script } = appearance(styles);
-      for (const part of text.split(/([ \t\r\n\f]+|\u00a0)/)) {
+      for (const part of text.split(/([ \t\r\n\f]+|\u00a0|…)/)) {
         if (!part) continue;
+        if (part === '…' && !look.font.css.family.includes('mono')) {
+          ellipsis(from, to, look);
+          continue;
+        }
         if (part === '\u00a0') pieces.push({ kind: 'penalty', cost: 10_000, from, to: from });
         if (/^[ \t\r\n\f\u00a0]/.test(part)) space(look, from, from);
         else {
@@ -247,11 +296,18 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
     }
   }
 
+  /** Whether anything stands on the first line yet. */
+  const begun = () => noIndent || segments.length > 1 || pieces.some(({ kind, text, node, rule }) => kind === 'box' && (text || node || rule));
+
   let offset = 0;
+  let ambient: Ambient[] = [];
+  /** What was in force before each \begingroup still open. */
+  const groups: Ambient[][] = [];
   for (const child of content) {
     const from = offset;
     const to = (offset += child.nodeSize);
-    const styles = stylesOf(child.marks);
+    ambient = ambient.filter(({ marks }) => marks.every((mark) => child.marks.includes(mark)));
+    const styles = styled(child.marks, ambient);
     const { look } = appearance(styles);
     if (slanted && !look.font.css.style.includes('italic')) {
       // \textit and \emph add this before anything but a full stop or comma.
@@ -264,7 +320,9 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
     }
     if (child.isText) {
       text(child.text!, from, styles);
-      if (look.font.css.style.includes('italic') && !context.face.italic) slanted = { font: look.font, text: child.text! };
+      // A declaration in braces leaves that out.
+      const command = child.marks.some(({ type, attrs }) => (attrs.style ?? type.name) === 'em' && !String(attrs.open ?? '').startsWith('{'));
+      if (command && look.font.css.style.includes('italic') && !context.face.italic) slanted = { font: look.font, text: child.text! };
       continue;
     }
     const source = String(child.attrs.source ?? '').trim();
@@ -277,13 +335,40 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
       continue;
     }
     if (flow === 'no-indent') {
-      if (segments.length === 1 && !pieces.length) noIndent = true;
+      if (segments.length === 1 && !begun()) noIndent = true;
       continue;
     }
     if (child.type.name === 'latex_inline') {
+      const declaration = isLatexDeclaration(source);
+      const hidden = declaration ? 'setting' : latexHiddenCommand(source);
+      if (hidden) {
+        if (declaration) ambient.push({ marks: child.marks, style: { style: 'declared', open: source } });
+        else if (source === '\\begingroup') groups.push([...ambient]);
+        else if (source === '\\endgroup') ambient = groups.pop() ?? ambient;
+        const object = context.object?.(child, from);
+        const last = pieces.at(-1);
+        // A setting leaves nothing in the line, not even a place that keeps a space beside it.
+        const mark: Piece = { kind: hidden === 'place' ? 'box' : 'kern', width: 0, from, to, look, ...(object && { node: child, extent: object }) };
+        if (!last || last === spaced || (hidden === 'place' ? last.kind === 'glue' : /^%|[A-Za-z]$/.test(source))) spaced = mark;
+        pieces.push(mark);
+        continue;
+      }
+      if (source === '\\-') {
+        pieces.push({ kind: 'hyphen', before: look.font.measure('-').width, after: 0, mark: true, from, to, look });
+        continue;
+      }
       const penalty = latexBreakPenalty(source);
       if (penalty !== undefined) {
         pieces.push({ kind: 'penalty', cost: penalty, from, to });
+        continue;
+      }
+      const below = latexParagraphSkip(source, look.font.quad, look.font.xHeight);
+      if (below) {
+        const last = pieces.at(-1);
+        // Above a paragraph the room comes before its first line instead, which the caller sees to.
+        const mark: Piece = { kind: 'kern', width: 0, from, to, look, ...(begun() && { below: below.height }) };
+        if (!last || last.kind === 'glue' || last === spaced) spaced = mark;
+        pieces.push(mark);
         continue;
       }
       const gap = latexHorizontalSpace(source);
@@ -303,8 +388,16 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
       const note = context.note?.(child, from);
       if (note !== undefined) {
         const size = scriptSize(context.face.size);
+        // The text of a note written apart from its mark leaves none.
+        if (/^\\footnotetext\b/.test(source)) {
+          pieces.push((spaced = { kind: 'box', width: 0, from, to, look }));
+          continue;
+        }
         const mark: Look = { font: fonts({ ...context.face, family: 'roman', bold: false, italic: false, size }), rise: raise * context.face.size };
-        pieces.push({ kind: 'box', width: mark.font.measure(note).width + scriptSpace, from, to, text: note, look: mark });
+        // Those of a title hang past the end of the line.
+        const width = /^\\thanks\b/.test(source) ? 0 : mark.font.measure(note).width + scriptSpace;
+        pieces.push({ kind: 'box', width, from, to, text: note, look: mark });
+        if (/[a-z]$/.test(source)) spaced = pieces.at(-1);
         // The sentence space after the mark is the one the text before it asked for.
         continue;
       }
@@ -314,7 +407,10 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         continue;
       }
       if (label) {
+        // A space typed as a command is the same after any character.
+        if (source === '\\') factor = 1000;
         printed(label, from, to, styles);
+        if (child.attrs.label === null && context.swallows(source)) spaced = pieces.at(-1);
         continue;
       }
     }
@@ -331,14 +427,6 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
       continue;
     }
     const object = context.object?.(child, from);
-    if (labelCommand.test(source)) {
-      // A label prints nothing. Its marker takes no room on the line.
-      const last = pieces.at(-1);
-      const label: Piece = { kind: 'box', width: 0, from, to, look, ...(object && { node: child, extent: object }) };
-      if (!last || last === spaced || last.kind === 'glue') spaced = label;
-      pieces.push(label);
-      continue;
-    }
     if (!object) continue;
     pieces.push({ kind: 'box', width: object.width, from, to, look, node: child, extent: object });
     factor = 1000;
@@ -433,6 +521,9 @@ export type Lead = {
   /** Its words stand nowhere in the document, such as the number of a figure. */
   fixed?: true;
 };
+/** A place in the text that takes no room, with the marker the host draws for it. */
+const emptyCell = ({ from, to, look, node, extent }: Piece, x: number): Cell =>
+  ({ x, width: 0, from, to, look: look!, ...(node && extent ? { kind: 'object', node, extent } : { kind: 'space' }) });
 const endless: Skip = { width: 0, stretch: 0, shrink: 0, fill: 1 };
 
 /** Set a paragraph in lines. Offsets in the result count from the start of its content. */
@@ -479,7 +570,7 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
       const items = set.slice(line.from, line.to);
       const before = set[line.from - 1];
       if (row && before?.kind === 'hyphen' && items[0]) items[0] = { ...items[0], width: (items[0] as { width: number }).width + before.after } as Piece;
-      if (row === 0) for (const piece of pieces.slice(0, first)) if (piece.look) cells.push({ kind: 'space', x: x + indent, width: 0, from: piece.from, to: piece.to, look: piece.look });
+      if (row === 0) for (const piece of pieces.slice(0, first)) if (piece.look) cells.push(emptyCell(piece, x + indent));
       for (const piece of items) {
         if (piece.kind === 'penalty' || piece.kind === 'hyphen') continue;
         const { from, look } = piece;
@@ -521,6 +612,7 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
       if (final) {
         let after = ends ?? x;
         for (const piece of pieces.slice(last)) {
+          if (piece.kind === 'kern' && piece.look) cells.push(emptyCell(piece, after));
           if (piece.kind !== 'glue' || !piece.look) continue;
           // Show each typed space, though none of them prints.
           const width = piece.look.font.space * Math.max(1, piece.to - piece.from);
@@ -528,6 +620,9 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
           after += width;
         }
       }
+      const below = set.slice(line.from, final ? undefined : line.to).reduce((sum, piece) => sum + (piece.below ?? 0), 0)
+        + (final ? pieces.slice(last).reduce((sum, piece) => sum + (piece.below ?? 0), 0) : 0);
+      const after = below + (final ? skip ?? 0 : 0);
       lines.push({
         from: row ? lines.at(-1)!.to : start,
         to,
@@ -536,7 +631,7 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
         height,
         depth,
         cells,
-        ...(final && skip && { after: skip }),
+        ...(after && { after }),
       });
     }
   }

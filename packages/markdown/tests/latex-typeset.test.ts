@@ -225,7 +225,7 @@ test('a note prints what its commands do, and shows the source of one nothing ca
     '\\documentclass{article}\n\\newcommand{\\name}{Kept}\n\\begin{document}\nText\\footnote{\\label{n}\\name{} is \\emph{here}, \\unknown{x}.}\n\\end{document}\n',
   );
   const [note] = typeset(doc).sheets[0]!.footnotes;
-  const printed = note!.lines.flatMap(({ cells }) => cells.map((cell) => (cell.kind === 'text' ? cell.text : ' ')));
+  const printed = note!.lines.flatMap(({ cells }) => cells.map((cell) => (cell.kind === 'text' ? cell.text : cell.width ? ' ' : '')));
   expect(printed.join('')).toBe('Kept is here, \\unknown{x}.');
 });
 

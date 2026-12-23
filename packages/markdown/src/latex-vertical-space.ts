@@ -1,4 +1,5 @@
 import { latexLength } from './latex-lengths';
+import { texPoint } from './latex-size-table';
 import { commandEnd, groupAt, whitespaceEnd } from './latex-syntax';
 
 /** The infinite part of TeX glue. Only the highest non-zero order stretches. */
@@ -17,6 +18,18 @@ export function latexVerticalLength(length: string, fixed: (value: string) => nu
   if (Number.isFinite(weight)) return { height: 0, fill: { order: 2 as const, weight } };
   const height = fixed(length);
   if (height !== undefined) return { height, fill: undefined };
+}
+
+/** \smallskip and its larger siblings, with the most each stretches or shrinks. */
+const namedSkips = new Map([['\\smallskip', [3, 1]], ['\\medskip', [6, 2]], ['\\bigskip', [12, 4]]] as const);
+
+/** The room a command puts under the line it stands in, or above a paragraph it opens. */
+export function latexParagraphSkip(source: string, em: number, ex: number) {
+  const [height, flex] = namedSkips.get(source as '\\bigskip') ?? [];
+  if (height && flex) return { height: height * texPoint, flex: flex * texPoint };
+  const space = latexVerticalSpace(source);
+  if (!space || space.fill || space.end !== source.length) return;
+  return { height: space.height * (space.unit === 'em' ? em : space.unit === 'ex' ? ex : 1), flex: 0 };
 }
 
 /** Read a fixed or flexible \vspace command while retaining its authored span. */

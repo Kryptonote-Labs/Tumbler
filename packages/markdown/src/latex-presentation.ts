@@ -1,6 +1,7 @@
 import { latexLength } from './latex-lengths';
 import { texPoint } from './latex-typography';
 import { resolveLatexColour } from './latex-colour';
+import { readTableColour } from './latex-table-colour';
 import { commandEnd, environmentAt, groupAt, latexCommands, latexDocumentStartCommands, whitespaceEnd } from './latex-syntax';
 
 import { latexFontSize } from './latex-size-table';
@@ -43,9 +44,11 @@ export function latexDeclarations(source: string, start = 0, normalSize = 10 * t
       bold = face.bold ?? bold;
       italic = face.italic ?? italic;
     } else if (command === 'color' || command === 'fontsize' || command === 'rowcolors') {
-      const first = groupAt(source, whitespaceEnd(source, next));
+      const at = whitespaceEnd(source, next);
+      const model = command === 'color' ? groupAt(source, at, '[', ']') : undefined;
+      const first = groupAt(source, model ? whitespaceEnd(source, model.end) : at);
       if (!first) break;
-      const value = source.slice(first.from, first.to).trim();
+      const value = source.slice(model ? at : first.from, model ? first.end : first.to).trim();
       end = first.end;
       if (command === 'color') {
         colour = value;
@@ -72,9 +75,19 @@ export function latexDeclarations(source: string, start = 0, normalSize = 10 * t
   return { end, family, bold, italic, size, leading, scale, colour, rows };
 }
 
+/** Where one declaration ends, without taking the text after it. */
+export function latexDeclarationEnd(source: string, position: number) {
+  const next = commandEnd(source, position);
+  const command = source.slice(position + 1, next);
+  const end = command === 'color' || command === 'fontsize'
+    ? latexDeclarations(/^\\(?:color\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}|fontsize\s*\{[^{}]*\}\s*\{[^{}]*\})/.exec(source.slice(position))?.[0] ?? '').end
+    : command === 'selectfont' || typefaces.has(command) || latexFontSize(command, 1) ? next - position : 0;
+  if (end) return source.startsWith('{}', position + end) ? end + 2 : end;
+}
+
 /** Whether some source only changes the type of the text after it, such as `\small`. */
 export function isLatexDeclaration(source: string) {
-  const text = source.trim();
+  const text = source.trim().replace(/\{\}$/, '');
   return text.length > 1 && !text.includes('\\rowcolors') && latexDeclarations(text).end === text.length;
 }
 
@@ -102,7 +115,7 @@ export function latexSectionPresentation(prefix: string, normalSize?: number) {
 }
 
 export function latexPresentationColour(name: string | undefined, colours: ReadonlyMap<string, string>) {
-  return name ? resolveLatexColour(name, colours) : undefined;
+  return name ? name.startsWith('[') ? readTableColour(name, colours) : resolveLatexColour(name, colours) : undefined;
 }
 
 export type LatexRunningSlot = 'L' | 'C' | 'R';

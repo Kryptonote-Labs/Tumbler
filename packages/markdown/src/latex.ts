@@ -30,7 +30,11 @@ export { readLatexHyperref } from './latex-links';
 import { latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
-import { latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexDeclarationEnd, latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexHiddenEnd } from './latex-hidden';
+import { latexSymbols } from './latex-symbols';
+export { latexHiddenCommand } from './latex-hidden';
+export { isLatexDeclaration } from './latex-presentation';
 import { latexInlineControlEnd, latexInlineFlow } from './latex-paragraph';
 import { latexHorizontalSpace } from './latex-horizontal-space';
 export { latexHorizontalSpace, latexHorizontalWidth } from './latex-horizontal-space';
@@ -341,7 +345,10 @@ function inline(
         else if (character === '\\' && !escaped.has(command)) {
           const space = latexVerticalSpace(source, position) ?? latexHorizontalSpace(source, position);
           const flowEnd = space?.end ?? latexInlineControlEnd(source, command, end);
+          const length = context.macros.has(command.slice(1)) ? undefined : latexHiddenEnd(source, position) ?? latexDeclarationEnd(source, position) ?? 0;
           if (flowEnd !== undefined) end = flowEnd;
+          else if (length) end = position + length;
+          else if (length === 0 && latexSymbols.has(command.slice(1))) end += Number(source.startsWith('{}', end)) * 2;
           else {
             if (source[end] === '*') end++;
             for (;;) {

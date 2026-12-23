@@ -45,11 +45,12 @@ type Tools = {
 };
 
 /** Words end where their last letter does. TeX drops the space after them. */
-function printedWidth(lines: readonly Line[]) {
+export function printedWidth(lines: readonly Line[]) {
   const last = lines[0]?.cells.findLast((cell) => cell.kind !== 'space');
   return last ? last.x + last.width : 0;
 }
-const shifted = (line: Line, by: number): Line =>
+/** A line moved across the page. */
+export const shifted = (line: Line, by: number): Line =>
   ({ ...line, x: line.x + by, cells: line.cells.map((cell) => ({ ...cell, x: cell.x + by })) });
 
 /**
