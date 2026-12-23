@@ -8,6 +8,7 @@ import {
   baseKeymap,
   chainCommands,
   createParagraphNear,
+  liftEmptyBlock,
   splitBlockAs,
 } from 'prosemirror-commands';
 import { refreshLatexHeadingContents } from './latex-contents';
@@ -429,7 +430,17 @@ export function latexState(
     }
     return true;
   };
-  const enter = chainCommands(splitListItem(schema.nodes.list_item!), createParagraphNear, appendParagraph, split);
+  // An empty last line ends the list, quote or environment it is in. An included file keeps its lines.
+  const leaveBlock: Command = (state, dispatch) => {
+    const { $from } = state.selection;
+    if ($from.depth < 2) return false;
+    const around = $from.node(-1);
+    const item = around.type === schema.nodes.list_item;
+    const leaves = item || (around.childCount > 1 &&
+      (around.type === schema.nodes.blockquote || around.type === schema.nodes.latex_container));
+    return leaves && $from.indexAfter(-1) === around.childCount && liftEmptyBlock(state, dispatch);
+  };
+  const enter = chainCommands(splitListItem(schema.nodes.list_item!), createParagraphNear, leaveBlock, appendParagraph, split);
   const continueParagraph: Command = (state, dispatch, view) => enter(state, dispatch && (tr => {
     const { latexAlignment, open, close } = state.selection.$from.parent.attrs;
     const next = tr.selection.$from;
