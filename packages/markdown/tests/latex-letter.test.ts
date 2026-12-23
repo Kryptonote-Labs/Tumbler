@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { latexState } from '../src/latex-editor';
+import { latexLetterLine, letterEdge, writeLatexLetterLine, type LatexLetterLine } from '../src/latex-letter-keys';
 import { latexEffectivePrefix, latexFields, latexLetterPart, latexNumbering, latexPageLayout, parseLatex, replaceLatexSource, serializeLatex } from '../src/latex';
 import { createCache, createFonts, setDocument } from '../src/typeset';
 import { Fragment, type Node } from 'prosemirror-model';
@@ -125,4 +126,25 @@ test('a signature stands as far below the closing as TeX puts it', () => {
   const found = lines(letter(full, '\\signature{A}\n'));
   const closing = found.findIndex((_, index) => index > 4 && found[index + 1]!.y - found[index]!.y > 40);
   expect(found[closing + 1]!.y - found[closing]!.y).toBeCloseTo(71.73, 1);
+});
+
+test('optional lines are added where they print, and an empty one can be deleted', () => {
+  let state = EditorState.create({ doc: parseLatex(letter('\\begin{letter}{A}\n\\opening{Hi}\n\nText.\n\n\\closing{Bye}\n\\end{letter}', '\\date{}\n')) });
+  const write = (line: LatexLetterLine, text = '') => {
+    writeLatexLetterLine(line)(state, (tr) => { state = state.apply(tr); });
+    if (text) state = state.apply(state.tr.insertText(text));
+  };
+  write('encl', 'Log');
+  write('cc', 'Crew');
+  write('address', 'Hull');
+  write('date');
+  const saved = serializeLatex(state.doc);
+  expect(saved).toContain('\\closing{Bye}\n\\cc{Crew}\n\\encl{Log}\n\\end{letter}');
+  expect(saved).toContain('\\address{Hull}');
+  expect(saved).toContain('\\date{\\today}');
+  const empty = parseLatex(letter('\\begin{letter}{A}\n\\opening{Hi}\n\nText.\n\n\\closing{Bye}\n\\cc{}\n\\end{letter}'));
+  const line = latexLetterLine({ doc: empty, selection: TextSelection.atStart(empty) }, 'cc')!;
+  state = EditorState.create({ doc: empty, selection: TextSelection.create(empty, line.position + 1) });
+  letterEdge(true)(state, (tr) => { state = state.apply(tr); });
+  expect(serializeLatex(state.doc)).not.toContain('\\cc');
 });
