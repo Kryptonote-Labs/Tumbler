@@ -115,14 +115,14 @@ export function createColumn(topSkip: number) {
       last = 0;
       lastFlex = rigid;
     },
-    /** Something of no height that keeps the gaps below it at the top of a page. */
-    anchor() {
+    /** Something of no height that keeps the gaps below it at the top of a page. After `turned`, a page break comes before it. */
+    anchor(turned = false) {
       if (empty) y = topSkip;
       else y += glue;
       glue = last = 0;
       anchored = y;
       // A new page leaves an empty box behind, so the line below keeps its full baseline skip.
-      depth ??= 0;
+      depth = turned ? 0 : (depth ?? 0);
       empty = false;
     },
     /** Place a line and return its baseline. */
