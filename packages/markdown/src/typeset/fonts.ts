@@ -2,7 +2,8 @@ import type { LatexDocumentFont } from '../latex-document-fonts';
 import { texPoint } from '../latex-size-table';
 import { tfm, type FontMetrics } from './tfm';
 
-export type Extent = { width: number; height: number; depth: number };
+/** `short` marks an equation that sits closer to the short line above it. */
+export type Extent = { width: number; height: number; depth: number; short?: boolean };
 /** Measures text in a CSS font. A canvas context does this in the browser. */
 export type MeasureText = (text: string, font: string) => Extent;
 

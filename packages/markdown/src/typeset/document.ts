@@ -572,6 +572,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const extent = equation?.extent ?? (found as Extent);
     let top: number;
     let float: SetBlock['float'];
+    let short: boolean | undefined;
     const floats = /^\\begin\s*\{(?:figure|table|algorithm)\*?\}/.test(resolveLatexConditionals(source, context.prefix).trimStart());
     // A float leaves a run-in heading waiting for its paragraph.
     if (!floats) settle(state);
@@ -597,7 +598,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
         }
       }
       const rows = /^\\begin\s*\{(?:align|gather|multline)/.test(String(node.attrs.open));
-      const short = equation && !rows && (end === undefined || (layout.mathIndent === undefined && equation.left > end + 2 * em(state)));
+      short = equation
+        ? !rows && (end === undefined || (layout.mathIndent === undefined && equation.left > end + 2 * em(state)))
+        : (found as Extent).short;
       const big = rules.points > 10;
       const gap = rules.points * texPoint;
       const flex: Flex = [(big ? 3 : 2) * texPoint, (rules.points > 11 ? 7 : big ? 6 : 5) * texPoint];
@@ -619,7 +622,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       column.skip(leadingOf(state) / 2);
       afterHeading = false;
     }
-    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) });
+    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: short ? { ...extent, short } : extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) });
   }
 
   function visit(parent: Node, from: number, outer: State) {
