@@ -795,7 +795,7 @@ function environmentBlock(source: string, position: number, before: string, cont
   }
   const block = source.slice(position, end);
   return {
-    node: floatBlock(block, before, context) ?? tabularBlock(block, before, context) ?? schema.nodes.latex_raw!.create({ before, source: block }),
+    node: textObject(block, before, context) ?? schema.nodes.latex_raw!.create({ before, source: block }),
     end,
   };
 }
@@ -852,6 +852,10 @@ function tabularBlock(source: string, before: string | null, context: SourceCont
   return schema.nodes.latex_float!.create({ before, open: parts.before, close: '' },
     [caption, table.type.create({ before: null, open: opening, close: table.attrs.close }, table.content)]);
 }
+
+/** A figure or table whose caption or cells are text. A long table with a caption reads as a figure does. */
+const textObject = (source: string, before: string | null, context: SourceContext) =>
+  floatBlock(source, before, context) ?? tabularBlock(source, before, context);
 
 /** A bare group can use an earlier break across whitespace, comments and page state. */
 function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {
@@ -1864,7 +1868,7 @@ export function updateLatexNodeSource<T extends Transform>(transform: T, positio
   if (!node || !(isLatexFloat(node) || isLatexTable(node))) return updateNodeSource(transform, position, value);
   if (blockSource(node) === value) return transform;
   const context = documentContext(transform.doc);
-  const next = (isLatexTable(node) ? tabularBlock : floatBlock)(value, node.attrs.before, context);
+  const next = textObject(value, node.attrs.before, context);
   if (!next) {
     const selected = transform instanceof Transaction && transform.selection instanceof NodeSelection && transform.selection.from === position;
     transform.replaceWith(position, position + node.nodeSize, schema.nodes.latex_raw!.create({ before: node.attrs.before, source: value }));
@@ -1901,7 +1905,7 @@ function updateTextObject(transform: Transform, position: number, next: Node) {
 
 /** The block some source makes in a document, such as a figure to insert. */
 export const latexObject = (document: Node, source: string, before: string | null = null) =>
-  floatBlock(source, before, documentContext(document)) ?? tabularBlock(source, before, documentContext(document)) ?? schema.nodes.latex_raw!.create({ source, before });
+  textObject(source, before, documentContext(document)) ?? schema.nodes.latex_raw!.create({ source, before });
 
 /**
  * A cell or caption owns its delimiters. Reuse the paragraph model for its contents

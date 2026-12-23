@@ -70,6 +70,26 @@ describe('tables', () => {
     expect(deleteLatexTableColumn(columns, 1)).toContain('\\begin{tabular}{|l|r|}');
   });
 
+  test('the lines of a lined table go on around new rows and columns', () => {
+    const lined = '\\begin{tabular}{|l|r|}\n\\hline\nH & I \\\\\n\\hline\na & b \\\\\n\\hline\nc & d \\\\\n\\hline\n\\end{tabular}';
+    for (const [row, after] of [[0, false], [0, true], [1, true], [2, true]] as const) {
+      const next = insertLatexTableRow(lined, row, after);
+      const table = readLatexTabular(next)!;
+      expect(table.rows.map(({ rules }) => rules.split('\\hline').length)).toEqual([2, 2, 2, 2]);
+      expect(table.tail.split('\\hline').length).toBe(2);
+    }
+    expect(insertLatexTableColumn(lined, 0, false)).toContain('{|l|l|r|}');
+    expect(insertLatexTableColumn(lined, 1, true)).toContain('{|l|r|r|}');
+    expect(insertLatexTableColumn(lined.replace('|l|r|', 'l|r'), 1, true)).toContain('{l|r|r}');
+    expect(insertLatexTableColumn(lined.replace('|l|r|', 'l|rc'), 1, true)).toContain('{l|rrc}');
+  });
+
+  test('a column added to a table as wide as the text narrows the others', () => {
+    const wide = '\\begin{tabular}{|p{.6\\textwidth}|L{0.3\\textwidth}|}a & b\\end{tabular}';
+    expect(insertLatexTableColumn(wide, 1, true)).toContain('{|p{0.45\\textwidth}|L{0.225\\textwidth}|L{0.225\\textwidth}|}');
+    expect(insertLatexTableColumn(wide.replace('.6', '.2'), 1, true)).toContain('{|p{.2\\textwidth}|L{0.3\\textwidth}|L{0.3\\textwidth}|}');
+  });
+
   test('rows and columns go around the cells that span several', () => {
     const merged = '\\begin{tabular}{ll}\\multicolumn{2}{c}{Head}\\\\ a & b\\end{tabular}';
     expect(readLatexTabular(merged)!.grid).toBe(false);
