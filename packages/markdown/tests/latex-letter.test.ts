@@ -148,3 +148,16 @@ test('optional lines are added where they print, and an empty one can be deleted
   letterEdge(true)(state, (tr) => { state = state.apply(tr); });
   expect(serializeLatex(state.doc)).not.toContain('\\cc');
 });
+
+test('letters number their floats, equations and footnotes as the class does, and their headings not at all', () => {
+  const letter = (body: string) => `\\begin{letter}{B}\n\\opening{D}\n${body}\n\\closing{Y}\n\\end{letter}`;
+  const doc = parseLatex(`\\documentclass{letter}\n\\begin{document}\n${[
+    letter('One\\footnote{a} and\\footnote{b}\n\n\\section{Head}\n\n\\begin{equation}\nx\n\\end{equation}'),
+    letter('Two\\footnote{c}\n\n\\begin{table}\n\\caption{T}\n\\begin{tabular}{l}\nA \\\\\n\\end{tabular}\n\\end{table}\n\n\\begin{equation}\ny\n\\end{equation}'),
+  ].join('\n\n')}\n\\end{document}`);
+  const { headings, footnotes, floats, equations } = latexNumbering(doc)!;
+  expect(headings.size).toBe(0);
+  expect([...footnotes.values()]).toEqual(['1', '2', '1']);
+  expect([...floats.values()].map(({ number }) => number)).toEqual(['1']);
+  expect([...equations.values()].flat()).toEqual(['1', '2']);
+});
