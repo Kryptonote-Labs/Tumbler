@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { TextSelection, type EditorView } from '../src/editor';
+import { noteBlockActive, TextSelection, toggleNoteList, toggleNoteQuote, type Command, type EditorView } from '../src/editor';
 import { serializeLatex } from '../src/latex';
 import { withLatexEditor } from './latex-editor-fixture';
 
@@ -55,5 +55,56 @@ test('Enter on an empty last line leaves a quote', () =>
     enter(view, 1);
     expect(around(view)).toHaveLength(2);
     enter(view, 1);
+    expect(around(view)).toEqual(['paragraph']);
+  }));
+
+const run = (view: EditorView, command: Command) => command(view.state, view.dispatch, view);
+const source = (view: EditorView) => serializeLatex(view.state.doc);
+
+test('the list buttons start a list, change its kind and end it', () =>
+  withLatexEditor(page('Intro.\n\nOne'), (view) => {
+    after(view, 'One');
+    run(view, toggleNoteList('bullet_list'));
+    expect(source(view)).toContain('\\begin{itemize}\n\\item One\n\\end{itemize}');
+    expect(noteBlockActive(view.state, 'bullet_list')).toBe(true);
+    run(view, toggleNoteList('ordered_list'));
+    expect(source(view)).toContain('\\begin{enumerate}\n\\item One\n\\end{enumerate}');
+    expect(noteBlockActive(view.state, 'bullet_list')).toBe(false);
+    run(view, toggleNoteList('ordered_list'));
+    expect(source(view)).toBe(page('Intro.\n\nOne'));
+  }));
+
+test('a comment above a paragraph stays above the list it becomes', () =>
+  withLatexEditor(page('Intro.\n\n% aside\nOne\n\nTwo'), (view) => {
+    after(view, 'Two');
+    const end = view.state.selection.from;
+    after(view, 'One');
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.from - 1, end)));
+    run(view, toggleNoteList('bullet_list'));
+    expect(source(view)).toContain('Intro.\n\n% aside\n\n\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}');
+  }));
+
+test('changing an authored list keeps its items and drops the old numbering style', () =>
+  withLatexEditor('\\documentclass{article}\n\\usepackage{enumitem}\n\\begin{document}\n' +
+    '\\begin{enumerate}[label=(\\alph*)]\n\\item One\n\\item Two\n\\end{enumerate}\n\\end{document}\n', (view) => {
+    after(view, 'Two');
+    run(view, toggleNoteList('bullet_list'));
+    expect(source(view)).toContain('\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}');
+  }));
+
+test('ending a nested item takes it out of every list', () =>
+  withLatexEditor(page(list('\\item One\n' + list('\\item Inner\n\\item Last'))), (view) => {
+    after(view, 'Inner');
+    run(view, toggleNoteList('bullet_list'));
+    expect(around(view)).toEqual(['paragraph']);
+    expect(view.state.doc.textContent).toBe('OneInnerLast');
+  }));
+
+test('the quote button takes a quote off again', () =>
+  withLatexEditor(page('One'), (view) => {
+    after(view, 'One');
+    run(view, toggleNoteQuote);
+    expect(around(view)).toEqual(['blockquote', 'paragraph']);
+    run(view, toggleNoteQuote);
     expect(around(view)).toEqual(['paragraph']);
   }));

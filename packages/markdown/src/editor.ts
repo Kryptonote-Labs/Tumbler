@@ -1,4 +1,5 @@
 export { applyLatexFormat, copyLatexFormat, latexLinkSelection, latexStyleActive, removeLatexStyle, setLatexLink, setLatexStyle, toggleLatexStyle } from './latex-format-commands';
+export { noteBlockActive, toggleNoteList, toggleNoteQuote } from './list-commands';
 export { latexSelectionAlignment, setLatexAlignment } from './latex-alignment-commands';
 export type { LatexAlignment } from './latex-alignment';
 import { isLatex } from './latex';
