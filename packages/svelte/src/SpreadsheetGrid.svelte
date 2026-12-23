@@ -18,6 +18,7 @@
     setSpreadsheetTableValueFilter,
     spreadsheetTableDistinctValues,
     spreadsheetDrawingBounds,
+    spreadsheetDrawingMarker,
     spreadsheetDrawingObjectId,
     spreadsheetTextOverflowWidth,
     readSpreadsheetDrawingObjects,
@@ -26,6 +27,7 @@
     type SpreadsheetCalculationSnapshot,
     type SpreadsheetHyperlink,
     type SpreadsheetDrawingBounds,
+    type SpreadsheetDrawingMarker,
     type SpreadsheetTable,
     type SpreadsheetTableViewState,
     type SpreadsheetWorksheet,
@@ -79,7 +81,7 @@
     readonly clearOnBackspace?: boolean;
     readonly onhyperlink?: (hyperlink: SpreadsheetHyperlink) => void;
     objectSelection?: number;
-    readonly onobjectmove?: (objectId: number, bounds: SpreadsheetDrawingBounds) => void;
+    readonly onobjectmove?: (objectId: number, place: SpreadsheetDrawingBounds & { readonly from: SpreadsheetDrawingMarker }) => void;
     readonly onobjectdelete?: (objectId: number) => void;
     chartSelection?: number;
     readonly onobjectselectionchange?: (objectId: number | undefined) => void;
@@ -251,7 +253,8 @@
     if(!drag || drag.pointer !== event.pointerId) return;
     drawingDrag = undefined;
     if(Math.abs(dragPointer.x)+Math.abs(dragPointer.y)<2) return;
-    onobjectmove?.(drag.id,draggedBounds(drag));
+    const bounds=draggedBounds(drag);
+    onobjectmove?.(drag.id,{...bounds,from:spreadsheetDrawingMarker(bounds,drawingRowGeometry,columnGeometry)});
   }
   let frozenPane = $derived(worksheet.panes.find((pane) => pane.state === "frozen" || pane.state === "frozenSplit"));
   let frozenRows = $derived(Math.min(rowCount, Math.max(0, Math.floor(frozenPane?.ySplit ?? 0))));
