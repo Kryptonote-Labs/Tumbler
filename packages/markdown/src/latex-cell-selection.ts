@@ -4,6 +4,8 @@ import type { Mappable } from 'prosemirror-transform';
 import { isLatexFloat } from './latex-float';
 import { LatexRangeSelection } from './latex-selection';
 import { latexCellAt, latexTableCells } from './latex-table-commands';
+import { readLatexColumnTypes } from './latex-column-types';
+import { latexEffectivePrefix } from './latex-project';
 import { isLatexCell, isLatexTable, readLatexTableSetup } from './latex-table-text';
 
 /** The cells in the rectangle between two others. A cell that spans columns widens it. */
@@ -23,6 +25,14 @@ function cellsBetween($anchor: ResolvedPos, $head: ResolvedPos) {
       }
   }
   return { table: a.table, left, right, cells: rows.filter(({ column, end }) => column < right && end > left) };
+}
+
+/** The source before the first row of the table around a position. */
+function tableOpening($position: ResolvedPos) {
+  let depth = $position.depth;
+  while (!isLatexTable($position.node(depth))) depth--;
+  const outer = $position.node(depth - 1);
+  return (isLatexFloat(outer) ? String(outer.attrs.open) : '') + String($position.node(depth).attrs.open);
 }
 
 /** A block of cells in one table, each of them taken whole. Its ranges are the words of each cell. */
@@ -52,7 +62,7 @@ export class LatexCellSelection extends Selection {
     const { table, left, right, cells } = cellsBetween(this.$anchor, this.$head);
     const { latex_table, latex_row, latex_cell } = table.type.schema.nodes;
     const rows = Map.groupBy(cells, ({ row }) => row);
-    const columns = readLatexTableSetup(String(table.attrs.open))?.columns.slice(left, right) ?? [];
+    const columns = readLatexTableSetup(tableOpening(this.$head), readLatexColumnTypes(latexEffectivePrefix(this.$head.doc)))?.columns.slice(left, right) ?? [];
     const letters = columns.map(({ align }) => (align === 'center' ? 'c' : align === 'right' ? 'r' : 'l')).join('');
     const copied = Array.from(rows.values(), (row) => latex_row!.create({ close: '\\\\' }, row.map(({ node }, index) =>
       latex_cell!.create({ open: node.attrs.open?.trim() ? node.attrs.open : index ? null : '', close: `${/^\s*\}/.exec(node.attrs.close)?.[0] ?? ''} ${index < row.length - 1 ? '&' : ''}` }, node.content))));

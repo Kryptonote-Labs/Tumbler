@@ -4,6 +4,7 @@ import { latexFontSize, latexFontSizes } from './latex-size-table';
 export { latexFontSizes } from './latex-size-table';
 import { texPoint } from './latex-typography';
 import { groupAt, latexUrlArgument, whitespaceEnd } from './latex-syntax';
+import { latexDeclarationEnd, latexDeclarations, latexPresentationColour } from './latex-presentation';
 
 export const authoredLatexStyleOrder = Number.MAX_SAFE_INTEGER;
 
@@ -134,6 +135,25 @@ export function latexInlineSize(source: string, start: number) {
   }
 }
 
+const declaredStyles = new Map(Object.entries({
+  it: 'em', itshape: 'em', em: 'em', sl: 'em', slshape: 'em', bf: 'strong', bfseries: 'strong', sf: 'sans', sffamily: 'sans', tt: 'mono', ttfamily: 'mono',
+  sc: 'smallCaps', scshape: 'smallCaps', rm: 'normal', normalfont: 'normal', rmfamily: 'roman', upshape: 'upright', mdseries: 'medium',
+}));
+
+/** A group that opens with a change of type, such as `{\bfseries words}`. */
+function declaredStyle(source: string, start: number, end: number, colours: ReadonlyMap<string, string>) {
+  const at = whitespaceEnd(source, end);
+  const length = latexDeclarationEnd(source, at);
+  const group = length && groupAt(source, start);
+  if (!length || !group) return;
+  const from = Math.min(group.to, whitespaceEnd(source, at + length));
+  if (/(?:\\(?:begin|par)(?![A-Za-z@])|\r?\n[ \t]*\r?\n)/.test(source.slice(from, group.to))) return;
+  const style = declaredStyles.get(/^\\([A-Za-z]+)/.exec(source.slice(at))![1]!);
+  if (style) return { ...group, from, style };
+  const colour = latexPresentationColour(latexDeclarations(source.slice(at, at + length)).colour, colours);
+  if (colour) return { ...group, from, style: 'colour', colour };
+}
+
 /** Read an inline wrapper and preserve the original delimiters around its editable content. */
 export function latexInlineFormat(
   source: string,
@@ -145,9 +165,8 @@ export function latexInlineFormat(
   soul: boolean,
 ): { style: string; from: number; to: number; end: number; colour?: string; size?: LatexFontSize; href?: string; url?: boolean } | undefined {
   if (command === '{') {
-    const italic = /^\s*\\(?:it|itshape)\b\s*/.exec(source.slice(end));
-    const group = italic && groupAt(source, start);
-    if (italic && group) return { ...group, from: end + italic[0].length, style: 'em' };
+    const declared = declaredStyle(source, start, end, colours);
+    if (declared) return declared;
     // A standalone group after a label may contain the entire paragraph.
     // Preserve its braces without treating the text as another argument.
     if (/^\s*[A-Za-z]/.test(source.slice(end))) {

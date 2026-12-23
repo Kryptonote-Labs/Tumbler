@@ -20,3 +20,7 @@ export const latexRomanNumber = (value: number) =>
     }
     return result;
   }, '');
+
+const noteSymbols = ['∗', '†', '‡', '§', '¶', '∥'];
+/** \fnsymbol, which marks the notes of a title. */
+export const latexNoteSymbol = (value: number) => value > 6 ? noteSymbols[(value - 7) % 3]!.repeat(2) : noteSymbols[value - 1] ?? '?';

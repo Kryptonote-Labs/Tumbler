@@ -20,6 +20,8 @@ function cellAt(document: Node, row: number, column: number) {
 }
 
 const plain = '\\begin{tabular}{ll}\n\\hline\na & \\textbf{b} \\\\\n\\hline\nc & $x^2$ \\\\\n\\hline\n\\end{tabular}';
+const longTable = '\\begin{longtable}{l}\n\\caption{Words}\\label{a} \\\\\n\\hline\nH \\\\\n\\endfirsthead\nH again \\\\\n\\endhead\n\\hline\n\\endlastfoot\na \\\\\nb \\\\\n\\end{longtable}';
+
 test.each([
   [plain, [['a', 'b'], ['c', 'x^2']]],
   [float(`\\caption{Words}\n\\label{tab:a}\n${plain}`), [['a', 'b'], ['c', 'x^2']]],
@@ -29,6 +31,10 @@ test.each([
   ['\\begin{tabularx}{\\linewidth}{|l|X|>{\\raggedright\\arraybackslash}p{3cm}|}\nOne & two \\newline three &  \\\\ \n\\end{tabularx}', [['One', 'two \\newline three', '']]],
   ['\\begin{tabular}{l}\nx \\\\\n{}[1] \\\\\n\\end{tabular}', [['x'], ['[1]']]],
   ['\\begin{tabular}{lll}\n & & \\\\\n\\end{tabular}', [['', '', '']]],
+  ['\\begin{tabular}{*{2}{c}@{\\hspace{1em}}l}\n\\multicolumn{2}{c}{\\multirow{2}{*}{a}} & b \\\\\n & & c \\\\\n\\end{tabular}', [['a', 'b'], ['', '', 'c']]],
+  ['\\begin{tabular}{l}\n\\rowcolor{gray!20}\n\\cellcolor[HTML]{FF0000} a \\\\\n\\rowcolor{red} b \\\\\n\\end{tabular}', [['a'], ['b']]],
+  ['\\begin{tabular*}{\\textwidth}[t]{@{\\extracolsep{\\fill}}>{\\bfseries}lm{2cm}}\n\\bfseries a & b \\\\\n\\end{tabular*}', [['\\bfseries a', 'b']]],
+  [longTable, [['H'], ['a'], ['b']]],
 ])('cells are text and are saved byte for byte: %#', (source, expected) => {
   const document = parseLatex(article(source));
   document.check();
@@ -38,10 +44,6 @@ test.each([
 });
 
 test.each([
-  '\\begin{tabular}{ll}\n\\multirow{2}{*}{a} & b \\\\\n & c \\\\\n\\end{tabular}',
-  '\\begin{tabular}{*{3}{c}}\na & b & c\n\\end{tabular}',
-  '\\begin{tabular}{l}\n\\cellcolor{red} a \\\\\n\\end{tabular}',
-  '\\begin{tabular}{l}\n\\bfseries a \\\\\n\\end{tabular}',
   '\\begin{tabular}{l!{x}l}\na & b \\\\\n\\end{tabular}',
   '\\begin{tabular}{l}\na % note\n\\\\\n\\end{tabular}',
   '\\begin{tabular}{l}\na & b \\\\\n\\end{tabular}',
@@ -76,7 +78,7 @@ test('changing the source of a table keeps the cells it leaves alone', () => {
   const tr = updateLatexNodeSource(state.tr, at, next);
   expect(latexNodeSource(block(tr.doc))).toBe(next);
   expect(latexTextTable(block(tr.doc))!.table.firstChild).toBe(latexTextTable(block(state.doc))!.table.firstChild!);
-  const odd = updateLatexNodeSource(state.tr, at, source.replace('{ll}', '{*{2}{l}}'));
+  const odd = updateLatexNodeSource(state.tr, at, source.replace('{ll}', '{l!{x}l}'));
   expect(latexTextTable(block(odd.doc))).toBeUndefined();
 });
 

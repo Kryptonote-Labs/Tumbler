@@ -1,15 +1,27 @@
 import { latexLength } from './latex-lengths';
 import { texPoint } from './latex-typography';
 import { resolveLatexColour } from './latex-colour';
+import { readTableColour } from './latex-table-colour';
 import { commandEnd, environmentAt, groupAt, latexCommands, latexDocumentStartCommands, whitespaceEnd } from './latex-syntax';
 
 import { latexFontSize } from './latex-size-table';
 export { latexFontSize } from './latex-size-table';
 
+type Typeface = { family?: 'sans' | 'roman' | 'mono' | 'smallCaps'; bold?: boolean; italic?: boolean };
+const upright = { family: 'roman', bold: false, italic: false } as const;
+/** What each declaration changes. The old two-letter ones start from the normal face. */
+const typefaces = new Map<string, Typeface>(Object.entries({
+  sffamily: { family: 'sans' }, rmfamily: { family: 'roman' }, ttfamily: { family: 'mono' }, scshape: { family: 'smallCaps' },
+  bfseries: { bold: true }, mdseries: { bold: false },
+  itshape: { italic: true }, slshape: { italic: true }, em: { italic: true }, upshape: { italic: false },
+  normalfont: upright, rm: upright, bf: { ...upright, bold: true }, it: { ...upright, italic: true }, sl: { ...upright, italic: true },
+  sf: { ...upright, family: 'sans' }, tt: { ...upright, family: 'mono' }, sc: { ...upright, family: 'smallCaps' },
+}));
+
 /** Read scoped declarations without absorbing the text or environment they format. */
 export function latexDeclarations(source: string, start = 0, normalSize = 10 * texPoint) {
   let end = start;
-  let family: 'sans' | 'roman' | 'mono' | undefined;
+  let family: 'sans' | 'roman' | 'mono' | 'smallCaps' | undefined;
   let bold: boolean | undefined;
   let italic: boolean | undefined;
   let size: number | undefined;
@@ -26,16 +38,17 @@ export function latexDeclarations(source: string, start = 0, normalSize = 10 * t
       scale = selected.size / normalSize;
       size = undefined;
       leading = selected.leading;
-    } else if (command === 'sffamily' || command === 'rmfamily' || command === 'ttfamily') {
-      family = command === 'sffamily' ? 'sans' : command === 'ttfamily' ? 'mono' : 'roman';
-    } else if (command === 'bfseries' || command === 'bf' || command === 'mdseries') {
-      bold = command !== 'mdseries';
-    } else if (command === 'itshape' || command === 'slshape' || command === 'upshape') {
-      italic = command !== 'upshape';
+    } else if (typefaces.has(command)) {
+      const face = typefaces.get(command)!;
+      family = face.family ?? family;
+      bold = face.bold ?? bold;
+      italic = face.italic ?? italic;
     } else if (command === 'color' || command === 'fontsize' || command === 'rowcolors') {
-      const first = groupAt(source, whitespaceEnd(source, next));
+      const at = whitespaceEnd(source, next);
+      const model = command === 'color' ? groupAt(source, at, '[', ']') : undefined;
+      const first = groupAt(source, model ? whitespaceEnd(source, model.end) : at);
       if (!first) break;
-      const value = source.slice(first.from, first.to).trim();
+      const value = source.slice(model ? at : first.from, model ? first.end : first.to).trim();
       end = first.end;
       if (command === 'color') {
         colour = value;
@@ -62,6 +75,22 @@ export function latexDeclarations(source: string, start = 0, normalSize = 10 * t
   return { end, family, bold, italic, size, leading, scale, colour, rows };
 }
 
+/** Where one declaration ends, without taking the text after it. */
+export function latexDeclarationEnd(source: string, position: number) {
+  const next = commandEnd(source, position);
+  const command = source.slice(position + 1, next);
+  const end = command === 'color' || command === 'fontsize'
+    ? latexDeclarations(/^\\(?:color\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}|fontsize\s*\{[^{}]*\}\s*\{[^{}]*\})/.exec(source.slice(position))?.[0] ?? '').end
+    : command === 'selectfont' || typefaces.has(command) || latexFontSize(command, 1) ? next - position : 0;
+  if (end) return source.startsWith('{}', position + end) ? end + 2 : end;
+}
+
+/** Whether some source only changes the type of the text after it, such as `\small`. */
+export function isLatexDeclaration(source: string) {
+  const text = source.trim().replace(/\{\}$/, '');
+  return text.length > 1 && !text.includes('\\rowcolors') && latexDeclarations(text).end === text.length;
+}
+
 /** Read simple titlesec formatting and leave complex styles to the TeX compiler. */
 export function latexSectionPresentation(prefix: string, normalSize?: number) {
   const formats = new Map<string, { style: ReturnType<typeof latexDeclarations>; unnumbered: boolean }>();
@@ -86,7 +115,7 @@ export function latexSectionPresentation(prefix: string, normalSize?: number) {
 }
 
 export function latexPresentationColour(name: string | undefined, colours: ReadonlyMap<string, string>) {
-  return name ? resolveLatexColour(name, colours) : undefined;
+  return name ? name.startsWith('[') ? readTableColour(name, colours) : resolveLatexColour(name, colours) : undefined;
 }
 
 export type LatexRunningSlot = 'L' | 'C' | 'R';

@@ -12,7 +12,7 @@ test('a table TeX draws hears when a number a cell refers to changes', () => {
 \section{Two}\label{two}
 \begin{table}
 \caption{Results}
-\begin{tabular}{l}\multirow{2}{*}{From \ref{two}}\end{tabular}
+\begin{tabular}{l}\diagbox{a}{From \ref{two}}\end{tabular}
 \end{table}
 \end{document}`);
   let state = EditorState.create({ doc, plugins: [plugin] });

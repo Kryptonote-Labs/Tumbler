@@ -1,13 +1,17 @@
 import type { Node } from 'prosemirror-model';
 import { Plugin, PluginKey, type EditorState } from 'prosemirror-state';
+import { latexSymbols } from './latex-symbols';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 
 export type NoteProofreadingSpan = { from: number; to: number; spelling: boolean };
 export const noteProofreadingKey = new PluginKey<DecorationSet>('note-proofreading');
 
-// TeX stores the apostrophe as an inline node, but it still belongs to the word.
-function isLatexApostrophe(node: Node) {
-  return node.type.name === 'latex_inline' && node.attrs.source === "'" && node.attrs.label === '’';
+/** The one character that a command prints, such as an accented letter. It belongs to the word around it. */
+function latexCharacter(node: Node) {
+  if (node.type.name !== 'latex_inline') return;
+  const { source, label } = node.attrs;
+  const printed: unknown = label ?? latexSymbols.get(/^\\([A-Za-z]+)(?:\{\})?$/.exec(source)?.[1] ?? '');
+  if (typeof printed === 'string' && printed.length === 1) return printed;
 }
 
 const read = new WeakMap<Node, string>();
@@ -21,8 +25,7 @@ function proseOf(block: Node) {
       text += child.marks.some((mark) => mark.type.name === 'code')
         ? ' '.repeat(child.nodeSize)
         : child.text;
-    else if (isLatexApostrophe(child)) text += '’';
-    else text += child.type.name === 'hard_break' ? '\n' : ' '.repeat(child.nodeSize);
+    else text += latexCharacter(child) ?? (child.type.name === 'hard_break' ? '\n' : ' '.repeat(child.nodeSize));
   });
   read.set(block, text);
   return text;
@@ -58,7 +61,7 @@ export function noteProseSnapshot(doc: Node) {
       let excluded = false;
       doc.nodesBetween(from, to, (node) => {
         if (
-          (node.isInline && !node.isText && !isLatexApostrophe(node)) ||
+          (node.isInline && !node.isText && latexCharacter(node) === undefined) ||
           node.marks.some((mark) => mark.type.name === 'code')
         )
           excluded = true;

@@ -32,7 +32,7 @@ test.each([
   article(undefined, undefined, '\\documentclass{memoir}'),
   article(undefined, undefined, '\\documentclass{article}\\usepackage{titling}'),
   article(undefined, undefined, '\\documentclass{article}\\renewcommand{\\maketitle}{Mine}'),
-  article(undefined, '\\title{Tides\\thanks{All}}\\author{A}'),
+  article(undefined, '\\title{Tides\\includegraphics{logo}}\\author{A}'),
   article('\\title{Later}\n\n\\maketitle'),
 ])('a title only TeX can read stays a command: %#', (source) => {
   const document = parseLatex(source);

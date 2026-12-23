@@ -104,6 +104,8 @@ function measureTable(table: FontMetrics, text: string, mono: boolean): Extent |
   return { width: width / unit, height: height / unit, depth: depth / unit };
 }
 
+/** Latin Modern draws the accents and symbols our Computer Modern faces lack. */
+const modernLatin = (family: string) => family.replace('Tumbler TeX', 'Latin Modern').replace(/ [89]"|(?<=Sans) 1[27]"/, '"');
 const quote = (family: string) => '"' + family + '"';
 
 /** The fonts of one document. Each is made once and remembers what it has measured. */
@@ -119,7 +121,7 @@ export function createFonts({ body, measure }: DocumentFonts) {
     const classic = modern(face);
     const css = own
       ? { style: (face.italic ? 'italic ' : '') + (face.bold ? 'bold' : ''), family: quote(own.family) + ',' + (own.category === 'sans' ? 'sans-serif' : 'serif') }
-      : { ...classic.css, family: (latin ? classic.css.family.replace('Tumbler TeX', 'Latin Modern').replace(/ [89]"/, '"') : classic.css.family) + (mono ? ',monospace' : ',serif') };
+      : { ...classic.css, family: (latin ? '' : classic.css.family + ',') + modernLatin(classic.css.family) + (mono ? ',monospace' : ',serif') };
     const capitals = own && family === 'smallCaps';
     const known = new Map<string, Extent>();
     const large = css.style + ' 1000px ' + css.family;

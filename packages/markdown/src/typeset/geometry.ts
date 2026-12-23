@@ -83,7 +83,7 @@ function bandsOf(rows: readonly Row[]) {
   for (const row of rows) {
     const last = bands.at(-1);
     if (row.frame && last?.rows[0]!.frame?.row === row.frame.row) last.rows.push(row);
-    else bands.push({ top: row.frame?.top ?? row.top, bottom: row.frame?.bottom ?? row.bottom, rows: [row] });
+    else bands.push({ top: row.frame?.top ?? row.top, bottom: row.frame ? row.frame.bottom - (row.frame.over ?? 0) : row.bottom, rows: [row] });
   }
   return bands;
 }
@@ -126,6 +126,8 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
   const seen = reach.filter(({ block, line }) => line || block.object);
   const visible = bandsOf(seen.length ? seen : reach);
   const bands = bandsOf(reach);
+  /** Cells down several rows, which stand over the ones below their own. */
+  const tall = seen.filter(({ frame }) => frame?.over);
   /** The band each row stands in. */
   const bandAt = bands.flatMap(({ rows }, index) => rows.map(() => index));
   const { left } = layout;
@@ -205,8 +207,9 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     caret,
     /** The position nearest to a point, and whether the point is on something. */
     hit(x: number, y: number) {
+      const over = tall.filter(({ frame }) => x >= left + frame!.x && x <= left + frame!.x + frame!.width && y >= frame!.top && y <= frame!.bottom);
       const band = nearestRow(visible, y);
-      const chosen = band && nearestRow(column(band, x - left), y);
+      const chosen = over.length ? nearestRow(over, y) : band && nearestRow(column(band, x - left), y);
       if (!chosen) return;
       const found = across(chosen, x - left);
       const { block, line, frame } = chosen;

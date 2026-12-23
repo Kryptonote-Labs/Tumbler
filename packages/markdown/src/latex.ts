@@ -30,7 +30,11 @@ export { readLatexHyperref } from './latex-links';
 import { latexBlockDeclaration, latexMinipageWidth, latexTextEnvironments } from './latex-text-layout';
 export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLatexTitlePage } from './latex-text-layout';
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
-import { latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexDeclarationEnd, latexDeclarations, latexTikzFragment } from './latex-presentation';
+import { latexHiddenEnd } from './latex-hidden';
+import { latexSymbols } from './latex-symbols';
+export { latexHiddenCommand } from './latex-hidden';
+export { isLatexDeclaration } from './latex-presentation';
 import { latexInlineControlEnd, latexInlineFlow } from './latex-paragraph';
 import { latexHorizontalSpace } from './latex-horizontal-space';
 export { latexHorizontalSpace, latexHorizontalWidth } from './latex-horizontal-space';
@@ -69,6 +73,8 @@ import { Transform, type Mapping } from 'prosemirror-transform';
 import { updateLatexBoundary, updateLatexNodeSource as updateNodeSource } from './latex-boundary-step';
 import { LatexProjectFileStep, updateLatexProjectFile } from './latex-project-step';
 export { updateLatexBoundary } from './latex-boundary-step';
+import { readLatexColumnTypes } from './latex-column-types';
+import { splitLongTableCaption } from './latex-long-table';
 import { isLatexCell, isLatexTable, needsLatexShield, settableCell, splitLatexTable } from './latex-table-text';
 export { isLatexCell, isLatexTable, latexCellSpan, latexTableAround, latexTextTable } from './latex-table-text';
 import { captionClose, captionOpen, isLatexCaption, isLatexFloat, isUnwrittenCaption, splitLatexFloat } from './latex-float';
@@ -339,7 +345,10 @@ function inline(
         else if (character === '\\' && !escaped.has(command)) {
           const space = latexVerticalSpace(source, position) ?? latexHorizontalSpace(source, position);
           const flowEnd = space?.end ?? latexInlineControlEnd(source, command, end);
+          const length = context.macros.has(command.slice(1)) ? undefined : latexHiddenEnd(source, position) ?? latexDeclarationEnd(source, position) ?? 0;
           if (flowEnd !== undefined) end = flowEnd;
+          else if (length) end = position + length;
+          else if (length === 0 && latexSymbols.has(command.slice(1))) end += Number(source.startsWith('{}', end)) * 2;
           else {
             if (source[end] === '*') end++;
             for (;;) {
@@ -803,24 +812,23 @@ function floatBlock(source: string, before: string | null, context: SourceContex
   // A table keeps the source beside it up to its caption. The float keeps the rest.
   const below = tableBlock(parts.after.replace(floatEnd, ''), null, context);
   if (below) return float(parts.before, [caption, below], floatEnd.exec(parts.after)![0]);
-  const [begin = ''] = /^[\s\S]*(?=\\begin\s*\{tabularx?\})/.exec(parts.before) ?? [];
-  const above = begin && splitLatexTable(parts.before) && tableBlock(parts.before.slice(begin.length), null, context);
+  const [begin = ''] = /^[\s\S]*(?=\\begin\s*\{tabular[x*]?\})/.exec(parts.before) ?? [];
+  const above = begin && splitLatexTable(parts.before, readLatexColumnTypes(context.prefix)) && tableBlock(parts.before.slice(begin.length), null, context);
   return above ? float(begin, [above, caption], parts.after) : float(parts.before, caption, parts.after);
 }
 const floatEnd = /\s*\\end\s*\{(?:table|figure)\*?\}$/;
 
 /** Read a table with its cells as text, when the page can set it and every cell writes back unchanged. */
 function tableBlock(source: string, before: string | null, context: SourceContext) {
-  const parts = splitLatexTable(source);
+  const parts = splitLatexTable(source, readLatexColumnTypes(context.prefix));
   if (!parts) return;
   const { latex_table: table, latex_row: row, latex_cell: cell } = schema.nodes;
-  const wide = /[pX]/.test(parts.open.slice(parts.open.lastIndexOf('\\begin')).replace(/^\\begin\s*\{tabularx?\}/, ''));
   const rows: Node[] = [];
   for (const { open, cells, close } of parts.rows) {
     const read: Node[] = [];
     for (const { body, ...attrs } of cells) {
       const content = inline(body, context);
-      if (!settableCell(content.content, wide)) return;
+      if (!settableCell(content.content, parts.wraps)) return;
       const node = cell!.create(attrs, content);
       if (inlineSource(node) !== body) return;
       read.push(node);
@@ -831,8 +839,19 @@ function tableBlock(source: string, before: string | null, context: SourceContex
 }
 
 /** A table that stands in the text, without a float around it. */
-const tabularBlock = (source: string, before: string | null, context: SourceContext) =>
-  /^\\begin\s*\{tabularx?\}/.test(source) ? tableBlock(source, before, context) : undefined;
+function tabularBlock(source: string, before: string | null, context: SourceContext) {
+  if (!/^\\begin\s*\{(?:tabular[x*]?|longtable)\}/.test(source)) return;
+  const table = tableBlock(source, before, context);
+  const parts = table && splitLongTableCaption(source);
+  if (!parts || /\n\s*\n/.test(parts.body)) return table;
+  // The caption of a long table is a row of it, which stands between its columns and its first row.
+  const { open, close } = parts;
+  const caption = schema.nodes.latex_caption!.create({ open, close }, inline(parts.body, context));
+  const opening = String(table.attrs.open).slice(source.length - parts.after.length);
+  if (inlineSource(caption) !== parts.body || !source.endsWith(parts.after)) return;
+  return schema.nodes.latex_float!.create({ before, open: parts.before, close: '' },
+    [caption, table.type.create({ before: null, open: opening, close: table.attrs.close }, table.content)]);
+}
 
 /** A bare group can use an earlier break across whitespace, comments and page state. */
 function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {

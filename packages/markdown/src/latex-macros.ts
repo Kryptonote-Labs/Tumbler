@@ -1,10 +1,11 @@
 import { readLatexColours, resolveLatexColour } from './latex-colour';
 import { latexDeclarations } from './latex-presentation';
 import { latexLength } from './latex-lengths';
+import { latexSymbols, latexTextWrappers } from './latex-symbols';
 import { usesLatexPackage } from './latex-preamble';
-import { commandEnd, groupAt, latexCommands, lineEnd, whitespaceEnd, type Group } from "./latex-syntax";
+import { commandEnd, groupAt, latexCommands, lineEnd, verbatimEnd, whitespaceEnd, type Group } from "./latex-syntax";
 
-export type LatexTextStyle = "strong" | "em" | "sans" | "mono" | "normal" | "smallCaps";
+export type LatexTextStyle = "strong" | "em" | "sans" | "mono" | "normal" | "smallCaps" | "roman" | "upright" | "medium";
 type Macro = { count: number; optional?: string; replacement: string };
 type Macros = ReadonlyMap<string, Macro>;
 
@@ -16,6 +17,10 @@ const styles: ReadonlyMap<string, LatexTextStyle> = new Map([
   ["textsc", "smallCaps"],
   ["texttt", "mono"],
   ["textnormal", "normal"],
+  ["textrm", "roman"],
+  ["textup", "upright"],
+  ["textmd", "medium"],
+  ["textsl", "em"],
 ]);
 const primitiveDeclarations = new Set(['def', 'gdef', 'edef', 'xdef']);
 const declarations = new Set([
@@ -139,7 +144,7 @@ export function latexFormattingAlias(command: string, macros: Macros) {
   while (!visited.has(command)) {
     visited.add(command);
     const macro = macros.get(command);
-    if (!macro) return styles.get(command);
+    if (!macro) return styles.get(command) ?? (latexTextWrappers.has(command) ? 'box' : undefined);
     if (macro.count !== 1 || macro.optional !== undefined) return;
     // Only unwrap a single, verbatim use of the argument. Keep the
     // invocation itself as the mark's opening delimiter for serialization.
@@ -157,24 +162,6 @@ export type LatexPrintedText = string |
   { link: true; content: LatexPrintedText[] } |
   { colour: string; content: LatexPrintedText[] };
 
-const symbols = new Map([
-  ["$", "$"],
-  ["%", "%"],
-  ["#", "#"],
-  ["&", "&"],
-  ["_", "_"],
-  ["{", "{"],
-  ["}", "}"],
-  ["textbackslash", "\\"],
-  ["textasciitilde", "~"],
-  ["textasciicircum", "^"],
-  [" ", "\u00a0"],
-  ["\n", "\u00a0"],
-  ["quad", "\u2003"],
-  ["qquad", "\u2003\u2003"],
-  ["newblock", " "],
-]);
-
 /** Expand a source-backed inline command into text and native formatting. */
 export function interpretLatexText(
   source: string,
@@ -183,7 +170,11 @@ export function interpretLatexText(
 ): LatexPrintedText[] | undefined {
   if (!source.startsWith("\\")) return;
   const command = source.slice(1, commandEnd(source, 0));
-  if (!macros.has(command) && !styles.has(command) && !symbols.has(command) && !['textcolor', 'href'].includes(command)) return;
+  if (command === 'verb' && !macros.has(command)) {
+    const text = source.slice(5 + Number(source[5] === '*'), -1);
+    if (verbatimEnd(source, 5) === source.length) return [{ style: 'mono', content: [text.slice(1).replace(/ /g, '\u00a0')] }];
+  }
+  if (!macros.has(command) && !styles.has(command) && !latexSymbols.has(command) && !latexTextWrappers.has(command) && !['textcolor', 'href'].includes(command)) return;
   return interpretLatexTextFragment(source, macros, colours);
 }
 
@@ -232,10 +223,11 @@ export function interpretLatexTextFragment(
       position = word ? whitespaceEnd(input, end) : end;
       const macro = macros.get(command);
       const style = styles.get(command);
-      const symbol = symbols.get(command);
+      const symbol = latexSymbols.get(command);
+      const wrapper = latexTextWrappers.has(command);
       const textColour = command === 'textcolor';
       const link = command === 'href';
-      if (!macro && !style && !textColour && !link) {
+      if (!macro && !style && !textColour && !link && !wrapper) {
         if (symbol === undefined) return;
         result.push(symbol);
         continue;
@@ -283,6 +275,10 @@ export function interpretLatexTextFragment(
         const content = read(args[0]!, depth + 1);
         if (!content) return;
         result.push({ style, content });
+      } else {
+        const content = read(args[0]!, depth + 1);
+        if (!content) return;
+        result.push(...content);
       }
     }
     return result;
