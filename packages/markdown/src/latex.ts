@@ -32,7 +32,7 @@ export { latexBlockDeclaration, latexMinipageArgument, latexMinipageWidth, isLat
 export { latexMathMacros, interpretLatexParagraphMacro, interpretLatexText, interpretLatexTextFragment, readLatexTextMacros, type LatexPrintedText } from './latex-macros';
 import { latexDeclarationEnd, latexDeclarations, latexTikzFragment } from './latex-presentation';
 import { latexHiddenEnd } from './latex-hidden';
-import { latexSymbols } from './latex-symbols';
+import { latexAccent, latexSymbols } from './latex-symbols';
 export { latexHiddenCommand } from './latex-hidden';
 export { isLatexDeclaration } from './latex-presentation';
 import { latexInlineControlEnd, latexInlineFlow } from './latex-paragraph';
@@ -231,23 +231,6 @@ const escapeText = new Map([...escaped].map(([source, value]) => [value, source]
 
 export function isLatex(document: Node) {
   return document.attrs.format === 'latex';
-}
-
-// A TeX accent and its single-letter argument form one editable glyph.
-const accents = new Map([
-  ["\\'", "\u0301"], ["\\`", "\u0300"], ['\\"', "\u0308"], ["\\^", "\u0302"],
-  ["\\~", "\u0303"], ["\\c", "\u0327"], ["\\v", "\u030c"], ["\\=", "\u0304"],
-  ["\\u", "\u0306"], ["\\H", "\u030b"], ["\\.", "\u0307"], ["\\r", "\u030a"],
-]);
-
-export function latexAccent(command: string, source: string, offset = 0) {
-  const accent = accents.get(command);
-  if (!accent) return;
-  const start = /[a-zA-Z]/.test(command[1]!) ? whitespaceEnd(source, offset) : offset;
-  const braced = source[start] === '{' && source[start + 2] === '}';
-  const letter = source[start + Number(braced)];
-  if (!letter || !/[a-zA-Z]/.test(letter)) return;
-  return { label: (letter + accent).normalize('NFC'), to: start + (braced ? 3 : 1) };
 }
 
 function inline(
