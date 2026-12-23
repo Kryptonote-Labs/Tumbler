@@ -472,6 +472,8 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
       let x = left;
       const cells: Cell[] = [];
       let height = 0, depth = 0;
+      /** Where the text ends, before the space that fills the line. */
+      let ends: number | undefined;
       const items = set.slice(line.from, line.to);
       const before = set[line.from - 1];
       if (row && before?.kind === 'hyphen' && items[0]) items[0] = { ...items[0], width: (items[0] as { width: number }).width + before.after } as Piece;
@@ -482,6 +484,7 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
         let { width } = piece;
         if (piece.kind === 'glue') width += line.ratio * (line.ratio < 0 ? piece.shrink : piece.stretch) + (piece.fill ? line.fill * piece.fill : 0);
         const place = { x, width, from, to: piece.to };
+        if (piece.kind === 'glue' && piece.fill) ends ??= x;
         x += width;
         if (!look || (piece.kind === 'glue' && piece.fill)) continue;
         if (piece.kind === 'glue') cells.push({ kind: 'space', ...place, look });
@@ -514,7 +517,7 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
         x += width;
       }
       if (final) {
-        let after = x;
+        let after = ends ?? x;
         for (const piece of pieces.slice(last)) {
           if (piece.kind !== 'glue' || !piece.look) continue;
           // Show each typed space, though none of them prints.

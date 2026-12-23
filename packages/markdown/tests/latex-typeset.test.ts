@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Node } from 'prosemirror-model';
+import { Transform } from 'prosemirror-transform';
 import {
   interpretLatexText,
   latexDocumentFont,
@@ -72,6 +73,17 @@ test('a click on the caret of any letter returns to that letter', () => {
     }
   });
   expect(tried).toBeGreaterThan(400);
+});
+
+test('a space typed at the end of a paragraph moves the caret by a space', () => {
+  const doc = article('Hello');
+  const at = doc.content.size - 1;
+  const typed = new Transform(doc).insert(at, doc.type.schema.text('  ')).doc;
+  const { placed } = typeset(typed);
+  const [before, one, two] = [at, at + 1, at + 2].map((position) => placed.caret(position)!.x);
+  expect(one! - before!).toBeGreaterThan(0);
+  expect(one! - before!).toBeLessThan(10);
+  expect(two! - one!).toBeCloseTo(one! - before!);
 });
 
 test('a page break starts a sheet, and notes wait at the foot of their own', () => {
