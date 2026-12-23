@@ -5,6 +5,8 @@ import type { LatexBlockFlow, LatexBreak } from './latex-flow';
 import { latexBaseClass, latexBaseSize, readLatexClass } from './latex-class';
 import { latexTypography, texPoint, type LatexTypography } from './latex-typography';
 import { latexLength } from './latex-lengths';
+import { latexBaseFontMetrics } from './latex-size-table';
+import { readLatexSpacingCommand } from './latex-spacing-syntax';
 import { latexDriverUsesClassPaper, readLatexPackages } from './latex-preamble';
 import { argument, commandEnd, groupAt, latexCommands, whitespaceEnd } from './latex-syntax';
 import { geometryOption, geometrySides, hasExplicitMargins, latexPaperSizes as paperSizes, readGeometry, writeLatexGeometry, type GeometryChange, type LatexLayoutChange } from './latex-geometry';
@@ -134,7 +136,8 @@ function packageOptions(source: string, position: number, name: string) {
   return { options: found[1] ?? '', end: match.lastIndex };
 }
 
-function paragraphLengths(source: string, quad: number, xHeight: number, defaultIndent: number, leading: number, defaultSkip = 0) {
+function paragraphLengths(source: string, quad: number, xHeight: number, defaultIndent: number, natural: number, defaultSkip = 0) {
+  let leading = natural;
   const lengths = { parindent: defaultIndent, parskip: defaultSkip, shrink: 0, stretch: texPoint };
   const stretchOf = (value: string | undefined) =>
     length(/\bplus\s+(.+)$/.exec(value?.trim() ?? '')?.[1], quad, leading, xHeight) ?? 0;
@@ -152,6 +155,10 @@ function paragraphLengths(source: string, quad: number, xHeight: number, default
       position++;
       continue;
     }
+    // setspace commands change \baselineskip where they stand. \linespread waits for the document.
+    const spacing = readLatexSpacingCommand(source, position);
+    if (spacing && (spacing.kind === 'preset' || spacing.command === 'setstretch'))
+      leading = natural * latexLineSpacing(source.slice(0, spacing.end)).stretch;
     const parskip = packageOptions(source, position, 'parskip');
     if (parskip) {
       // parskip 2: no indent and half a line between paragraphs, unless options say otherwise.
@@ -286,7 +293,7 @@ function resolvePageLayout(
       : (fontSize === 11 ? 17 : fontSize === 10 ? 15 : fontSize === 9 ? 14 : 12) * texPoint;
   const xHeight = 0.430555 * font;
   const paragraphs = paragraphLengths(
-    source, quad, xHeight, letter ? 0 : defaultIndent, leading, letter ? 0.7 * quad : 0,
+    source, quad, xHeight, letter ? 0 : defaultIndent, latexBaseFontMetrics(textPoints, 'normalsize').leading, letter ? 0.7 * quad : 0,
   );
 
   if (activeGeometry && !region) {

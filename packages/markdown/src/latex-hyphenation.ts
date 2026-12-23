@@ -38,7 +38,7 @@ const englishExceptions = new Map(
 /** Plain TeX's default US English patterns with two left and three right characters kept. */
 export function hyphenateLatexEnglish(word: string) {
   // Punctuation retains its width on the line but is outside the hyphenation word.
-  const match = /^([("'‘“]*)([a-z][A-Za-z]{4,})[)"'’”.,;:!?]*$/.exec(word);
+  const match = /^([("'‘“]*)([A-Za-z]{5,})[)"'’”.,;:!?]*$/.exec(word);
   if (!match) return [];
   const prefixLength = match[1]!.length;
   const lower = match[2]!.toLowerCase();

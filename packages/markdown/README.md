@@ -37,6 +37,13 @@ part of the document tree. `replaceLatexSource(document, source)` produces Prose
 source editing, undo and collaboration. The browser host can supply equation and raw source views
 through `NoteEditorOptions.latexNodeViews`. Parsing never executes TeX.
 
+`@tumblerjs/markdown/typeset` sets a parsed document in lines without TeX or a browser.
+`setDocument` breaks paragraphs, hyphenates and spaces blocks as LaTeX's standard classes do.
+Pass a canvas text measure to `createFonts`. Computer Modern uses its own TFM widths. A sheet runs
+until a page break, with its footnotes at the foot. `placeSheets` maps positions to points and
+back, and `paintRows` draws a range of the page on a canvas at any scale. The host supplies the
+size of equations, tables and figures, and draws them itself.
+
 For a table cell or caption, pass its contents to `readLatexInlineField(document, source)`.
 It returns an editable paragraph when text, marks and inline equations can round-trip
 exactly. Preserve the original field if it returns undefined. After edits, pass
