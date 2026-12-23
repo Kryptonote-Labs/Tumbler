@@ -14,6 +14,7 @@ import { parseLatexFragment, readLatexInlineField } from '../latex';
 import { texPoint } from '../latex-size-table';
 import { latexVerticalSpace } from '../latex-vertical-space';
 import { isEditableLatexAbstract } from '../latex-front-matter';
+import { latexComposedPageAt } from '../latex-page-composition';
 import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments';
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
 import { createColumn, never, type Column, type Flex, type Opening } from './vertical';
@@ -151,6 +152,15 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     column = createColumn(topSkip);
   }
   open();
+  /** End a sheet that holds something, and start the next. */
+  function turn(state: State) {
+    settle(state);
+    if (column.empty) return;
+    sheet.height = column.bottom;
+    open();
+  }
+  /** The sheet above holds a page of its own, such as a dedication. */
+  let closed = false;
 
   /** Straight after a heading: no gap above the next block and no indent. */
   let afterHeading = false;
@@ -235,12 +245,13 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     ...extra,
   });
 
-  function paragraph(node: Node, position: number, given: State, joined: boolean) {
+  /** An empty paragraph closes up, unless it is the `only` place to write in its block. */
+  function paragraph(node: Node, position: number, given: State, joined: boolean, only: boolean) {
     const start = position + 1;
     let state = given;
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
     if (own) state = { ...given, align: own };
-    if (!prints(node, context.prefix) && !runIn && !label) {
+    if (!only && !prints(node, context.prefix) && !runIn && !label) {
       const { writing } = context;
       const caret = writing !== undefined && writing >= position && writing <= position + node.nodeSize;
       if (!caret) {
@@ -621,10 +632,14 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       const follows = equation || (previous?.type.name === 'paragraph' && prints(previous, context.prefix));
       const joined = follows && !latexParagraphBoundary(node.attrs.before as string | null);
       previous = node;
+      if (closed && !(node.type.name === 'latex_raw' && latexBreakCommand(String(node.attrs.source)))) {
+        closed = false;
+        turn(state);
+      }
       if (isLatexHeading(node)) return heading(node, position, state);
       switch (node.type.name) {
         case 'paragraph':
-          return paragraph(node, position, state, joined && equation);
+          return paragraph(node, position, state, joined && equation, parent.childCount === 1);
         case 'bullet_list':
         case 'ordered_list':
           return bulleted(node, position, state, joined);
@@ -639,11 +654,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           const source = String(node.attrs.source).trim();
           const boundary = latexBreakCommand(source);
           if (boundary) {
-            settle(state);
+            closed = false;
             // A break with nothing above it has nothing to end.
-            if (column.empty) return;
-            sheet.height = column.bottom;
-            return open();
+            return turn(state);
           }
           const gap = latexVerticalSpace(source);
           if (gap && gap.end === source.length) {
@@ -651,6 +664,13 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
             if (gap.starred) column.anchor();
             column.skip(gap.height * (gap.unit === 'em' ? rules.quad : gap.unit === 'ex' ? fonts(face(state)).xHeight : 1));
             return column.settle();
+          }
+          const page = latexComposedPageAt(source);
+          if (page?.end === source.length) {
+            turn(state);
+            object(node, position, state, joined);
+            closed = true;
+            return;
           }
         }
       }

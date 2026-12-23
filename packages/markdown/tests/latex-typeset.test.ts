@@ -224,3 +224,15 @@ test('a label takes no room in its line', () => {
   expect(words('\\section{One}\\label{sec:one}\nFirst words')).toEqual(words('\\section{One}\n\nFirst words'));
   expect(words('Before \\label{here} after')).toEqual(words('Before after'));
 });
+
+test('a composed page has a sheet of its own', () => {
+  const dedication = '\\clearpage\n\\begingroup\n{\\centering\\Large Dedication\\par}\n\\clearpage\n\\endgroup';
+  const { sheets } = typeset(article(`Before.\n\n${dedication}\n\n${dedication}\n\nAfter.`));
+  expect(sheets.map(({ blocks }) => blocks.length)).toEqual([1, 1, 1, 1]);
+});
+
+test('an empty abstract keeps a line to write on', () => {
+  const doc = article('\\begin{abstract}\n\n\\end{abstract}\n\nAfter.');
+  const body = typeset(doc).sheets[0]!.blocks.find(({ node }) => node.type.name === 'paragraph')!;
+  expect(body.lines).toHaveLength(1);
+});
