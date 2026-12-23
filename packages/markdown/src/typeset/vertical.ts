@@ -3,6 +3,22 @@ import { texPoint } from '../latex-size-table';
 /** What TeX puts between lines too tall for the baseline skip. */
 const lineSkip = texPoint;
 
+/** How far a gap can grow and shrink to fill a page. */
+export type Flex = readonly [stretch: number, shrink: number];
+export const rigid: Flex = [0, 0];
+/** What dividing the column into pages needs to know about the place above a line. */
+export type Opening = {
+  /** The height that becomes the top of the text when a page starts here. */
+  origin: number;
+  stretch: number;
+  shrink: number;
+  /** What TeX charges for a break here. It never breaks at 10000. */
+  penalty: number;
+  /** Give between the lines of the block itself, such as a chapter's number and its title. */
+  within: Flex;
+};
+export const never = 10000;
+
 /**
  * A growing column of lines and gaps, following TeX's vertical list. Every length is in CSS pixels
  * and every y counts from the top of the sheet's text.
@@ -17,8 +33,45 @@ export function createColumn(topSkip: number) {
   /** Depth of the last line, or nothing when the next one ignores the baseline skip. */
   let depth: number | undefined;
   let empty = true;
+  let flex: Flex = rigid;
+  let lastFlex: Flex = rigid;
+  let penalty: number | undefined;
+  let anchored: number | undefined;
+  let opening: Opening | undefined;
+
+  function grow([stretch, shrink]: Flex) {
+    flex = [flex[0] + stretch, flex[1] + shrink];
+  }
+  /** Remember the first thing placed since the last `open`, then start on the next gap. */
+  function placed(origin: number) {
+    if (opening) opening.within = [opening.within[0] + flex[0], opening.within[1] + flex[1]];
+    else {
+      const [stretch, shrink] = anchored === undefined ? flex : rigid;
+      opening = {
+        origin: anchored === undefined ? origin : anchored - topSkip,
+        stretch, shrink, penalty: penalty ?? 0, within: anchored === undefined ? rigid : flex,
+      };
+    }
+    flex = lastFlex = rigid;
+    penalty = anchored = undefined;
+    glue = last = 0;
+    empty = false;
+  }
 
   return {
+    /** Where the block just placed can start a page. */
+    open() {
+      const found = opening;
+      opening = undefined;
+      return found;
+    },
+    /** \penalty, unless something above already forbids a break. */
+    penalty(value: number) {
+      if (penalty !== never) penalty = value;
+    },
+    get held() {
+      return penalty === never;
+    },
     get bottom() {
       return y;
     },
@@ -26,18 +79,23 @@ export function createColumn(topSkip: number) {
       return empty;
     },
     /** \vskip */
-    skip(length: number) {
+    skip(length: number, give = rigid) {
       glue += length;
       last = length;
+      lastFlex = give;
+      grow(give);
     },
     /** \addvspace: at least this much, counting the gap already there. */
-    space(length: number) {
+    space(length: number, give = rigid) {
       if (last < length) {
         glue += length - last;
         last = length;
+        grow([give[0] - lastFlex[0], give[1] - lastFlex[1]]);
+        lastFlex = give;
       } else if (length < 0 && last >= 0) {
         glue += length;
         last += length;
+        grow(give);
       }
     },
     get last() {
@@ -51,12 +109,16 @@ export function createColumn(topSkip: number) {
     /** End the last gap, so that \addvspace starts afresh. */
     settle() {
       last = 0;
+      lastFlex = rigid;
     },
     /** Something of no height that keeps the gaps below it at the top of a page. */
     anchor() {
       if (empty) y = topSkip;
       else y += glue;
       glue = last = 0;
+      anchored = y;
+      // A new page leaves an empty box behind, so the line below keeps its full baseline skip.
+      depth = 0;
       empty = false;
     },
     /** Place a line and return its baseline. */
@@ -73,18 +135,18 @@ export function createColumn(topSkip: number) {
       const baseline = y + between + height;
       y = baseline + below;
       depth = below;
-      glue = last = 0;
-      empty = false;
+      placed(baseline - Math.max(topSkip, height));
       return baseline;
     },
     /** Place a float where it was written. TeX inserts it without the lines around it noticing. */
-    float(height: number, gap: number, paragraphGap: number) {
+    float(height: number, gap: number, paragraphGap: number, give: Flex, paragraphGive: Flex) {
       const top = empty ? y : y + glue + gap;
       y = top + height;
-      glue = gap;
+      grow(give);
+      placed(top);
       last = -paragraphGap;
-      glue += last;
-      empty = false;
+      glue = gap + last;
+      grow([give[0] - paragraphGive[0], give[1] - paragraphGive[1]]);
       return top;
     },
   };

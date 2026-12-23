@@ -1,6 +1,6 @@
 import type { LatexPageLayout } from '../latex-layout';
 import { texPoint } from '../latex-size-table';
-import type { SetBlock, Sheet } from './document';
+import type { Mark, SetBlock, Sheet } from './document';
 import type { Cell, Line } from './inline';
 
 /** A line of text, or a block the host draws, at its place on the page. */
@@ -10,12 +10,13 @@ export type Row = {
   top: number;
   bottom: number;
   baseline: number;
+  /** Numbers and list markers printed with it. */
+  marks: readonly Mark[];
 };
 export type PlacedSheet = {
   top: number;
   bottom: number;
-  /** Where the baselines of its text and of its notes count from. */
-  text: number;
+  /** Where its notes start. */
   notes: number;
   rows: Row[];
   footnotes: Row[];
@@ -27,14 +28,18 @@ type Rect = { x: number; y: number; width: number; height: number };
 const sheetGap = 24;
 const noteGap = 9 * texPoint;
 
-function rowsOf(blocks: readonly SetBlock[], origin: number) {
+/** The lines of some blocks, moved down by `origin`. */
+export function rowsOf(blocks: readonly SetBlock[], origin: number) {
   return blocks.flatMap((block): Row[] => {
+    const marks = block.marks.map((mark) => ({ ...mark, baseline: origin + mark.baseline }));
     if (block.object || !block.lines.length)
-      return [{ block, top: origin + block.top, bottom: origin + block.bottom, baseline: origin + block.bottom }];
-    return block.lines.map((line, index) => {
+      return [{ block, marks, top: origin + block.top, bottom: origin + block.bottom, baseline: origin + block.bottom }];
+    const rows = block.lines.map((line, index): Row & { marks: Mark[] } => {
       const baseline = origin + block.baselines[index]!;
-      return { block, line, baseline, top: baseline - line.height, bottom: baseline + line.depth };
+      return { block, line, baseline, top: baseline - line.height, bottom: baseline + line.depth, marks: [] };
     });
+    for (const mark of marks) (rows.findLast(({ baseline }) => baseline <= mark.baseline) ?? rows[0]!).marks.push(mark);
+    return rows;
   });
 }
 
@@ -72,7 +77,7 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     const bottom = Math.max(top + layout.height, text + sheet.height + foot + layout.bottom);
     const notes = bottom - layout.bottom - sheet.notesHeight;
     y = bottom + sheetGap;
-    return { top, bottom, text, notes, rows: rowsOf(sheet.blocks, text), footnotes: rowsOf(sheet.footnotes, notes) };
+    return { top, bottom, notes, rows: rowsOf(sheet.blocks, text), footnotes: rowsOf(sheet.footnotes, notes) };
   });
   const rows = placed.flatMap((sheet) => sheet.rows);
   /** Rows a caret can reach, in document order. */

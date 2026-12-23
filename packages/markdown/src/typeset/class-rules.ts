@@ -5,14 +5,30 @@ import type { LatexPageLayout } from '../latex-layout';
 import { latexListOptions } from '../latex-list';
 import { readLatexPackages } from '../latex-preamble';
 import { latexBaseFontMetrics, texPoint } from '../latex-size-table';
+import { rigid, type Flex } from './vertical';
 
 /** The gaps around and inside a list, from \@listi and its siblings. */
-export type ListSpacing = { margin: number; top: number; partial: number; paragraph: number; item: number };
+export type ListSpacing = {
+  margin: number; top: number; partial: number; paragraph: number; item: number;
+  /** How far the gaps above the list, inside it and between its items give on a full page. */
+  flex: { top: Flex; paragraph: Flex; item: Flex };
+};
 
 /** What size10.clo and its siblings set for each depth: \topsep, \parsep and \itemsep, in points. */
 const listSizes = { 8: [6, 4], 9: [6, 4], 10: [8, 4], 11: [9, 4.5], 12: [10, 5], 14: [12, 6], 17: [14, 7], 20: [16, 8] } as const;
 /** The first depth inside \small, which the abstract uses. */
 const smallLists: Partial<Record<LatexBaseSize, readonly [number, number]>> = { 10: [4, 2], 11: [6, 3], 12: [9, 4.5] };
+
+const give = (stretch: number, shrink: number): Flex => [stretch * texPoint, shrink * texPoint];
+/** The plus and minus parts of those lengths for the first two depths, \partopsep included. */
+function listFlex(points: LatexBaseSize, depth: number, small: boolean): ListSpacing['flex'] {
+  const step = points < 11 ? 0 : points < 12 ? 1 : 2;
+  const inner = depth ? give(1, 1) : small && step === 0 ? give(1, 1) : give(step === 2 && !small ? 2.5 : 2, 1);
+  if (depth > 1) return { top: give(1, 2), paragraph: rigid, item: give(1, 1) };
+  const top = depth ? [step === 2 ? 2.5 : 2, 1] : small ? [step === 2 ? 3 : 2, step === 2 ? 5 : 2] : [[2, 4], [3, 5], [4, 6]][step]!;
+  const partial = step === 2 ? 2 : 1;
+  return { top: give(top[0]! + partial, top[1]! + partial), paragraph: inner, item: inner };
+}
 
 /** The spacing rules of the standard classes, read once from the preamble. */
 export function classRules(prefix: string, layout: LatexPageLayout) {
@@ -44,6 +60,7 @@ export function classRules(prefix: string, layout: LatexPageLayout) {
       const spacing: ListSpacing = {
         margin: (margins[depth] ?? 1) * quad,
         partial,
+        flex: spaced || letter ? { top: rigid, paragraph: [layout.paragraphStretch ?? 0, 0], item: rigid } : listFlex(points, depth, small),
         ...(spaced
           ? { top: 0, paragraph: paragraphGap, item: 0 }
           : letter
@@ -57,7 +74,10 @@ export function classRules(prefix: string, layout: LatexPageLayout) {
       const options = open && /^(?:itemize|enumerate|description)$/.test(latexEnvironmentName(open) ?? '') && latexListOptions(open, prefix);
       if (!options) return spacing;
       const length = (value: string | undefined) => latexLength(value, quad, 0.43 * quad);
-      if (options.tight) spacing.item = spacing.paragraph = 0;
+      if (options.tight) {
+        spacing.item = spacing.paragraph = 0;
+        spacing.flex = { ...spacing.flex, item: rigid, paragraph: rigid };
+      }
       if (options.tight === 'all') spacing.top = spacing.partial = 0;
       spacing.margin = length(options.leftMargin) ?? spacing.margin;
       spacing.item = length(options.itemSeparation) ?? spacing.item;

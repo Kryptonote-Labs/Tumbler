@@ -15,7 +15,7 @@ import { latexVerticalSpace } from '../latex-vertical-space';
 import { isEditableLatexAbstract } from '../latex-front-matter';
 import { latexEnvironmentName, latexQuotationStyle } from '../latex-environments';
 import { classRules, sections, type ClassRules, type ListSpacing } from './class-rules';
-import { createColumn, type Column } from './vertical';
+import { createColumn, never, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
 import { setParagraph, type InlineContext, type Lead, type Line, type Look, type ParagraphShape } from './inline';
 
@@ -37,6 +37,12 @@ export type SetBlock = {
   marks: readonly Mark[];
   /** Drawn by the host in the space from `top` to `bottom`. */
   object?: Extent;
+  /** Where a page can start. Blocks that print nothing have none. */
+  opening?: Opening | undefined;
+  /** What TeX charges for a break after the first line, and between the others. */
+  penalties?: { club: number; line: number };
+  /** A figure or table, with the gap around it and all it takes from the text it stands in. */
+  float?: { gap: number; room: number; flex: Flex };
 };
 /** One run of text down to a page break the writer asked for, with the notes its text called for. */
 export type Sheet = {
@@ -79,6 +85,7 @@ type State = {
   leading: number;
   stretch: number;
   paragraphGap: number;
+  paragraphFlex: Flex;
   indent: number;
   bullets: number;
   numbers: number;
@@ -145,6 +152,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   function place(node: Node, position: number, start: number, lines: Line[], leading: number, marks: Omit<Mark, 'baseline'>[], extra = { height: 0, depth: 0 }) {
     const baselines: number[] = [];
     let top: number | undefined;
+    const { held } = column;
     for (const [index, line] of lines.entries()) {
       const height = index ? line.height : Math.max(line.height, extra.height);
       const depth = index ? line.depth : Math.max(line.depth, extra.depth);
@@ -160,6 +168,8 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       x: Math.min(...lines.map(({ x }) => x)),
       width: Math.max(...lines.map(({ width }) => width)),
       marks: marks.map((mark) => ({ ...mark, baseline: baselines[0] ?? column.bottom })),
+      opening: column.open(),
+      penalties: isLatexHeading(node) ? { club: never, line: never } : { club: held ? never : 150, line: 0 },
     };
     sheet.blocks.push(block);
     return block;
@@ -223,7 +233,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
         return;
       }
     }
-    column.skip(state.paragraphGap);
+    column.skip(state.paragraphGap, state.paragraphFlex);
     const marks: Omit<Mark, 'baseline'>[] = [];
     let extra: Extent | undefined;
     if (label) {
@@ -287,7 +297,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     if (!runIn) return;
     const { node, position, indent, number } = runIn;
     runIn = undefined;
-    column.skip(state.paragraphGap);
+    column.skip(state.paragraphGap, state.paragraphFlex);
     const type = { ...face(state), size: normal.size, bold: true };
     const numbered = number ? fonts(type).measure(number).width + fonts(type).quad : 0;
     const set = lines(node, position + 1, shaped(state, { left: state.left + indent + numbered, width: measure - state.left - state.right - indent - numbered, indent: 0 }), type);
@@ -307,7 +317,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       const look: Look = { font: fonts(type), rise: 0 };
       if (above) return { type, look, leading: font.leading * state.stretch };
       const hang = number ? look.font.measure(number).width + look.font.quad : 0;
-      column.skip(state.paragraphGap);
+      column.skip(state.paragraphGap, state.paragraphFlex);
       const set = lines(node, start, shaped(state, { left: state.left + hang, width: measure - state.left - state.right - hang, indent: 0, align }), type);
       const struck = set.some(({ height }) => height) ? undefined : look.font.measure('x');
       place(node, position, start, set, font.leading * state.stretch, number ? [{ text: number, look, x: state.left }] : [], number ? look.font.measure(number) : struck);
@@ -318,7 +328,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       const font = rules.size(size);
       const look: Look = { font: fonts({ ...roman, bold: true, size: font.size }), rise: 0 };
       const extent = look.font.measure(text);
-      column.skip(state.paragraphGap);
+      column.skip(state.paragraphGap, state.paragraphFlex);
       const baseline = column.line(extent.height, extent.depth, font.leading * state.stretch);
       return { text, look, baseline, x: centred ? state.left + (measure - state.left - state.right - extent.width) / 2 : state.left };
     }
@@ -335,6 +345,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       if (mark) column.skip(20 * texPoint);
       print('Huge', 'left');
       attach(mark || undefined);
+      column.penalty(never);
       column.skip(40 * texPoint);
     } else if (name === 'part') {
       // A report gives a part its own page. Text that runs on keeps the same type with room around it.
@@ -351,13 +362,15 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     } else {
       const { size, above, below } = sections[name in sections ? (name as keyof typeof sections) : 'section'];
       settle(state);
-      if (!afterHeading) column.space(above * ex - rules.headingTrim);
+      column.penalty(-300);
+      if (!afterHeading) column.space(above * ex - rules.headingTrim, [ex, 0.2 * ex]);
       if (below === undefined) {
         runIn = { node, position, indent: name === 'subparagraph' ? layout.paragraphIndent : 0, ...(entry && { number: entry.number }) };
         return;
       }
       print(size, undefined, entry?.number);
-      column.skip(below * ex - rules.headingTrim);
+      column.penalty(never);
+      column.skip(below * ex - rules.headingTrim, [0.2 * ex, 0]);
     }
     afterHeading = true;
   }
@@ -369,16 +382,18 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     settle(state);
     const outer = state.paragraphGap;
     const inner = trivial ? outer : given.paragraph;
+    const innerFlex = trivial ? state.paragraphFlex : given.flex.paragraph;
     // A list that opens an item shares the item's first line.
     const inline = !!label;
     let first = true;
     items(() => {
-      if (!first) column.space(given.item);
+      if (!inline || !first) column.penalty(-51);
+      if (!first) column.space(given.item, given.flex.item);
       else if (!inline) {
-        if (afterHeading) column.space(outer - inner);
+        if (afterHeading) column.space(outer - inner, [state.paragraphFlex[0] - innerFlex[0], state.paragraphFlex[1] - innerFlex[1]]);
         else {
-          column.space(above + outer);
-          column.space(-inner);
+          column.space(above + outer, [given.flex.top[0] + state.paragraphFlex[0], given.flex.top[1] + state.paragraphFlex[1]]);
+          column.space(-inner, [-innerFlex[0], -innerFlex[1]]);
         }
       }
       first = false;
@@ -395,7 +410,8 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     }
     if (inline) return;
     if (column.last > 0) column.widen(inner - outer);
-    column.space(above);
+    column.penalty(-51);
+    column.space(above, given.flex.top);
   }
 
   function bulleted(node: Node, position: number, state: State, joined: boolean) {
@@ -403,7 +419,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const source = node.attrs.open === null ? undefined : String(node.attrs.open);
     const spacing = rules.list(state.lists, source ?? (ordered ? '\\begin{enumerate}' : '\\begin{itemize}'), state.paragraphGap, em(state), state.small);
     const inside: State = {
-      ...state, left: state.left + spacing.margin, align: undefined, paragraphGap: spacing.paragraph, indent: 0,
+      ...state, left: state.left + spacing.margin, align: undefined, paragraphGap: spacing.paragraph, paragraphFlex: spacing.flex.paragraph, indent: 0,
       lists: state.lists + 1, [ordered ? 'numbers' : 'bullets']: state[ordered ? 'numbers' : 'bullets'] + 1,
     };
     const options = ordered && source ? latexListOptions(source, context.prefix)?.label : undefined;
@@ -439,10 +455,13 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     }
     const spacing = rules.list(state.lists, undefined, state.paragraphGap, em(state), inside.small);
     const style = latexQuotationStyle(abstract ? '\\begin{quotation}' : source, rules.quad);
-    if (style?.name === 'quotation') spacing.paragraph = 0;
+    if (style?.name === 'quotation') {
+      spacing.paragraph = 0;
+      spacing.flex.paragraph = [texPoint, 0];
+    }
     inside = {
       ...inside, left: state.left + spacing.margin + (style?.hanging ?? 0), right: state.right + spacing.margin, align: undefined,
-      paragraphGap: spacing.paragraph, indent: style?.name === 'verse' ? -style.hanging : (style?.indent ?? 0), lists: state.lists + 1,
+      paragraphGap: spacing.paragraph, paragraphFlex: spacing.flex.paragraph, indent: style?.name === 'verse' ? -style.hanging : (style?.indent ?? 0), lists: state.lists + 1,
     };
     list(state, spacing, joined, (item) => {
       item();
@@ -462,14 +481,14 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     let printed: Mark | undefined;
     list(state, spacing, false, (item) => {
       item();
-      column.skip(state.paragraphGap);
+      column.skip(state.paragraphGap, state.paragraphFlex);
       printed = mark();
       if (!rules.titlePage) {
         column.skip(-look.font.quad / 2);
         column.settle();
       }
     }, true);
-    sheet.blocks.push({ node, position, start: position + 1, lines: [], baselines: [], marks: [printed!], top: printed!.baseline - look.font.size, bottom: printed!.baseline, x: state.left, width });
+    sheet.blocks.push({ node, position, start: position + 1, lines: [], baselines: [], marks: [printed!], top: printed!.baseline - look.font.size, bottom: printed!.baseline, x: state.left, width, opening: column.open() });
   }
 
   function container(node: Node, position: number, state: State, joined: boolean) {
@@ -509,20 +528,28 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     const extent = context.block(node, position, width);
     if (!extent) return;
     let top: number;
+    let float: SetBlock['float'];
     const floats = /^\\begin\s*\{(?:figure|table)\*?\}/.test(source);
     // A float leaves a run-in heading waiting for its paragraph.
     if (!floats) settle(state);
     if (floats) {
       const gap = (rules.points === 12 ? 14 : 12) * texPoint;
-      top = column.float(extent.height + extent.depth, gap, state.paragraphGap);
+      const height = extent.height + extent.depth;
+      const give = (rules.points === 12 ? 4 : 2) * texPoint;
+      const [stretch, shrink] = state.paragraphFlex;
+      top = column.float(height, gap, state.paragraphGap, [give, give], state.paragraphFlex);
+      float = { gap, room: height + 2 * gap - state.paragraphGap, flex: [2 * give - stretch, 2 * give - shrink] };
     } else if (node.type.name === 'latex_display_math') {
       const gap = rules.points * texPoint;
+      const flex: Flex = [(rules.points > 10 ? 3 : 2) * texPoint, (rules.points > 11 ? 7 : rules.points > 10 ? 6 : 5) * texPoint];
+      // Text never leaves the equation it leads into.
+      if (sheet.blocks.at(-1)?.lines.length) column.penalty(never);
       // Starting a paragraph with an equation leaves the paragraph's own empty line above it.
-      column.skip(state.paragraphGap);
+      column.skip(state.paragraphGap, state.paragraphFlex);
       column.line(0, 0, leadingOf(state));
-      column.skip(gap);
+      column.skip(gap, flex);
       top = column.line(extent.height, extent.depth, leadingOf(state)) - extent.height;
-      column.skip(gap);
+      column.skip(gap, flex);
       afterHeading = false;
     } else {
       column.space(leadingOf(state) / 2);
@@ -530,7 +557,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       column.skip(leadingOf(state) / 2);
       afterHeading = false;
     }
-    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: extent });
+    sheet.blocks.push({ node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + extent.height + extent.depth, x: state.left, width: extent.width, object: extent, opening: column.open(), ...(float && { float }) });
   }
 
   function visit(parent: Node, from: number, outer: State) {
@@ -580,7 +607,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   }
 
   const state: State = {
-    left: 0, right: 0, ...normal, stretch: initial, paragraphGap: layout.paragraphSpacing, indent: layout.paragraphIndent,
+    left: 0, right: 0, ...normal, stretch: initial, paragraphGap: layout.paragraphSpacing, paragraphFlex: [layout.paragraphStretch ?? 0, layout.paragraphShrink], indent: layout.paragraphIndent,
     bullets: 0, numbers: 0, lists: 0, small: false,
   };
   visit(document, 0, state);

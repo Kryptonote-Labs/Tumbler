@@ -7,7 +7,7 @@ import {
   latexPageLayout,
   parseLatex,
 } from '../src/latex';
-import { createCache, createFonts, placeSheets, setDocument } from '../src/typeset';
+import { createCache, createFonts, placeSheets, printPages, setDocument } from '../src/typeset';
 
 /** Computer Modern brings its own widths, so nothing here needs a real canvas. */
 const measure = (text: string) => ({ width: text.length * 6, height: 8, depth: 2 });
@@ -16,20 +16,22 @@ function typeset(doc: Node, cache = createCache(), writing?: number) {
   const prefix = latexEffectivePrefix(doc);
   const layout = latexPageLayout(prefix);
   const numbering = latexNumbering(doc);
+  const fonts = createFonts({ body: latexDocumentFont(prefix), measure });
   const sheets = setDocument(doc, {
     prefix,
     layout,
-    fonts: createFonts({ body: latexDocumentFont(prefix), measure }),
+    fonts,
     numbering,
     cache,
-    block: () => ({ width: 100, height: 40, depth: 0 }),
+    // A rule stands in for a picture and states its own height in points.
+    block: (node) => ({ width: 100, height: Number(/\{(\d+)pt\}\s*\\end/.exec(node.attrs.source)?.[1] ?? 30) * (96 / 72.27), depth: 0 }),
     inline(_node, position) {
       const note = numbering?.footnotes.get(position);
       return note === undefined ? {} : { note };
     },
     ...(writing !== undefined && { writing }),
   });
-  return { sheets, placed: placeSheets(sheets, layout) };
+  return { sheets, placed: placeSheets(sheets, layout), print: () => printPages(doc, sheets, { prefix, layout, fonts }) };
 }
 const article = (body: string) =>
   parseLatex(`\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`);
@@ -104,4 +106,49 @@ test('an edit with a warm cache lays out as a fresh document does', () => {
       })),
     }));
   expect(lines(typeset(next, cache))).toEqual(lines(typeset(next)));
+});
+
+/** The numbered paragraphs that start on each page. */
+function printed(doc: Node) {
+  return typeset(doc).print().pages.map(({ columns }) =>
+    columns.flatMap(({ sheet }) => sheet.rows).flatMap(({ line }) => {
+      const text = line?.cells.map((cell) => ('text' in cell ? cell.text : ' ')).join('') ?? '';
+      return [...text.matchAll(/No(\d+)/g)].map(([, number]) => Number(number));
+    }),
+  );
+}
+const figure = (height: number) => `\\begin{figure}[htbp]\n\\centering\n\\rule{100pt}{${height}pt}\n\\end{figure}`;
+const numbered = (count: number, between: (index: number) => string) =>
+  Array.from({ length: count }, (_, index) => `${between(index)}No${index} ${keeper.join(' ')}`).join('\n\n');
+
+test('pages end where pdfTeX ends them', () => {
+  const body = numbered(30, (index) =>
+    index % 7 === 3 ? `\\section{Heading}\n\n` : index % 5 === 4 ? `\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}\n\n` : '');
+  expect(printed(article(body)).map(([first]) => first)).toEqual([0, 7, 13, 19, 26]);
+});
+
+test('a figure prints where pdfTeX puts it', () => {
+  const body = numbered(20, (index) => (index % 4 === 2 ? `${figure(110 + 13 * index)}\n\n` : ''));
+  const doc = article(body);
+  const { pageAt } = typeset(doc).print();
+  const figures: number[] = [];
+  doc.descendants((node, position) => {
+    if (String(node.attrs.source).includes('figure')) figures.push(pageAt(position) + 1);
+  });
+  // Pages 4 and 6 hold a figure and no text.
+  expect(figures).toEqual([1, 2, 3, 4, 6]);
+  expect(printed(doc).map(([first]) => first)).toEqual([0, 6, 11, undefined, 15, undefined]);
+});
+
+test('a right-hand start leaves the page before it blank', () => {
+  const doc = parseLatex('\\documentclass[twoside]{article}\n\\begin{document}\nNo1\n\n\\cleardoublepage\n\nNo2\n\\end{document}\n');
+  expect(printed(doc)).toEqual([[1], [], [2]]);
+  expect(typeset(doc).print().pages.map(({ number }) => number)).toEqual(['1', '2', '3']);
+});
+
+test('a heading that opens a page belongs to that page', () => {
+  const doc = article('One\n\n\\newpage\n\n\\section{Two}');
+  let heading = 0;
+  doc.descendants((node, position) => void (node.type.name.endsWith('heading') && (heading = position)));
+  expect(typeset(doc).print().pageAt(heading)).toBe(1);
 });

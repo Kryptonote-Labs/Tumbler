@@ -2,6 +2,7 @@ import { texPoint } from '../latex-size-table';
 import type { Mark } from './document';
 import type { PlacedDocument, Row } from './geometry';
 import type { Look } from './inline';
+import type { PrintedPage } from './pages';
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export type PaintOptions = {
@@ -17,7 +18,7 @@ export type PaintOptions = {
 const thin = 0.4 * texPoint;
 
 /** Draw the rows between two heights. The context's transform decides the size, so text stays sharp at any zoom. */
-export function paintRows(context: Context, { sheets }: PlacedDocument, top: number, bottom: number, { ink, left, width, colour: shade = (colour) => colour }: PaintOptions) {
+export function paintRows(context: Context, { sheets, marks = [] }: Pick<PlacedDocument, 'sheets'> & { marks?: readonly Mark[] }, top: number, bottom: number, { ink, left, width, colour: shade = (colour) => colour }: PaintOptions) {
   context.textBaseline = 'alphabetic';
   context.textAlign = 'left';
   context.fontKerning = 'normal';
@@ -53,25 +54,25 @@ export function paintRows(context: Context, { sheets }: PlacedDocument, top: num
       if (strike) bar(x, baseline - 0.55 * xHeight - look.rise, cell.width, thin, colour);
     }
   }
-  function rows(items: readonly Row[], origin: number) {
-    let marked: readonly Mark[] | undefined;
+  function rows(items: readonly Row[]) {
     for (const item of items) {
-      const { marks } = item.block;
-      if (marks.length && marks !== marked) {
-        marked = marks;
-        for (const mark of marks) {
-          const baseline = origin + mark.baseline;
-          if (baseline > top - 40 && baseline < bottom + 40) text(mark.text, mark.look, left + mark.x, baseline);
-        }
-      }
       if (item.bottom > top - 40 && item.top < bottom + 40) row(item);
+      for (const mark of item.marks)
+        if (mark.baseline > top - 40 && mark.baseline < bottom + 40) text(mark.text, mark.look, left + mark.x, mark.baseline);
     }
   }
   for (const sheet of sheets) {
     if (sheet.bottom < top || sheet.top > bottom) continue;
-    rows(sheet.rows, sheet.text);
+    rows(sheet.rows);
     if (!sheet.footnotes.length) continue;
     bar(left, sheet.notes - 3 * texPoint, 0.4 * width, thin, ink);
-    rows(sheet.footnotes, sheet.notes);
+    rows(sheet.footnotes);
   }
+  for (const mark of marks) text(mark.text, mark.look, mark.x, mark.baseline);
+}
+
+/** Draw a whole printed page from its top left corner. */
+export function paintPage(context: Context, page: PrintedPage, options: Pick<PaintOptions, 'ink' | 'colour'>) {
+  for (const [index, { left, sheet }] of page.columns.entries())
+    paintRows(context, { sheets: [sheet], marks: index ? [] : page.marks }, 0, page.height, { ...options, left, width: page.measure });
 }
