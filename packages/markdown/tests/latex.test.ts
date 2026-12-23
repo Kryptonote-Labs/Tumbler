@@ -8,6 +8,7 @@ import {
   latexBlockAtOffset,
   latexNumbering,
   latexRunningFields,
+  latexNodeSource,
   latexSourceMap,
   paginateLatex,
   parseLatex,
@@ -322,7 +323,7 @@ One & Two\\
   document.check();
   expect(document.child(1).textContent).toBe('Heading');
   const table = document.child(2).firstChild;
-  expect(table?.attrs.source).toContain('One & Two');
+  expect(latexNodeSource(table!)).toContain('One & Two');
   expect(serializeLatex(document)).toBe(source);
   const position = document.child(0).nodeSize + 2;
   const state = noteState('', 0, 'test', document);

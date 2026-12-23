@@ -3,6 +3,7 @@ import { isLatexCaption, isLatexFloat } from '../latex-float';
 import type { LatexPageLayout } from '../latex-layout';
 import { noteGap, type Mark, type SetBlock, type Sheet } from './document';
 import type { Cell, Line } from './inline';
+import type { Frame } from './table';
 
 /** A line of text, or a block the host draws, at its place on the page. */
 export type Row = {
@@ -13,7 +14,11 @@ export type Row = {
   baseline: number;
   /** Numbers and list markers printed with it. */
   marks: readonly Mark[];
+  /** The box of the table cell it stands in, at its place on the page. */
+  frame?: Frame;
 };
+/** What stands side by side: one row of text, or every line in one row of a table. */
+type Band = { top: number; bottom: number; rows: Row[] };
 export type PlacedSheet = {
   top: number;
   bottom: number;
@@ -33,17 +38,20 @@ export const rowsOf = (blocks: readonly SetBlock[], origin: number): Row[] =>
   wholeRows(blocks, origin).flatMap(partRows);
 
 /** The rows of a figure and its caption, wherever the figure was moved to. */
-export const partRows = (row: Row) => row.block.parts ? rowsOf(row.block.parts, row.top - row.block.top) : [row];
+export const partRows = (row: Row): Row[] => row.block.parts
+  // A table is there for its rules, under the lines of its cells.
+  ? [...(row.block.bars ? [row] : []), ...rowsOf(row.block.parts, row.top - row.block.top)] : [row];
 
 /** The lines of some blocks, with a figure and its caption as one row, which no page divides. */
 export function wholeRows(blocks: readonly SetBlock[], origin: number) {
   return blocks.flatMap((block): Row[] => {
     const marks = block.marks.map((mark) => ({ ...mark, baseline: origin + mark.baseline }));
+    const frame = block.frame && { ...block.frame, top: origin + block.frame.top, bottom: origin + block.frame.bottom };
     if (block.object || !block.lines.length)
       return [{ block, marks, top: origin + block.top, bottom: origin + block.bottom, baseline: origin + block.bottom }];
     const rows = block.lines.map((line, index): Row & { marks: Mark[] } => {
       const baseline = origin + block.baselines[index]!;
-      return { block, line, baseline, top: baseline - line.height, bottom: baseline + line.depth, marks: [] };
+      return { block, line, baseline, top: baseline - line.height, bottom: baseline + line.depth, marks: [], ...(frame && { frame }) };
     });
     for (const mark of marks) (rows.findLast(({ baseline }) => baseline <= mark.baseline) ?? rows[0]!).marks.push(mark);
     return rows;
@@ -70,6 +78,31 @@ function first<Item>(items: readonly Item[], test: (item: Item) => boolean) {
   return low;
 }
 
+function bandsOf(rows: readonly Row[]) {
+  const bands: Band[] = [];
+  for (const row of rows) {
+    const last = bands.at(-1);
+    if (row.frame && last?.rows[0]!.frame?.row === row.frame.row) last.rows.push(row);
+    else bands.push({ top: row.frame?.top ?? row.top, bottom: row.frame?.bottom ?? row.bottom, rows: [row] });
+  }
+  return bands;
+}
+
+/** The lines of a band that a column passes through: those of the nearest cell, or its only row. */
+function column({ rows }: Band, x: number) {
+  const away = ({ frame }: Row) => (frame ? Math.max(frame.x - x, x - frame.x - frame.width, 0) : 0);
+  const nearest = rows.reduce((best, row) => (away(row) < away(best) ? row : best));
+  return rows.filter(({ block }) => block === nearest.block);
+}
+
+/** The row nearest to a height. Between two rows, the closer one wins. */
+function nearestRow<Item extends { top: number; bottom: number }>(rows: readonly Item[], y: number) {
+  const index = Math.min(rows.length - 1, first(rows, ({ bottom }) => bottom >= y));
+  const row = rows[index];
+  const above = rows[index - 1];
+  return row && above && y < row.top && y - above.bottom < row.top - y ? above : row;
+}
+
 /**
  * Stack the sheets of a document and answer where things are. Every length is in CSS pixels at
  * full size, from the top left of the first sheet. Positions are the document's own.
@@ -91,7 +124,10 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
   const reach = rows.filter(({ block }) => block.object || block.node.isTextblock);
   /** The ones a reader can see. An empty paragraph holds a caret but prints nothing. */
   const seen = reach.filter(({ block, line }) => line || block.object);
-  const visible = seen.length ? seen : reach;
+  const visible = bandsOf(seen.length ? seen : reach);
+  const bands = bandsOf(reach);
+  /** The band each row stands in. */
+  const bandAt = bands.flatMap(({ rows }, index) => rows.map(() => index));
   const { left } = layout;
 
   // A figure stands at its own position, and its caption at the ones inside it. One printed below its
@@ -169,14 +205,16 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     caret,
     /** The position nearest to a point, and whether the point is on something. */
     hit(x: number, y: number) {
-      const index = Math.min(visible.length - 1, first(visible, ({ bottom }) => bottom >= y));
-      const row = visible[index];
-      if (!row) return;
-      const above = visible[index - 1];
-      // Between two lines, the nearer one wins.
-      const chosen = above && y < row.top && y - above.bottom < row.top - y ? above : row;
+      const band = nearestRow(visible, y);
+      const chosen = band && nearestRow(column(band, x - left), y);
+      if (!chosen) return;
       const found = across(chosen, x - left);
-      const { block, line } = chosen;
+      const { block, line, frame } = chosen;
+      // The whole box of a cell is there to write in.
+      if (frame) {
+        const onText = y >= frame.top - 1 && y <= frame.bottom + 1 && x >= left + frame.x - 3 && x <= left + frame.x + frame.width + 3;
+        return { ...found, onText, row: chosen };
+      }
       const start = left + (line ? line.x : block.x);
       const width = line ? line.width : block.width;
       const onText = y >= chosen.top - 3 && y <= chosen.bottom + 3 && x >= start - 3 && x <= start + width + 3;
@@ -186,15 +224,21 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     footnote: (x: number, y: number) =>
       placed.flatMap((sheet) => (y >= sheet.notes && y <= sheet.bottom ? sheet.footnotes : []))
         .find((row) => y >= row.top - 3 && y <= row.bottom + 3 && x >= left)?.block.position,
-    /** The block the host draws at a position, if the page shows one. */
-    object: (position: number) => reach.find(({ block }) => block.object && block.position === position),
+    /** The block the host draws at a position, or the table of text there, if the page shows one. */
+    object: (position: number) => reach.find(({ block }) => block.object && block.position === position) ??
+      rows.find(({ block }) => block.bars && (block.position === position || block.owner === position)),
     /** One line or object up or down, keeping to a column. */
     vertical(position: number, after: boolean, step: -1 | 1, x: number) {
-      let index = rowAt(position, after) + step;
+      const from = rowAt(position, after);
+      const here = reach[from];
+      const beside = reach[from + step];
+      // The lines of a cell come before the row of the table above or below it.
+      if (here?.frame && beside?.block === here.block) return { ...across(beside, x - left), object: false };
       // Nothing shows where a title has no date, and the caret still stops there to write one.
       const stops = ({ line, block }: Row) => line || block.object || isLatexField(block.node);
-      while (reach[index] && !stops(reach[index]!)) index += step;
-      const row = reach[index];
+      let index = (bandAt[from] ?? 0) + step;
+      while (bands[index] && !bands[index]!.rows.some(stops)) index += step;
+      const row = bands[index] && column(bands[index]!, x - left).at(step > 0 ? 0 : -1);
       return row && { ...across(row, x - left), object: !!row.block.object };
     },
     /** The ends of the line a position stands on. */
@@ -208,10 +252,17 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
     /** The part of a selection between two heights. */
     highlight(from: number, to: number, top: number, bottom: number) {
       const rects: Rect[] = [];
-      for (let index = Math.max(0, first(reach, (row) => row.bottom >= top)); index < reach.length; index++) {
+      const start = first(bands, (band) => band.bottom >= top);
+      for (let index = first(bandAt, (band) => band >= start); index < reach.length; index++) {
         const row = reach[index]!;
-        if (row.top > bottom) break;
-        const { block, line } = row;
+        const { block, line, frame } = row;
+        if ((frame ?? row).top > bottom) break;
+        const above = reach[index - 1];
+        const joined = above?.block === block;
+        if (frame && from <= block.position && to >= block.position + block.node.nodeSize) {
+          if (!joined) rects.push({ x: left + frame.x, y: frame.top, width: frame.width, height: frame.bottom - frame.top });
+          continue;
+        }
         if (!line) {
           if (from <= block.position && to > block.position)
             rects.push({ x: left + block.x, y: row.top, width: block.width, height: row.bottom - row.top });
@@ -222,8 +273,6 @@ export function placeSheets(sheets: readonly Sheet[], layout: Pick<LatexPageLayo
         if (end < start || (end === start && (line.to > line.from || from === to))) continue;
         const x = xOf(row, start);
         const on = block.start + line.to < to;
-        const above = reach[index - 1];
-        const joined = above?.block === block;
         const y = joined ? above.bottom : row.top - 2;
         // A selected line break shows as a sliver, so empty lines can be seen too.
         rects.push({ x: left + x, y, width: xOf(row, end) - x + (on ? 5 : 0), height: row.bottom + 2 - y });

@@ -66,14 +66,19 @@ describe('tables', () => {
     expect(readLatexTabular(deleteLatexTableRow(rows, 2))!.rows.length).toBe(3);
     const columns = insertLatexTableColumn(source, 0, true);
     expect(readLatexTabular(columns)!.spec.columns.length).toBe(3);
-    expect(columns).toContain('Name &  & \\textbf{Value}');
+    expect(columns).toContain('Name & & \\textbf{Value}');
     expect(deleteLatexTableColumn(columns, 1)).toContain('\\begin{tabular}{|l|r|}');
   });
 
-  test('multicolumn tables stay editable by cell but not by grid', () => {
+  test('rows and columns go around the cells that span several', () => {
     const merged = '\\begin{tabular}{ll}\\multicolumn{2}{c}{Head}\\\\ a & b\\end{tabular}';
     expect(readLatexTabular(merged)!.grid).toBe(false);
-    expect(insertLatexTableRow(merged, 0, true)).toBe(merged);
+    expect(insertLatexTableRow(merged, 0, true)).toContain('Head}\\\\\n & \\\\ a & b');
+    expect(insertLatexTableColumn(merged, 0, true)).toBe('\\begin{tabular}{lll}\\multicolumn{3}{c}{Head}\\\\ a & & b\\end{tabular}');
+    expect(insertLatexTableColumn(merged, 1, true)).toContain('Head} & \\\\ a & b & ');
+    expect(deleteLatexTableColumn(merged, 0)).toBe('\\begin{tabular}{l}\\multicolumn{1}{c}{Head}\\\\  b\\end{tabular}');
+    const reaching = '\\begin{tabular}{l}\\multirow{2}{*}{a}\\\\ \\end{tabular}';
+    expect(insertLatexTableRow(reaching, 0, true)).toBe(reaching);
   });
 
   test('inserting after the header places the new row below the header rule', () => {

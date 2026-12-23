@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import {
   latexFlow,
+  latexNodeSource,
   latexEnvironmentName,
+  latexNodeSource,
   latexNumbering,
   latexPageNumbers,
   paginateLatex,
@@ -264,7 +266,7 @@ test('only starred figures and tables span both columns and leave the text strea
 \begin{table}\begin{tabular}{l}B\end{tabular}\end{table}
 \end{document}`);
     return [...latexFlow(doc)].flatMap(([position, rule]) =>
-      rule.kind === 'content' && rule.wideFloat ? [latexEnvironmentName(String(doc.nodeAt(position)?.attrs.source))] : [],
+      rule.kind === 'content' && rule.wideFloat ? [latexEnvironmentName(latexNodeSource(doc.nodeAt(position)!))] : [],
     );
   };
   expect(wide('twocolumn')).toEqual(['table*', 'figure*']);

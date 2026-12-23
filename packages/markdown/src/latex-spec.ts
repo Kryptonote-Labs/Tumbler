@@ -79,10 +79,11 @@ export const latexNodes = {
     // Copied elsewhere, it is an ordinary paragraph.
     toDOM: () => ['p', 0],
   },
-  // A figure or table around its caption. The page selects it as one object, and its caption is text.
+  // A figure or table around its caption, and around a table whose cells are text. The page selects
+  // it as one object, and what it holds is text.
   latex_float: {
     group: 'block',
-    content: 'latex_caption',
+    content: '(latex_caption latex_table?) | (latex_table latex_caption)',
     atom: true,
     isolating: true,
     attrs: { ...latexBlockAttrs, open: { validate: 'string' }, close: { validate: 'string' } },
@@ -94,6 +95,29 @@ export const latexNodes = {
     defining: true,
     attrs: { open: latexBlockAttrs.open, close: latexBlockAttrs.close },
     toDOM: ({ attrs }) => ['p', { 'data-latex-caption': '', 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, 0],
+  },
+  // `open` and `close` are the source around the rows, from the column specification to the last rule.
+  latex_table: {
+    group: 'block',
+    content: 'latex_row+',
+    isolating: true,
+    attrs: { ...latexBlockAttrs, open: { validate: 'string' }, close: { validate: 'string' } },
+    toDOM: ({ attrs }) => ['table', { 'data-latex-table': '', 'data-latex-before': attrs.before, 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, ['tbody', 0]],
+  },
+  // `open` holds the rules over a row, and `close` the line break that ends it.
+  latex_row: {
+    content: 'latex_cell+',
+    selectable: false,
+    attrs: { open: { default: '\n', validate: 'string' }, close: { default: '\\\\', validate: 'string' } },
+    toDOM: ({ attrs }) => ['tr', { 'data-latex-row': '', 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, 0],
+  },
+  // `open` and `close` hold the spacing around the words, any span, and the `&` before the next cell.
+  latex_cell: {
+    content: '(text | latex_inline | latex_math)*',
+    isolating: true,
+    selectable: false,
+    attrs: { open: latexBlockAttrs.open, close: { default: '', validate: 'string' } },
+    toDOM: ({ attrs }) => ['td', { 'data-latex-cell': '', 'data-latex-open': attrs.open, 'data-latex-close': attrs.close }, 0],
   },
   latex_include: {
     group: 'block',
@@ -192,13 +216,14 @@ export const latexAtomPasteRules: TagParseRule[] = [...['latex_inline', 'latex_r
     close: dom.getAttribute('data-latex-close'),
   }),
 })),
-...['float', 'caption'].map((name) => ({
+...['float', 'caption', 'table', 'row', 'cell'].map((name) => ({
   node: 'latex_' + name,
   tag: `[data-latex-${name}]`,
   // A caption copied without its figure is a paragraph.
   ...(name === 'caption' && { context: 'latex_float/' }),
+  ...((name === 'row' || name === 'cell') && { context: name === 'row' ? 'latex_table/' : 'latex_row/' }),
   getAttrs: (dom: HTMLElement) => ({
-    ...(name === 'float' && { before: dom.getAttribute('data-latex-before') }),
+    ...((name === 'float' || name === 'table') && { before: dom.getAttribute('data-latex-before') }),
     open: dom.getAttribute('data-latex-open'),
     close: dom.getAttribute('data-latex-close'),
   }),

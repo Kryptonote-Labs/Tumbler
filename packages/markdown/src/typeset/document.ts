@@ -26,8 +26,11 @@ import { classRules, sections, type ClassRules, type ListSpacing } from './class
 import { createColumn, never, rigid, type Column, type Flex, type Opening } from './vertical';
 import type { Extent, Fonts, TextFace } from './fonts';
 import { isLatexCaption, isLatexFloat, isUnwrittenCaption, captionAbove } from '../latex-float';
+import { isLatexTable, latexTextTable, readLatexTableSetup } from '../latex-table-text';
+import { readLatexPackages } from '../latex-preamble';
 import { readLatexCaptionStyle } from '../latex-caption-style';
 import { centredCaption, stackCaption } from './caption';
+import { setTable, type Bar, type Frame } from './table';
 import { setLetter } from './letter';
 import { setTitle } from './title';
 import { setDisplay, type SetDisplay } from './display';
@@ -62,6 +65,12 @@ export type SetBlock = {
   float?: { gap: number; room: number; flex: Flex };
   /** What the block is made of, in the order it prints: an object and its caption. */
   parts?: readonly SetBlock[];
+  /** The rules of a table, whose cells are its parts. They count from its own top left corner. */
+  bars?: readonly Bar[];
+  /** The figure or table that holds this one in the document. */
+  owner?: number;
+  /** The box of a cell. Its lines can take less. */
+  frame?: Frame;
   /** Room kept on the screen for a caption nobody has written, which does not print. */
   hint?: number;
 };
@@ -152,6 +161,7 @@ function lowered(block: SetBlock, by: number): SetBlock {
     bottom: block.bottom + by,
     baselines: block.baselines.map((baseline) => baseline + by),
     marks: block.marks.map((mark) => ({ ...mark, baseline: mark.baseline + by })),
+    ...(block.frame && { frame: { ...block.frame, top: block.frame.top + by, bottom: block.frame.bottom + by } }),
     ...(block.parts && { parts: block.parts.map((part) => lowered(part, by)) }),
     ...(block.opening && block.opening.origin > 0.01 && { opening: { ...block.opening, origin: block.opening.origin + by } }),
   };
@@ -186,6 +196,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   const { regions, spacing, initial } = latexBodySpacing(document);
   const measure = latexColumnWidth(layout);
   const normal = rules.size('normalsize');
+  const arrays = readLatexPackages(context.prefix).some(({ name }) => /^(?:array|tabularx|colortbl|makecell|dcolumn)$/.test(name));
   const topSkip = rules.points * texPoint;
 
   const sheets: Sheet[] = [];
@@ -730,8 +741,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
 
   /** The caption of a figure or table, with its name and number before the words. */
   function caption(float: Node, position: number, state: State, object: Extent) {
-    const node = float.firstChild!;
-    const at = position + 1;
+    const above = isLatexCaption(float.firstChild);
+    const node = above ? float.firstChild! : float.lastChild!;
+    const at = position + 1 + (above ? 0 : float.firstChild!.nodeSize);
     const source = latexNodeSource(float);
     const style = readLatexCaptionStyle(context.prefix, source);
     const set = { ...declared(state, '{' + style.text, true), stretch: 1 };
@@ -757,11 +769,60 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     };
   }
 
+  /** A table whose cells are text, as a block that starts at the top left of its own box. */
+  function table(node: Node, position: number, given: State, float?: Node): SetBlock | undefined {
+    const open = String(float?.attrs.open ?? '') + String(node.attrs.open);
+    const size = readLatexTableSetup(open)?.size;
+    const state = { ...(size ? declared(given, '{' + size + ' ', true) : given), ...(float && { stretch: 1 }) };
+    const type = face(state);
+    const { separation, rowStretch } = layout.typography?.table ?? { separation: 6 * texPoint, rowStretch: 1 };
+    const line = measure - state.left - state.right;
+    const set = setTable(node, position, open, {
+      lines: (cell, start, width, align) => lines(cell, start, {
+        left: 0, width: width ?? 1e5, indent: 0,
+        ...(width !== undefined && { tolerance: 9999, emergencyStretch: 3 * rules.quad, ...(align !== 'justify' && { align }) }),
+      }, type),
+      leading: leadingOf(state), quad: em(state), em: rules.quad, ex: fonts({ ...roman, size: normal.size }).xHeight,
+      line, text: measure, array: arrays, separation, stretch: rowStretch,
+    });
+    if (!set) return;
+    const centred = float ? /\\centering(?![A-Za-z@])/.test(open) : state.align === 'center';
+    const spare = Math.max(0, line - set.width);
+    const x = state.left + (centred ? spare / 2 : !float && state.align === 'right' ? spare : 0);
+    const parts = set.cells.map((cell) => ({
+      ...cell, x: cell.x + x, frame: { ...cell.frame!, x: cell.frame!.x + x },
+      lines: cell.lines.map((line) => ({ ...line, x: line.x + x, cells: line.cells.map((piece) => ({ ...piece, x: piece.x + x })) })),
+    }));
+    return { node, position, start: position, top: 0, bottom: set.height, x, width: set.width, lines: [], baselines: [], marks: [], parts, bars: set.bars };
+  }
+
+  /** A table that stands in the text, in the middle of a line of its own. */
+  function tabular(node: Node, position: number, given: State, joined: boolean) {
+    settle(given);
+    const indent = label || afterHeading || joined || given.align ? 0 : given.indent;
+    const state = { ...given, left: given.left + indent };
+    const block = table(node, position, state);
+    if (!block) return;
+    if (!joined) column.skip(state.paragraphGap, state.paragraphFlex);
+    const axis = rules.points * texPoint / 4;
+    const baseline = column.line(block.bottom / 2 + axis, block.bottom / 2 - axis, leadingOf(state));
+    const marks: Mark[] = [];
+    if (label) {
+      const { look, text, right } = label;
+      marks.push({ text, look, x: right - look.font.measure(text).width, baseline });
+      label = undefined;
+    }
+    afterHeading = false;
+    sheet.blocks.push({ ...lowered(block, baseline - axis - block.bottom / 2), marks, opening: column.open() });
+  }
+
   /** A block the host draws. Floats, equations and front matter differ in the room around them. */
   function object(node: Node, position: number, state: State, joined: boolean) {
     const source = latexNodeSource(node);
     const width = measure - state.left - state.right;
-    const found = context.block(node, position, width);
+    const text = latexTextTable(node);
+    const drawnTable = text && table(text.table, position + text.offset, state, node);
+    const found = drawnTable ? { width: drawnTable.width, height: drawnTable.bottom, depth: 0 } : context.block(node, position, width);
     if (!found) return;
     const equation = 'maths' in found
       ? setDisplay(found.maths, { size: state.size, width, leading: leadingOf(state), indent: layout.mathIndent })
@@ -770,7 +831,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     let top: number;
     let float: SetBlock['float'];
     let short: boolean | undefined;
-    const captioned = isLatexFloat(node) && isLatexCaption(node.firstChild) ? caption(node, position, state, extent) : undefined;
+    const captioned = isLatexFloat(node) ? caption(node, position, state, extent) : undefined;
     const drawnHeight = extent.height + extent.depth;
     const total = captioned?.height ?? drawnHeight;
     const hint = captioned && isUnwrittenCaption(captioned.block.node) ? total - drawnHeight : 0;
@@ -822,9 +883,9 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       column.skip(leadingOf(state) / 2);
       afterHeading = false;
     }
-    const block: SetBlock = { node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + total, x: state.left, width: extent.width, object: short ? { ...extent, short } : extent, ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) };
+    const block: SetBlock = { node, position, start: position, lines: [], baselines: [], marks: [], top, bottom: top + total, x: state.left, width: extent.width, ...(!drawnTable && { object: short ? { ...extent, short } : extent }), ...(equation && { maths: equation.maths }), opening: column.open(), ...(float && { float }) };
     if (captioned) {
-      const drawn: SetBlock = { node, position, start: position, lines: [], baselines: [], marks: [], ...captioned.object, x: state.left, width: extent.width, object: extent };
+      const drawn: SetBlock = drawnTable ? { ...lowered(drawnTable, captioned.object.top), owner: position } : { node, position, start: position, lines: [], baselines: [], marks: [], ...captioned.object, x: state.left, width: extent.width, object: extent };
       const parts = [drawn, captioned.block].map((part) => lowered(part, top)).sort((a, b) => a.top - b.top);
       sheet.blocks.push({ ...block, parts, ...(hint && { hint }) });
     } else sheet.blocks.push(block);
@@ -899,7 +960,8 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
           }
         }
       }
-      if (node.isAtom) object(node, position, state, joined);
+      if (isLatexTable(node)) tabular(node, position, state, joined);
+      else if (node.isAtom) object(node, position, state, joined);
       else visit(node, position + 1, state);
     });
   }

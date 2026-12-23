@@ -9,7 +9,8 @@ import {
   type TagParseRule,
 } from 'prosemirror-model';
 import type { EditorProps, EditorView } from 'prosemirror-view';
-import { pasteLatexQuotes } from './latex-paste-quotes';
+import { pasteLatexQuotes, quotedLatexSlice } from './latex-paste-quotes';
+import { pasteInLatexTable } from './latex-table-paste';
 import { latexLetterPart } from './latex-letter';
 import { latexAtomPasteRules, latexStructureNodes } from './latex-spec';
 import { isLatexProjectPath, readLatexInclude, resolveLatexProjectPath, type LatexProject } from './latex-project';
@@ -191,8 +192,13 @@ export function latexClipboard(schema: Schema, parseText: (text: string) => Frag
       return Slice.maxOpen(Fragment.fromArray(paragraphs));
     },
     // Paste as plain text explicitly requests literal input.
-    handlePaste: (view, _event, slice) =>
-      pasteLatexQuotes(view, slice, literalPastes),
+    handlePaste: (view, event, slice) => {
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      const cells = pasteInLatexTable(view.state, quotedLatexSlice(slice, literalPastes), text);
+      if (!cells) return pasteLatexQuotes(view, slice, literalPastes);
+      view.dispatch(cells.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
+      return true;
+    },
     transformPasted: pasteLatexIncludes,
     clipboardSerializer: new DOMSerializer(nodes, marks),
     clipboardParser: new DOMParser(schema, [

@@ -1,4 +1,4 @@
-import type { Mark } from 'prosemirror-model';
+import type { Mark, Node } from 'prosemirror-model';
 import type { Command, EditorState, Transaction } from 'prosemirror-state';
 import { updateLatexBoundary } from './latex-boundary-step';
 import { authoredLatexStyle, authoredLatexStyleOrder, formattableLatexText, isLatexStyleMark, latexStylePackages, type LatexStyle, type LatexToggleStyle } from './latex-inline-format';
@@ -14,13 +14,19 @@ function hasStyle(mark: Mark, style: Style, value?: string) {
   return value === undefined || [mark.attrs.colour, mark.attrs.href, mark.attrs.size].includes(value);
 }
 
+/** Visit what is selected, in every cell when it is a block of them. */
+function selectedNodes({ doc, selection }: EditorState, visit: (node: Node, position: number, from: number, to: number) => boolean | void) {
+  for (const { $from, $to } of selection.ranges)
+    doc.nodesBetween($from.pos, $to.pos, (node, position) => visit(node, position, $from.pos, $to.pos));
+}
+
 export function latexStyleActive(state: EditorState, style: Style, value?: string) {
-  const { empty, from, to, $from } = state.selection;
+  const { empty, $from } = state.selection;
   const matches = (mark: Mark) => hasStyle(mark, style, value);
   if (empty) return (state.storedMarks ?? $from.marks()).some(matches);
   let found = false;
   let complete = true;
-  state.doc.nodesBetween(from, to, (node) => {
+  selectedNodes(state, (node) => {
     if (!node.isInline) return complete;
     if (!formattableLatexText(node) && !node.marks.some(matches)) return false;
     found = true;
@@ -34,12 +40,12 @@ function changeStyle(state: EditorState, style: Style, replacement?: Mark) {
   const tr = state.tr;
   const paired = pairedStyles.get(style);
   const remove = (mark: Mark) => hasStyle(mark, style) || mark.attrs.style === paired && paired !== undefined;
-  const { empty, from, to, $from } = state.selection;
+  const { empty, $from } = state.selection;
   if (empty) {
     const marks = (state.storedMarks ?? $from.marks()).filter((mark) => !remove(mark));
     return tr.setStoredMarks(replacement ? replacement.addToSet(marks) : marks);
   }
-  state.doc.nodesBetween(from, to, (node, position) => {
+  selectedNodes(state, (node, position, from, to) => {
     if (!node.isInline) return;
     const start = Math.max(from, position);
     const end = Math.min(to, position + node.nodeSize);

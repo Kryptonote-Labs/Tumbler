@@ -87,13 +87,18 @@ function repairQuotes(fragment: Fragment, literalPastes: WeakSet<Node>): Fragmen
   return changed ? Fragment.fromArray(children) : fragment;
 }
 
+export function quotedLatexSlice(slice: Slice, literalPastes: WeakSet<Node>) {
+  const content = repairQuotes(slice.content, literalPastes);
+  return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
+}
+
 /** Repair prose quotes at insertion time. Clipboard parsing also serves drag and drop. */
 export function pasteLatexQuotes(view: EditorView, slice: Slice, literalPastes: WeakSet<Node>) {
   if (view.state.selection.$from.parent.type.spec.code) return false;
-  const content = repairQuotes(slice.content, literalPastes);
-  if (content === slice.content) return false;
+  const quoted = quotedLatexSlice(slice, literalPastes);
+  if (quoted === slice) return false;
   view.dispatch(view.state.tr
-    .replaceSelection(new Slice(content, slice.openStart, slice.openEnd))
+    .replaceSelection(quoted)
     .setMeta('paste', true)
     .setMeta('uiEvent', 'paste')
     .scrollIntoView());
