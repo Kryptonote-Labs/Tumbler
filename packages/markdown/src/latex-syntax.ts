@@ -137,13 +137,25 @@ export function environmentAt(source: string, position: number) {
   }
 }
 
+/** The body up to the first `\end{document}`, when an environment inside never closes. */
+function unbalancedBody(source: string, from: number) {
+  for (let next = from; next < source.length; next++) {
+    if (source[next] === '%') next = lineEnd(source, next);
+    if (source[next] !== '\\') continue;
+    const tag = environmentTag(source, next);
+    if (tag?.kind === 'end' && tag.name === 'document')
+      return { name: tag.name, from, to: next, end: tag.end };
+    next = commandEnd(source, next) - 1;
+  }
+}
+
 /** Ignore commented commands, escaped control sequences and verbatim while finding the body. */
 export function documentBody(source: string) {
   for (let next = 0; next < source.length; next++) {
     if (source[next] === '%') next = lineEnd(source, next);
     else if (source[next] === '\\') {
       const tag = environmentTag(source, next);
-      if (tag?.kind === 'begin' && tag.name === 'document') return environmentAt(source, next);
+      if (tag?.kind === 'begin' && tag.name === 'document') return environmentAt(source, next) ?? unbalancedBody(source, tag.end);
       const end = commandEnd(source, next);
       next = source.slice(next, end) === '\\verb' ? verbatimEnd(source, end) - 1 : end - 1;
     } else if (source[next] === '{') next = (groupAt(source, next)?.end ?? source.length) - 1;

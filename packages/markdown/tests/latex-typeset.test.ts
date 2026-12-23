@@ -86,6 +86,12 @@ test('a page break starts a sheet, and notes wait at the foot of their own', () 
   expect(foot[1]).toBeGreaterThan(placed.sheets[1]!.top);
 });
 
+test('a label on its own line below a heading takes no room', () => {
+  const height = (label: string) => typeset(article(String.raw`\section{One}` + label + '\n\nWords.')).sheets[0]!.height;
+  expect(height(String.raw`
+\label{one}`)).toBe(height(''));
+});
+
 test('an empty paragraph takes a line only while it is written in', () => {
   const doc = article('One\n\nTwo');
   const empty = doc.type.schema.nodes.paragraph!.create();

@@ -1,3 +1,4 @@
+import { resolveLatexConditionals } from '../latex-conditional';
 import type { Node } from 'prosemirror-model';
 import { latexSpacingRegion } from '../latex-spacing';
 import { latexBodySpacing } from '../latex-body-spacing';
@@ -117,7 +118,10 @@ function counterText(value: number, format: 'arabic' | 'alph' | 'Alph' | 'roman'
 const noteStrut = { 10: 6.65, 11: 7.7, 12: 8.4 } as const;
 
 /** Whether a paragraph puts anything on the page. */
-const prints = (node: Node) => node.children.some((child) => !child.isText || /\S/.test(child.text!));
+const prints = (node: Node, prefix: string) => node.children.some((child) => child.isText ? /\S/.test(child.text!) :
+  child.type.name !== 'latex_inline' || !silent.test(resolveLatexConditionals(String(child.attrs.source), prefix).trim()));
+/** Commands that leave nothing on the page. */
+const silent = /^(?:\\label\s*\{[^{}]*\}|\\(?:set|addto)counter\s*\{[^{}]*\}\s*\{[^{}]*\}|%[^\n]*)?$/;
 
 /**
  * Set a whole document. Text runs on without pages: a new sheet starts only where the writer asked
@@ -226,7 +230,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     let state = given;
     const own = node.attrs.latexAlignment as State['align'] | null | undefined;
     if (own) state = { ...given, align: own };
-    if (!prints(node) && !runIn && !label) {
+    if (!prints(node, context.prefix) && !runIn && !label) {
       const { writing } = context;
       const caret = writing !== undefined && writing >= position && writing <= position + node.nodeSize;
       if (!caret) {
@@ -530,7 +534,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     if (!extent) return;
     let top: number;
     let float: SetBlock['float'];
-    const floats = /^\\begin\s*\{(?:figure|table)\*?\}/.test(source);
+    const floats = /^\\begin\s*\{(?:figure|table|algorithm)\*?\}/.test(resolveLatexConditionals(source, context.prefix).trimStart());
     // A float leaves a run-in heading waiting for its paragraph.
     if (!floats) settle(state);
     if (floats) {
@@ -567,7 +571,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       const position = from + offset;
       const state = { ...outer, stretch: spacing.get(position) ?? initial };
       // Text straight above without a blank line keeps the paragraph going.
-      const joined = previous?.type.name === 'paragraph' && prints(previous) && !latexParagraphBoundary(node.attrs.before as string | null);
+      const joined = previous?.type.name === 'paragraph' && prints(previous, context.prefix) && !latexParagraphBoundary(node.attrs.before as string | null);
       previous = node;
       if (isLatexHeading(node)) return heading(node, position, state);
       switch (node.type.name) {

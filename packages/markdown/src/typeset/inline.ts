@@ -216,13 +216,13 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   /** Text a command prints. It stands for the whole command, so it holds no caret inside. */
   function printed(content: readonly LatexPrintedText[], from: number, to: number, marks: readonly Style[]) {
     for (const { text, styles } of flat(content, marks)) {
-      const { look } = appearance(styles);
+      const { look, script } = appearance(styles);
       for (const part of text.split(/([ \t\r\n\f]+|\u00a0)/)) {
         if (!part) continue;
         if (part === '\u00a0') pieces.push({ kind: 'penalty', cost: 10_000, from, to: from });
         if (/^[ \t\r\n\f\u00a0]/.test(part)) space(look, from, from);
         else {
-          pieces.push({ kind: 'box', width: look.font.measure(part).width, from, to, text: part, look, atom: true });
+          pieces.push({ kind: 'box', width: look.font.measure(part).width + (script ? scriptSpace : 0), from, to, text: part, look, atom: true });
           for (const character of part) follow(character);
         }
       }

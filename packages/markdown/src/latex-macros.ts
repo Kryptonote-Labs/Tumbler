@@ -153,7 +153,7 @@ export function latexFormattingAlias(command: string, macros: Macros) {
 }
 
 export type LatexPrintedText = string |
-  { style: LatexTextStyle; content: LatexPrintedText[] } |
+  { style: LatexTextStyle | "superscript" | "subscript" | "underline"; content: LatexPrintedText[] } |
   { link: true; content: LatexPrintedText[] } |
   { colour: string; content: LatexPrintedText[] };
 

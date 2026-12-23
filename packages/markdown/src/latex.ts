@@ -4,6 +4,8 @@ import { latexHeadingLevel, latexHeadings } from './latex-headings';
 export { createLatexHeading, latexHeadings, setLatexHeadingLevel, type LatexHeadingCommand } from './latex-headings';
 import { latexSpacingRegion } from './latex-spacing';
 import { readLatexSpacingCommand } from './latex-spacing-syntax';
+import { latexActiveBranch } from './latex-conditional';
+export { latexConditionalText } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
 export { latexBaseClass, latexBaseSize, latexBaseSizeOptions, setLatexBaseSize, type LatexBaseSize } from './latex-class';
 export { latexSpacingRegion, type LatexLineSpacingChoice } from './latex-spacing';
@@ -38,6 +40,7 @@ export { readLatexColours } from './latex-colour';
 export { latexPageMarks } from './latex-running-marks';
 import { readLatexEnumitem } from './latex-list';
 import { readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
+export { latexPrintedReference, readLatexReferenceNames } from './latex-cleveref';
 export { latexCustomTitlePage, readLatexContentsEntry, readLatexListSequence, readLatexStateMacro } from './latex-state-command';
 export { interpretLatexTitlePage, interpretLatexComposedPage } from './latex-title-page';
 export { latexTitleAuthorClearance } from './latex-title-page-list';
@@ -269,6 +272,17 @@ function inline(
       position = to - 1;
       continue;
     }
+    // `{\"o}` is one letter, braces and all.
+    if (character === '{' && source[position + 1] === '\\') {
+      const inner = commandEnd(source, position + 1);
+      const grouped = latexAccent(source.slice(position + 1, inner), source, inner);
+      if (grouped && source[grouped.to] === '}') {
+        plain = grouped.to + 1;
+        nodes.push(schema.nodes.latex_inline!.create({ source: source.slice(position, plain), label: grouped.label }, null, marks));
+        position = plain - 1;
+        continue;
+      }
+    }
     const close = command === '$' ? '$' : command === '\\(' ? '\\)' : undefined;
     const formulaEnd = close && !unmatched.has(close) ? mathEnd(source, end, close) : -1;
     if (close && formulaEnd < 0) unmatched.add(close);
@@ -415,32 +429,53 @@ function declarationScope(source: string, position: number) {
     return { scope, bodyStart, end };
 }
 
-// A conditional containing displayed equations can span paragraphs and pages.
-// Keep the inactive branch and both delimiters verbatim on the wrapper.
-function conditionalDisplay(source: string, position: number, context: SourceContext) {
-  if (!source.startsWith('\\iftoggle{', position)) return;
-  const key = argumentAt(source, position + 9);
-  if (!key) return;
-  const yes = argumentAt(source, key.end);
-  const no = yes && argumentAt(source, yes.end);
-  if (!yes || !no) return;
-  const name = source.slice(key.from, key.to);
-  if (
-    !/^[\w-]+$/.test(name) ||
-    /\\(?:toggletrue|togglefalse|settoggle)\b/.test(source.slice(0, position))
-  )
-    return;
-  let active: boolean | undefined;
-  for (const command of latexCommands(context.prefix)) {
-    if (!['newtoggle', 'toggletrue', 'togglefalse', 'settoggle'].includes(command.name)) continue;
-    const id = argumentAt(context.prefix, command.end);
-    if (id && context.prefix.slice(id.from, id.to) === name)
-      active = command.name === 'settoggle' ? undefined : command.name === 'toggletrue';
+/** Environments opened here but not closed, or undefined when one closes that never opened. */
+function openEnvironments(source: string) {
+  let depth = 0;
+  for (const { name } of latexCommands(source, { nested: true })) {
+    if (name === 'begin') depth++;
+    else if (name === 'end' && --depth < 0) return;
   }
-  if (active === undefined) return;
-  const branch = active ? yes : no;
-  if (!/\\begin\{(?:equation|align|gather)\*?\}/.test(source.slice(branch.from, branch.to))) return;
-  return { branch, end: no.end };
+  return depth;
+}
+
+const displayed = /\\begin\s*\{(?:equation|align|gather)\*?\}/;
+
+// A conditional can hold whole sections of a document. Keep the inactive branch and both
+// delimiters verbatim on the wrapper.
+function conditionalBlocks(source: string, position: number, context: SourceContext) {
+  const found = latexActiveBranch(source, position, context.prefix);
+  if (!found || !found.body.trim() || openEnvironments(found.body) !== 0) return;
+  // Text that runs on after the conditional belongs to the same paragraph.
+  const standsAlone = /^[^\S\r\n]*(?:%[^\r\n]*)?(?:\r?\n[^\S\r\n]*(?:\r?\n|$)|$)/.test(source.slice(found.end));
+  if (standsAlone || startsBlock(found.body)) return found;
+}
+
+/** Where the environment ends whose `\begin` and `\end` are each chosen by a conditional. */
+function conditionalEnvironmentEnd(source: string, position: number, context: SourceContext) {
+  const opening = latexActiveBranch(source, position, context.prefix);
+  if (!opening || openEnvironments(opening.body) !== 1) return;
+  let depth = 1;
+  for (let at = opening.end; at < source.length; ) {
+    const { value: next } = latexCommands(source.slice(at)).next();
+    if (!next) return;
+    const start = at + next.start;
+    const conditional = next.name === 'iftoggle' ? latexActiveBranch(source, start, context.prefix) : undefined;
+    if (conditional) {
+      if (/^\s*\\end\s*\{[^{}]+\}\s*$/.test(conditional.body) && --depth === 0) return conditional.end;
+      at = conditional.end;
+      continue;
+    }
+    const environment = next.name === 'begin' ? environmentAt(source, start) : undefined;
+    if (next.name === 'end' && --depth === 0) return argumentAt(source, at + next.end)?.end;
+    at = environment?.end ?? at + next.end;
+  }
+}
+
+/** Whether a conditional's text ends the paragraph before it. */
+function startsBlock(body: string | undefined) {
+  return body !== undefined &&
+    (displayed.test(body) || /^\s*\\(?:begin|chapter|section|subsection|subsubsection)\b/.test(body));
 }
 
 // A standalone disabled branch is source, but it owns no printed lines.
@@ -478,7 +513,7 @@ function blockStart(source: string, position: number, context: SourceContext) {
     command === '\\par' ||
     context.delimiters.has(command) ||
     (command === '\\iffalse' && !source.slice(source.lastIndexOf('\n', position - 1) + 1, position).trim()) ||
-    (command === '\\iftoggle' && !!conditionalDisplay(source,position,context)) ||
+    (command === '\\iftoggle' && startsBlock(latexActiveBranch(source, position, context.prefix)?.body)) ||
     command === '\\begin' ||
     (command === '\\begingroup' && !!latexGeneratedListAt(source, position)) ||
     !!readLatexTitleSetter(source, position) ||
@@ -784,7 +819,13 @@ function blocks(source: string, context: SourceContext, depth = 0): { nodes: Nod
         }
       }
     }
-    const conditional = depth < 64 && conditionalDisplay(source, start, context);
+    const conditionalEnd = conditionalEnvironmentEnd(source, start, context);
+    if (conditionalEnd !== undefined) {
+      nodes.push(schema.nodes.latex_raw!.create({ before, source: source.slice(start, conditionalEnd) }));
+      position = conditionalEnd;
+      continue;
+    }
+    const conditional = depth < 64 && conditionalBlocks(source, start, context);
     if (conditional) {
       const { branch, end } = conditional;
       const body = blocks(source.slice(branch.from, branch.to), context, depth + 1);

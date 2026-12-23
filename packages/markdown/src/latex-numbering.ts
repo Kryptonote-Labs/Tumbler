@@ -1,5 +1,6 @@
 import { latexEquationEnvironment } from './latex-equation-environment';
 import { latexHeadings } from './latex-headings';
+import { resolveLatexConditionals } from './latex-conditional';
 import { latexBaseClass } from './latex-class';
 import { isLatexHeading } from './latex-spec';
 import { latexEffectivePrefix } from './latex-project';
@@ -40,11 +41,16 @@ const rawCounters =
 
 const floatEnvironment = /^\\begin\s*\{(figure|table|longtable)\*?\}/;
 const subfloats = /\\begin\s*\{(subfigure|subtable)\}[\s\S]*?\\end\s*\{\1\}/g;
+/** A counter set or moved by a plain number, which can be followed exactly. */
+const literalCounter = /^\\(set|addto)counter\s*\{([A-Za-z@]+)\}\s*\{\s*([+-]?\d+)\s*\}$/;
 const alph = (value: number) => (value > 0 && value <= 26 ? String.fromCharCode(64 + value) : '?');
 
 function numberingCommands(source: string) {
   return latexCommands(source, { nested: true, skip: command => latexCommandDefinition(source, command)?.body.end });
 }
+
+/** Commands of the algorithmic packages that start a numbered line. */
+const algorithmLine = /^(?:state|for|forall|while|repeat|until|loop|if|els?if|else|procedure|function|end(?:for|while|loop|if|procedure|function))$/i;
 
 function withinScope(scope: LatexCommandScope | undefined, owner: LatexCommandScope) {
   for (let group = scope; group; group = group.parent)
@@ -320,7 +326,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         bodyFootnotes.count = 0;
         floatCount.figure = floatCount.table = 0;
       }
-      current = { number: value(name), type: appendix && name === (chapters ? 'chapter' : 'section') ? 'appendix' : name };
+      current = { number: value(name), type: appendix ? 'appendix' : name };
       result.headings.set(position, { number: current.number, command: name, ...(appendix && name === 'chapter' ? { appendix: true } : {}) });
       return true;
     }
@@ -350,7 +356,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       return false;
     }
     if (type === 'latex_raw' || type === 'latex_inline') {
-      const source = String(node.attrs.source);
+      const source = resolveLatexConditionals(String(node.attrs.source), prefix).trimStart();
       const explicit = type === 'latex_inline' && /^\\footnote\s*\[\s*([+-]?\d+)\s*\]\s*\{/.exec(source);
       if (explicit) {
         const mark = Number(explicit[1]);
@@ -367,6 +373,19 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         return false;
       }
       if (/\\footnote(?:mark|text)?\b/.test(source)) footnotes.known = false;
+      const literal = literalCounter.exec(source.trim());
+      if (literal && !['secnumdepth', 'tocdepth'].includes(literal[2]!)) {
+        const [, command, name] = literal;
+        const next = (count: number) => (command === 'set' ? 0 : count) + Number(literal[3]);
+        if (counters.has(name!)) counters.set(name!, next(counters.get(name!)!));
+        else if (name === 'equation') equation = next(equation);
+        else if (name === 'figure' || name === 'table') floatCount[name] = next(floatCount[name]);
+        else if (name === 'algorithm') algorithm = next(algorithm);
+        else if (name === 'lstlisting') listing = next(listing);
+        else if (name === 'footnote') footnotes.count = next(footnotes.count);
+        else if (theoremCounters.has(name)) opaque = true;
+        return false;
+      }
       if (modifiesCounters(source) || !sectionDepthAssignments(source).next().done) {
         opaque = true;
         return false;
@@ -401,7 +420,14 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
         if (caption) {
           const number = String(++algorithm);
           result.algorithms.set(position, number);
-          labelsIn(source.slice(caption.index), number, 'algorithm');
+          let line: number | undefined;
+          for (const command of numberingCommands(source)) {
+            if (command.name === 'begin') {
+              if (argument(source, command.end)?.value === 'algorithmic') line = 0;
+            } else if (line !== undefined && algorithmLine.test(command.name)) line++;
+            else if (command.name === 'label' && command.start > caption.index)
+              recordLabel(source, command.end, line ? String(line) : number, line ? 'line' : 'algorithm');
+          }
         }
         return false;
       }
