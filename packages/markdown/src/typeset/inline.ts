@@ -3,7 +3,7 @@ import { hyphenateLatexEnglish } from '../latex-hyphenation';
 import { latexHorizontalSpace, latexHorizontalWidth } from '../latex-horizontal-space';
 import { latexHiddenCommand } from '../latex-hidden';
 import { isLatexDeclaration, latexDeclarations, latexPresentationColour } from '../latex-presentation';
-import { latexBreakPenalty, latexInlineFlow, latexInlineRule, latexLineBreakSkip } from '../latex-paragraph';
+import { latexBreakPenalty, latexHorizontalFill, latexInlineFlow, latexInlineRule, latexLineBreakSkip, latexParagraphRule } from '../latex-paragraph';
 import { latexFontSize, texPoint } from '../latex-size-table';
 import { latexParagraphSkip } from '../latex-vertical-space';
 import type { LatexPrintedText } from '../latex-macros';
@@ -72,18 +72,25 @@ export type Line = {
   cells: Cell[];
   /** Space a writer asked for after a manual line break. */
   after?: number;
+  /** A rule across the text, which the baselines around it take no notice of. */
+  rule?: true;
 };
 
-type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; maths?: readonly MathsMark[]; rule?: { rise: number; height: number }; printed?: boolean; /** Room asked for below the line this stands in. */ below?: number; /** Printed by a command, which holds no caret inside. */ atom?: true };
+type Piece = Item & { from: number; to: number; look?: Look; text?: string; node?: Node; extent?: Extent; maths?: readonly MathsMark[]; rule?: { rise: number; height: number }; printed?: boolean; /** Room asked for below the line this stands in. */ below?: number; /** Printed by a command, which holds no caret inside. */ atom?: true; /** What fills space that stretches without limit. */ leader?: 'rule' | 'dots' };
 /** What a mark or a command does to the text inside it. */
-type Style = { style: string; size?: string; colour?: string; href?: string; open?: string };
+type Style = { style: string; size?: string; colour?: string; href?: string; open?: string; /** How far moved letters rise, in ems, and whether they shrink. */ rise?: number; small?: boolean };
 
 const stylesOf = (marks: readonly Mark[]) => marks.map(({ type, attrs }): Style => ({ ...attrs, style: attrs.style ?? type.name }));
 
-/** The words of printed text, each with the styles around it. */
-function flat(content: readonly LatexPrintedText[], around: readonly Style[]): { text: string; styles: readonly Style[] }[] {
+/** The words of printed text, each with the styles around it and any space before it in ems. */
+function flat(content: readonly LatexPrintedText[], around: readonly Style[]): { text: string; styles: readonly Style[]; kern?: number }[] {
   return content.flatMap((part) => {
     if (typeof part === 'string') return [{ text: part, styles: around }];
+    if ('kern' in part) {
+      const { kern, rise = 0, small = false } = part;
+      const moved = flat(part.content, rise || small ? [...around, { style: 'moved', rise, small }] : around);
+      return moved.map((word, index) => (index ? word : { ...word, kern: kern + (word.kern ?? 0) }));
+    }
     const own: Style[] = 'style' in part ? [{ style: part.style }] : 'colour' in part ? [{ style: 'colour', colour: part.colour }] : [];
     return flat(part.content, [...around, ...own]);
   });
@@ -115,7 +122,7 @@ const scriptSpace = 0.5 * texPoint;
 export function inlinePieces(content: readonly Node[], context: InlineContext) {
   const { fonts } = context;
   const looks = new Map<string, { look: Look; solid: boolean; script: boolean }>();
-  const segments: { pieces: Piece[]; skip?: number }[] = [{ pieces: [] }];
+  const segments: { pieces: Piece[]; skip?: number; rule?: true }[] = [{ pieces: [] }];
   let pieces = segments[0]!.pieces;
   let noIndent = false;
   let factor = 1000;
@@ -125,7 +132,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   let spaced: Piece | undefined;
 
   function appearance(styles: readonly Style[]) {
-    const key = styles.map(({ style, size, colour, href, open }) => [style, size, colour, href, style === 'declared' ? open : isUrl(open)].join()).join('|');
+    const key = styles.map(({ style, size, colour, href, open, rise, small }) => [style, size, colour, href, rise, small, style === 'declared' ? open : isUrl(open)].join()).join('|');
     const known = looks.get(key);
     if (known) return known;
     const face = { ...context.face };
@@ -177,6 +184,10 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         case 'underline':
         case 'strike':
           look[style] = true;
+          break;
+        case 'moved':
+          look.rise += attrs.rise! * face.size;
+          if (attrs.small) face.size = scriptSize(face.size);
           break;
         case 'superscript':
         case 'subscript': {
@@ -280,10 +291,16 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
 
   /** Text a command prints. It stands for the whole command, so it holds no caret inside. */
   function printed(content: readonly LatexPrintedText[], from: number, to: number, marks: readonly Style[]) {
-    for (const { text, styles } of flat(content, marks)) {
+    const { font } = appearance(marks).look;
+    for (const { text, styles, kern } of flat(content, marks)) {
       const { look, script } = appearance(styles);
-      for (const part of text.split(/([ \t\r\n\f]+|\u00a0|…)/)) {
+      if (kern) pieces.push({ kind: 'kern', width: kern * font.quad, from, to: from, look });
+      for (const part of text.split(/([ \t\r\n\f]+|[\u00a0\u202f]|…)/)) {
         if (!part) continue;
+        if (part === '\u202f') {
+          pieces.push({ kind: 'kern', width: look.font.quad / 6, from, to: from, look });
+          continue;
+        }
         if (part === '…' && !look.font.css.family.includes('mono')) {
           ellipsis(from, to, look);
           continue;
@@ -399,6 +416,29 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
         pieces.push(mark);
         continue;
       }
+      const across = latexParagraphRule(source, look.font.quad);
+      if (across) {
+        const width = typeof across.width === 'number' ? across.width : across.width.fraction * context.measure;
+        if (pieces.some(({ kind }) => kind === 'box')) segments.push({ pieces: [] });
+        const segment = segments.at(-1)!;
+        segment.rule = true;
+        segment.pieces.push({ kind: 'box', width, from, to, look, rule: { rise: -across.depth, height: across.height + across.depth } });
+        segments.push({ pieces: (pieces = []) });
+        factor = 1000;
+        continue;
+      }
+      const filling = latexHorizontalFill(source);
+      if (filling) {
+        const { weight, leader } = filling;
+        const still: Piece = { kind: 'box', width: 0, from, to: from, look };
+        if (!begun() || leader) pieces.push(still);
+        // Text measured for its natural width has no line to fill.
+        const fill = context.measure < unbounded ? weight : 0;
+        pieces.push({ kind: 'glue', width: 0, stretch: 0, shrink: 0, fill, from, to, look, ...(leader && { leader }) });
+        if (leader) pieces.push({ ...still, from: to, to });
+        factor = 1000;
+        continue;
+      }
       const rule = latexInlineRule(source, look.font.quad);
       if (rule) {
         const width = typeof rule.width === 'number' ? rule.width : rule.width.fraction * context.measure;
@@ -451,6 +491,11 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
     if (!object) continue;
     pieces.push({ kind: 'box', width: object.width, from, to, look, node: child, extent: object });
     factor = 1000;
+  }
+  if (segments.at(-2)?.rule && !pieces.some(({ kind }) => kind === 'box')) {
+    // Nothing prints after the rule, so its line keeps the places left over.
+    segments.pop();
+    segments.at(-1)!.pieces.push(...pieces);
   }
   return { segments, noIndent, size: offset };
 }
@@ -546,10 +591,26 @@ export type Lead = {
 /** A place in the text that takes no room, with the marker the host draws for it. */
 const emptyCell = ({ from, to, look, node, extent }: Piece, x: number): Cell =>
   ({ x, width: 0, from, to, look: look!, ...(node && extent ? { kind: 'object', node, extent } : { kind: 'space' }) });
+/** The width of text set only to see how wide it is. */
+export const unbounded = 1e5;
 const endless: Skip = { width: 0, stretch: 0, shrink: 0, fill: 1 };
 
 /** Fixed spaces no line breaks at, in ems. */
 const thinSpaces: ReadonlyMap<string, number> = new Map([['\\,', 1 / 6], ['\\thinspace', 1 / 6], ['\\:', 2 / 9], ['\\;', 5 / 18], ['\\!', -1 / 6], ['\\enspace', 0.5], ['\\negthinspace', -1 / 6]]);
+
+/** What `\hrulefill` and `\dotfill` draw in the space they take. */
+function leaders(leader: 'rule' | 'dots', place: { x: number; width: number; from: number; to: number }, look: Look): Cell[] {
+  if (leader === 'rule') return [{ kind: 'rule', ...place, look, rise: 0, height: 0.4 * texPoint, atom: true }];
+  // Each dot stands in the middle of its own box, and the boxes in the middle of the space.
+  const box = 0.44 * look.font.quad;
+  const { width } = look.font.measure('.');
+  const count = Math.floor(place.width / box);
+  const start = place.x + (place.width - count * box + box - width) / 2;
+  return [
+    { kind: 'space', ...place, look },
+    ...Array.from({ length: count }, (_, index): Cell => ({ kind: 'text', ...place, x: start + index * box, width, text: '.', look, atom: true })),
+  ];
+}
 
 /** Set a paragraph in lines. Offsets in the result count from the start of its content. */
 export function setParagraph(content: readonly Node[], shape: ParagraphShape, context: InlineContext, lead?: Lead): Line[] {
@@ -564,15 +625,16 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
     ...(shape.tolerance !== undefined && { tolerance: shape.tolerance }),
     ...(shape.emergencyStretch !== undefined && { emergencyStretch: shape.emergencyStretch }),
   };
-  for (const [index, { pieces, skip }] of segments.entries()) {
+  for (const [index, { pieces, skip, rule }] of segments.entries()) {
     const start = lines.at(-1)?.to ?? lead?.offset ?? 0;
-    const end = segments[index + 1] ? pieces.at(-1)!.to : size;
+    const end = segments[index + 1] ? pieces.at(-1)?.to ?? start : size;
     // TeX drops the spaces at either end. Remember them so the caret can still stand there.
     let first = 0, last = pieces.length;
     while (first < last && pieces[first]!.kind !== 'box') first++;
     while (last > first && pieces[last - 1]!.kind !== 'box') last--;
     const body = [...(index ? [] : opening), ...pieces.slice(first, last)];
-    const indent = index || (noIndent && !lead) || align ? 0 : shape.indent;
+    // Text after a rule starts a paragraph.
+    const indent = rule || (index && !segments[index - 1]!.rule) || (noIndent && !lead) || align ? 0 : shape.indent;
     const wrap = (inner: Piece[]): Piece[] => [
       { kind: 'box', width: indent, from: start, to: start },
       ...inner,
@@ -602,10 +664,11 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
         let { width } = piece;
         if (piece.kind === 'glue') width += line.ratio * (line.ratio < 0 ? piece.shrink : piece.stretch) + (piece.fill ? line.fill * piece.fill : 0);
         const place = { x, width, from, to: piece.to };
-        if (piece.kind === 'glue' && piece.fill) ends ??= x;
+        if (piece.kind === 'glue' && piece.fill && !look) ends ??= x;
         x += width;
-        if (!look || (piece.kind === 'glue' && piece.fill)) continue;
-        if (piece.kind === 'glue') cells.push({ kind: 'space', ...place, look });
+        if (!look) continue;
+        if (piece.leader) cells.push(...leaders(piece.leader, place, look));
+        else if (piece.kind === 'glue') cells.push({ kind: 'space', ...place, look });
         else if (piece.node) {
           cells.push({ kind: 'object', ...place, look, node: piece.node, extent: piece.extent!, ...(piece.maths && { maths: piece.maths, atom: true }) });
           height = Math.max(height, piece.extent!.height + look.rise);
@@ -657,6 +720,7 @@ export function setParagraph(content: readonly Node[], shape: ParagraphShape, co
         depth,
         cells,
         ...(after && { after }),
+        ...(rule && { rule }),
       });
     }
   }

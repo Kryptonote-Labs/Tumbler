@@ -33,7 +33,20 @@ export interface MathSource {
   readonly value: string;
   /** What a macro stands for, drawn in its place. */
   readonly shown?: MathRow;
+  /** How `shown` is drawn, when it does not simply stand in its place. */
+  readonly look?: MathSourceLook;
 }
+
+export type MathSourceLook =
+  /** Room for all of it, or only its width or its height. */
+  | "phantom" | "hphantom" | "vphantom"
+  /** Drawn, taking up no height. */
+  | "smash"
+  | "boxed" | "cancelled"
+  /** Words between the lines of a display. */
+  | "between"
+  /** The label over an arrow as long as its labels. */
+  | { readonly arrow: string; readonly under?: MathRow };
 
 export interface MathFraction {
   readonly kind: "fraction";
@@ -279,7 +292,8 @@ function isNode(value: unknown, depth: number): value is MathNode {
     case "char":
       return isText(node.value) && (node.normal === undefined || typeof node.normal === "boolean");
     case "source":
-      return typeof node.value === "string" && node.value.length > 0 && optionalRow(node.shown, depth);
+      return typeof node.value === "string" && node.value.length > 0 && optionalRow(node.shown, depth) &&
+        (typeof node.look !== "object" || (!!node.look && "arrow" in node.look && isText(node.look.arrow) && optionalRow((node.look as { under?: unknown }).under, depth)));
     case "fraction":
       return isRow(node.num, depth + 1) && isRow(node.den, depth + 1) &&
         (node.style === undefined || ["bar", "skewed", "linear", "stacked"].includes(node.style as string));

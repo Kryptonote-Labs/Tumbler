@@ -6,7 +6,7 @@ import type { Maths, MathsMark } from './maths';
 export type SetDisplay = { size: number; parts: readonly { x: number; y: number; marks: readonly MathsMark[] }[] };
 
 /** Set an equation in the width of the text, with its number at the right edge. */
-export function setDisplay({ parts, tag }: Maths, { size, width, leading, indent }: { size: number; width: number; leading: number; /** From the left with fleqn, in place of the middle. */ indent?: number | undefined }) {
+export function setDisplay({ parts, tag, between }: Maths, { size, width, leading, indent }: { size: number; width: number; leading: number; /** From the left with fleqn, in place of the middle. */ indent?: number | undefined }) {
   const natural = parts.reduce((sum, part) => sum + (part.width + part.gap) * size, 0);
   const number = tag ? tag.width * size : 0;
   // TeX keeps a quad between the two, or gives the number a line of its own.
@@ -27,6 +27,7 @@ export function setDisplay({ parts, tag }: Maths, { size, width, leading, indent
     placed.push({ x: width - number, y: height + drop, marks: tag.marks });
     if (below) depth = drop + tag.depth * size;
   }
+  if (between) placed.push({ x: 0, y: height, marks: between.marks });
   const extent: Extent = { width, height, depth };
   return { extent, left, maths: { size, parts: placed } satisfies SetDisplay };
 }

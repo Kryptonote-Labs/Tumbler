@@ -3,6 +3,7 @@ import {
   ACCENT_CHARS, ALL_ACCENT_CHARS, ALL_SYMBOL_CHARS, BLACKBOARD, DELIMITER_CHARS, FUNCTIONS, LIMIT_FUNCTIONS, MATH_FONTS, MATRICES,
   OPERATOR_CHARS, PLAIN_CHARS, SYMBOL_CHARS, SYMBOL_COMMANDS,
 } from "./latex-symbols.ts";
+import { latexShown } from "./latex-shown.ts";
 import { mathChars, type MathChar, type MathEnvironment, type MathEquation, type MathMatrix, type MathNode, type MathRow, type MathSource, type MathStructure } from "./model.ts";
 
 export interface LatexMathOptions {
@@ -14,6 +15,8 @@ export interface LatexMathOptions {
   readonly keep?: boolean;
   /** What the document's own commands stand for, as `\\name` to a body with `#1` for its arguments. */
   readonly macros?: Readonly<Record<string, string>>;
+  /** What a command with its arguments stands for, when its package needs more than a macro. */
+  readonly expand?: (command: string) => string | undefined;
   /** The display environment the source is the inside of, when its rows are the equation's lines. */
   readonly lines?: "align" | "gather" | "multline";
 }
@@ -26,7 +29,7 @@ export interface LatexMathOptions {
 export function latexToMath(source: string, options: LatexMathOptions = {}): MathEquation | undefined {
   if (options.keep && /(?:^|[^\\])(?:\\\\)*%/.test(source)) return undefined;
   try {
-    const reader = new LatexReader(source, options.keep === true, options.macros);
+    const reader = new LatexReader(source, options.keep === true, options);
     if (options.lines) {
       const matrix = reader.lines(options.lines);
       return reader.peek().kind === "end" ? { body: matrix } : undefined;
@@ -60,11 +63,6 @@ const DECLARATIONS = new Set([
 ]);
 const ENVIRONMENTS = new Set<string>(["aligned", "gathered", "split", "cases", "dcases", "rcases", "smallmatrix", "array"] satisfies MathEnvironment[]);
 
-/** Commands shown as another formula, and written back as they were. */
-const SHOWN: Readonly<Record<string, string>> = {
-  "\\bmod": "\\;\\operatorname{mod}\\;", "\\pmod": "\\quad(\\operatorname{mod}\\; #1)", "\\stackrel": "\\overset{#1}{#2}",
-  "\\textbf": "\\mathbf{#1}", "\\textit": "\\mathit{#1}", "\\textrm": "\\text{#1}", "\\mbox": "\\text{#1}",
-};
 /** Struck relations, which LaTeX writes as `\not` and the relation. */
 const STRUCK: Readonly<Record<string, string>> = { "=": "≠", in: "∉", ni: "∌", subset: "⊄", mid: "∤", parallel: "∦", exists: "∄" };
 /** How deep macros may stand for other macros. */
@@ -94,7 +92,7 @@ export class LatexReader {
   constructor(
     private readonly source: string,
     private readonly keep: boolean,
-    private readonly macros: Readonly<Record<string, string>> = {},
+    private readonly host: Pick<LatexMathOptions, "macros" | "expand"> = {},
     private readonly depth = 0,
   ) {}
 
@@ -216,30 +214,63 @@ export class LatexReader {
     const start = this.#at;
     this.#skip();
     const value = this.source.slice(start, this.#at);
-    const shown = this.#shown(value);
-    return { kind: "source", value, ...(shown && { shown }) };
+    return { kind: "source", value, ...this.#shown(value) };
   }
 
-  /** The formula a macro stands for, when it reads as one. */
-  #shown(value: string): MathRow | undefined {
-    const name = /^\\(?:[A-Za-z]+|.)/.exec(value)?.[0];
-    const macro = name && ((Object.hasOwn(this.macros, name) && this.macros[name]) || (Object.hasOwn(SHOWN, name) && SHOWN[name]));
-    if (!macro || this.depth >= MAX_MACROS) return undefined;
-    const read = (source: string) => new LatexReader(source, true, this.macros, this.depth + 1);
-    try {
-      const args: string[] = [];
-      for (const rest = read(value.slice(name.length)); rest.peek().kind !== "end"; ) {
-        const from = rest.#at;
-        rest.#skip();
-        args.push(rest.source.slice(from, rest.#at).trim().replace(/^\{([\s\S]*)\}$/, "$1"));
+  /** What sealed source is drawn as, when it reads as a formula. */
+  #shown(value: string) {
+    if (this.depth >= MAX_MACROS) return undefined;
+    const inner = (source: string) => new LatexReader(source, true, this.host, this.depth + 1);
+    const attempt = <T>(read: () => T): T | undefined => {
+      try {
+        return read();
+      } catch (error) {
+        if (error instanceof Unsupported) return undefined;
+        throw error;
       }
-      const reader = read(macro.replace(/(\\[A-Za-z]+)#/g, "$1 #").replace(/#(\d)/g, (_, digit: string) => args[Number(digit) - 1] ?? fail()));
-      const row = reader.row();
-      return reader.peek().kind === "end" ? row : undefined;
-    } catch (error) {
-      if (error instanceof Unsupported) return undefined;
-      throw error;
+    };
+    return attempt(() => latexShown(value, {
+      ...this.host,
+      macros: this.host.macros ?? {},
+      read: (source) => attempt(() => {
+        const reader = inner(source);
+        const row = reader.row();
+        return reader.peek().kind === "end" ? row : undefined;
+      }),
+      arguments: (source) => inner(source).arguments(),
+      sides: (source, names) => inner(source).sides(names),
+    }));
+  }
+
+  /** The arguments written after a command. */
+  arguments() {
+    const given: string[] = [];
+    let optional: string | undefined;
+    while (this.peek().kind !== "end") {
+      const next = this.peek();
+      const from = this.#at;
+      const bracket = next.kind === "char" && next.value === "[" && !given.length;
+      this.#skip();
+      if (bracket) this.#skipTo((inner) => inner.kind === "char" && inner.value === "]");
+      const value = this.source.slice(from, this.#at).trim();
+      if (bracket) optional = value.slice(1, -1);
+      else given.push(value.replace(/^\{([\s\S]*)\}$/, "$1"));
     }
+    return { given, ...(optional !== undefined && { optional }) };
+  }
+
+  /** What stands on either side of the first of some commands outside any group. */
+  sides(names: ReadonlySet<string>) {
+    while (this.peek().kind !== "end") {
+      const at = this.#at;
+      const token = this.next();
+      if (token.kind === "command" && names.has(token.name)) return { name: token.name, before: this.source.slice(0, at), after: this.source.slice(this.#at) };
+      if (token.kind === "open" || (token.kind === "command" && (token.name === "begin" || token.name === "left"))) {
+        this.#at = at;
+        this.#skip();
+      }
+    }
+    return undefined;
   }
 
   #skip() {
@@ -383,7 +414,8 @@ export class LatexReader {
       }
       case "text": {
         const text = this.raw();
-        if (/\\(?![{}%#&_$])/.test(text)) fail();
+        // A formula inside the words needs a reader of its own.
+        if (/\\(?![{}%#&_$])|(?<!\\)\$/.test(text)) fail();
         return mathChars(text.replace(/\\([{}%#&_$])/g, "$1"), true);
       }
       case "mathbb": {

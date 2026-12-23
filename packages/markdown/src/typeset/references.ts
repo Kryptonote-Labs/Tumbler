@@ -1,7 +1,7 @@
 import { latexLength } from '../latex-lengths';
 import type { LatexReferenceList } from '../latex-reference-list';
 import type { ListSpacing } from './class-rules';
-import type { Line, ParagraphShape } from './inline';
+import { unbounded, type Line, type ParagraphShape } from './inline';
 import { rigid } from './vertical';
 
 /** What a list of sources needs from the page it is set on. */
@@ -27,7 +27,7 @@ export function setReferences({ entries, widest, hang, gap }: LatexReferenceList
     return lines ? Number(lines[1] || 1) * page.leading : (latexLength(value, quad, page.ex) ?? 0);
   };
   const label = (text: string) => {
-    const line = page.lines('[' + text + ']', { left: 0, width: 1e5, indent: 0, align: 'left' })[0]!;
+    const line = page.lines('[' + text + ']', { left: 0, width: unbounded, indent: 0, align: 'left' })[0]!;
     // The line itself runs to the end of its room.
     return { ...line, width: Math.max(0, ...line.cells.map(({ x, width }) => x + width)) };
   };

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { latexEffectivePrefix, latexNumbering, latexPageLayout, parseLatex } from '../src/latex';
-import { createCache, createFonts, setDocument, setMaths, type MathsNode } from '../src/typeset';
+import { createCache, createFonts, latexIntertextRows, setDocument, setMaths, type MathsNode } from '../src/typeset';
+import { intertextColour } from '../src/typeset/intertext';
 
 const measure = (text: string) => ({ width: text.length * 6, height: 8, depth: 2 });
 const node = (classes: string, children: MathsNode[], more: MathsNode = {}): MathsNode => ({ classes: classes.split(' '), children, ...more });
@@ -64,4 +65,16 @@ test('text running on from an equation is not indented', () => {
   const starts = blocks.filter(({ lines }) => lines.length).map(({ lines }) => lines[0]!.cells[0]!.x);
   expect(starts[1]).toBe(0);
   expect(starts[2]).toBeGreaterThan(0);
+});
+
+test('words between the lines of a display get a row of their own, and start at the margin', () => {
+  const words = String.raw`\mathrlap{\textcolor{${intertextColour}}{\text{and}}}`;
+  expect(latexIntertextRows(String.raw`\begin{align}a &= b \tag{1}\\ \intertext{and} c &= d\end{align}`))
+    .toBe(String.raw`\begin{align}a &= b \tag{1}\\[1em]${words}\notag\\[1em] c &= d\end{align}`);
+  expect(latexIntertextRows(String.raw`\begin{aligned}a\\ \shortintertext{and}b\end{aligned}`)).toBe(String.raw`\begin{aligned}a\\[0.3em]${words}\\[0.3em]b\end{aligned}`);
+
+  const and: MathsNode = { classes: ['mord'], text: 'and', style: { color: intertextColour } };
+  const maths = setMaths(formula(node('katex-base', [letter('a', 3), node('rlap', [node('inner', [and])])])), measure);
+  expect(maths.parts[0]!.marks).toHaveLength(1);
+  expect(maths.between!.marks).toMatchObject([{ text: 'and', x: 0, colour: undefined }]);
 });

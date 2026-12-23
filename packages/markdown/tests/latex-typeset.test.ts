@@ -357,3 +357,33 @@ After.
   ] as const;
   for (const [ours, expected] of gaps) expect(Math.abs(ours - expected)).toBeLessThan(0.15);
 });
+
+const points = (pixels: number) => Math.round(pixels * 72.27 / 96 * 10) / 10;
+
+test('a rule across the text splits its paragraph and sits tight against the lines around it', () => {
+  const [block] = typeset(article(String.raw`One line above \hrule height 1pt and one below it.`)).sheets[0]!.blocks;
+  const [above, rule, below] = block!.lines;
+  expect([above, rule, below].map((line) => line?.rule)).toEqual([undefined, true, undefined]);
+  expect(rule!.cells.map((cell) => cell.kind === 'rule' && [points(cell.width), points(cell.height)])).toEqual([[345, 1]]);
+  // The text goes on as a paragraph of its own, closer than a line apart from the text above.
+  expect(points(below!.cells.find(({ kind }) => kind === 'text')!.x)).toBe(15);
+  expect(points(block!.baselines[2]! - block!.baselines[0]!)).toBeLessThan(12);
+});
+
+test('space that fills a line pushes what follows it to the end', () => {
+  for (const [fill, drawn] of [[String.raw`\hfill`, []], [String.raw`\hrulefill{}`, ['rule']], [String.raw`\dotfill{}`, ['.']], [String.raw`\hspace{\fill}`, []]] as const) {
+    const [block] = typeset(article(`Left ${fill} right`)).sheets[0]!.blocks;
+    const cells = block!.lines[0]!.cells;
+    const last = cells.at(-1)!;
+    expect(points(last.x + last.width)).toBe(345);
+    expect([...new Set(cells.flatMap((cell) => (cell.kind === 'rule' ? ['rule'] : cell.kind === 'text' && cell.text === '.' ? ['.'] : [])))]).toEqual([...drawn]);
+  }
+});
+
+test('LaTeX prints its name with the letters it moves', () => {
+  const [block] = typeset(article(String.raw`\LaTeX`)).sheets[0]!.blocks;
+  const letters = block!.lines[0]!.cells.flatMap((cell) => (cell.kind === 'text' ? [{ text: cell.text, rise: points(cell.look.rise), small: cell.look.font.size < 13 }] : []));
+  expect(letters.map(({ text }) => text).join('')).toBe('LATEX');
+  expect(letters.filter(({ rise }) => rise > 0)).toMatchObject([{ text: 'A', small: true }]);
+  expect(letters.filter(({ rise }) => rise < 0)).toMatchObject([{ text: 'E', small: false }]);
+});

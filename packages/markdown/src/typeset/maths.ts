@@ -1,4 +1,5 @@
 import type { Extent, MeasureText } from './fonts';
+import { intertextColour } from './intertext';
 
 /** A node of KaTeX's layout tree, which `__renderToHTMLTree` returns. Its lengths are in ems. */
 export type MathsNode = {
@@ -15,7 +16,7 @@ export type MathsNode = {
 };
 
 /** Something to draw, in ems from the left end of the baseline. Down is positive. */
-export type MathsMark = { colour?: string | undefined } & (
+export type MathsMark = { colour?: string | undefined; /** Where words of `\\intertext` stand from their own start. */ along?: number } & (
   | { kind: 'glyph'; x: number; y: number; text: string; style: string; family: string; size: number }
   | { kind: 'bar'; x: number; y: number; width: number; height: number }
   | { kind: 'path'; d: string; x: number; y: number; scale: readonly [number, number]; clip?: { x: number; y: number; width: number; height: number } }
@@ -24,7 +25,12 @@ export type MathsMark = { colour?: string | undefined } & (
 /** What stays together on one line. A line may break between two parts, which drops the gap. */
 export type MathsPart = Extent & { marks: readonly MathsMark[]; gap: number; penalty: number };
 /** A formula set in ems, so it can be drawn at any size. */
-export type Maths = { parts: readonly MathsPart[]; tag?: MathsPart };
+export type Maths = {
+  parts: readonly MathsPart[];
+  tag?: MathsPart;
+  /** Words between the lines of a display, from the margin of the text. */
+  between?: { width: number; marks: readonly MathsMark[] };
+};
 
 /** What a node takes from the ones around it. */
 type Scope = { size: number; family: string; bold: boolean; italic: boolean; align: 'left' | 'center' | 'right'; colour?: string | undefined };
@@ -200,6 +206,7 @@ export function setMaths(tree: MathsNode, measure: MeasureText): Maths {
       x += set.width;
     }
     const lap = has('llap') ? 1 : has('clap') ? 0.5 : has('rlap') ? 0 : undefined;
+    if (lap === 0 && marks[0]?.colour === intertextColour) return { width: 0, marks: marks.map((mark) => ({ ...mark, along: mark.x })) };
     if (lap !== undefined) return { width: 0, marks: move(marks, -lap * x) };
     if (has('accent-body') && !has('accent-full')) return { width: 0, marks };
     return { width: x, marks, fill };
@@ -306,5 +313,14 @@ export function setMaths(tree: MathsNode, measure: MeasureText): Maths {
       parts.push(part({ ...node, children: node.children!.filter((_, index) => index !== own) }));
     } else parts.push(part(node));
   }
-  return { parts, ...(tag && { tag }) };
+  const between = parts.flatMap(({ marks }) => marks.filter(({ along }) => along !== undefined));
+  if (!between.length) return { parts, ...(tag && { tag }) };
+  return {
+    parts: parts.map((part) => ({ ...part, marks: part.marks.filter(({ along }) => along === undefined) })),
+    ...(tag && { tag }),
+    between: {
+      width: Math.max(...between.map((mark) => mark.along! + (mark.kind === 'glyph' ? measure(mark.text, mark.style + ' 1000px ' + mark.family).width / 1000 * mark.size : 0))),
+      marks: between.flatMap(({ along, ...mark }) => move([{ ...mark, colour: mark.colour === intertextColour ? undefined : mark.colour }], along! - mark.x)),
+    },
+  };
 }
