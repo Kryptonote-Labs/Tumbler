@@ -5,6 +5,7 @@ import { latexSpacingRegion } from '../latex-spacing';
 import { latexBodySpacing } from '../latex-body-spacing';
 import { latexColumnWidth, type LatexPageLayout } from '../latex-layout';
 import { latexBreakCommand } from '../latex-flow';
+import { readLatexClass } from '../latex-class';
 import { latexInlineFlow } from '../latex-paragraph';
 import { latexHeadings } from '../latex-headings';
 import { latexItemLabel, latexListOptions } from '../latex-list';
@@ -240,6 +241,10 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
     return !!name && !/\\xspace\s*$/.test(macros.get(name)?.replacement ?? '');
   };
   const arrays = readLatexPackages(context.prefix).some(({ name }) => /^(?:array|tabularx|colortbl|makecell|dcolumn)$/.test(name));
+  // Without amsmath, `\[` puts a box most of a line wide above an equation that starts a paragraph.
+  const boxed = /^(?:ams(?:art|book|proc)|beamer)$/.test(readLatexClass(context.prefix).name) ||
+    readLatexPackages(context.prefix).some(({ name }) => /^(?:amsmath|mathtools|empheq|physics|unicode-math)$/.test(name))
+    ? undefined : /^(?:\\\[|\\begin\s*\{displaymath\})/;
   const topSkip = rules.points * texPoint;
 
   const sheets: Sheet[] = [];
@@ -1148,7 +1153,10 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       let end = joined && last ? last.x + last.width - state.left : undefined;
       if (!joined) {
         column.skip(state.paragraphGap, state.paragraphFlex);
-        if (!afterHeading) {
+        if (boxed?.test(String(node.attrs.open))) {
+          column.box();
+          end = 0.6 * (measure - state.left - state.right);
+        } else if (!afterHeading) {
           // Starting a paragraph with an equation leaves the paragraph's own empty line above it.
           column.line(0, 0, leadingOf(state));
           end = state.indent;

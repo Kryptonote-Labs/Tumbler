@@ -13,7 +13,7 @@ export { readLatexSpacingCommand } from './latex-spacing-syntax';
 export { applyLatexRegionSpacing, insertLatexVerticalGap, latexParagraphGap, latexSelectedList, latexSelectedSpacingRegion, setLatexListItemGap, setLatexParagraphGap } from './latex-spacing-commands';
 export { latexBodySpacing, latexSpacingRegionLayout } from './latex-body-spacing';
 import { latexComposedBody, latexComposedPageAt, latexComposedPageNode } from './latex-page-composition';
-import { heldLine, holdsLatexLine } from './latex-held-line';
+import { holdsLatexLine, isHeldLine, releasedLineClose } from './latex-held-line';
 export { defineLatexLetterParts, fitLatexBodyToClass } from './latex-class-change';
 import { latexAbstractAt, latexGeneratedListAt } from './latex-front-matter';
 export { isEditableLatexAbstract, latexFrontMatterBlocks, latexFrontMatterOrder, latexFrontMatterStartsRight, latexGeneratedListKind, moveLatexGeneratedList, setLatexFrontMatter, setLatexFrontMatterPageStart, type LatexFrontMatter } from './latex-front-matter';
@@ -61,6 +61,7 @@ import { readLatexTheorems, latexBoxTitle, latexEnvironmentName } from './latex-
 import { isLatexLetter, latexLetterNamesRecipient, latexLetterCommandAt, latexLetterPart } from './latex-letter';
 import { isLatexField, latexFieldDefault, writeLatexFields } from './latex-fields';
 export { isLatexField, latexFields } from './latex-fields';
+export { isLatexBlankLine, releaseLatexLine } from './latex-held-line';
 import { createLatexTitle, isLatexTitle } from './latex-title';
 export { isLatexTitle, latexTitlePart, type LatexTitlePart } from './latex-title';
 export { latexColourDefinition } from './latex-colour';
@@ -874,11 +875,11 @@ function followsLatexPageBoundary(nodes: readonly Node[], twoColumns: boolean) {
   return false;
 }
 
-/** A paragraph. An empty box that holds its line open goes with the closing source, so there is nothing to type around. */
+/** A paragraph. A space or empty box that holds its line open goes with the closing source, so there is nothing to type around. */
 function line(source: string, attrs: { before: string; close?: string; open?: string; latexAlignment?: string }, context: SourceContext) {
   const { paragraph } = schema.nodes;
-  return source === heldLine
-    ? paragraph!.create({ ...attrs, close: heldLine + (attrs.close ?? '') })
+  return isHeldLine(source)
+    ? paragraph!.create({ ...attrs, close: source + (attrs.close ?? '') })
     : paragraph!.create(attrs, inline(source, context));
 }
 
@@ -1418,10 +1419,9 @@ const inBody = (node: Node) => !isLatexField(node);
 /** Container types whose source is their opening, children and closing source. */
 const wrappers = new Set(['bullet_list', 'ordered_list', 'latex_landscape', 'latex_container', 'blockquote', 'list_item']);
 
-/** A paragraph's closing source. Words take the place of a box that held its line open. */
+/** A paragraph's closing source. Words take the place of what held its line open. */
 function paragraphClose(node: Node): string | null {
-  const close: string | null = node.attrs.close;
-  return (node.childCount && holdsLatexLine(node) ? close!.slice(heldLine.length) : close) || null;
+  return node.childCount && holdsLatexLine(node) ? releasedLineClose(node) : node.attrs.close || null;
 }
 
 /** A line break before `close` when the textblock ends in a comment that would otherwise hide it. */
