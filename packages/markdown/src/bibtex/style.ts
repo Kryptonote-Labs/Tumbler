@@ -16,7 +16,7 @@ type Value = number | string | typeof missing | Quote | Group;
 type Scope = { numbers: Map<string, number>; strings: Map<string, string> };
 type Cited = Entry & Scope;
 
-/** What a style may do before it is taken to be stuck. */
+/** What a style may do for one source before it is taken to be stuck. */
 const maximumSteps = 5_000_000;
 const maximumEntryString = 250;
 const maximumString = 20_000;
@@ -198,7 +198,10 @@ export function runBibtex({ style, databases, citations }: {
   const names = () => group().flatMap((token) => (token.kind === 'name' ? [token.name] : []));
   const over = (list: readonly Cited[]) => {
     const body = group();
-    for (entry of list) run(body);
+    for (entry of list) {
+      steps = 0;
+      run(body);
+    }
     entry = undefined;
   };
   while (at < tokens.length) {

@@ -245,6 +245,10 @@ export function readLatexBibliography(source: string) {
   return { widestLabel: source.slice(widest.from, widest.to), entries };
 }
 
+const citationCommand = /^(?:nocite|[cC]ite[a-zA-Z]*|(?:[pP]aren|[tT]ext|[aA]uto|[fF]oot|[sS]mart|[sS]uper)cites?|footcitetexts?|(?:foot)?fullcite)$/;
+/** Commands of biblatex that take a list of sources, each with notes of its own. */
+const severalSources = /^(?:[cC]ites|(?:[pP]aren|[tT]ext|[aA]uto|[fF]oot|[sS]mart|[sS]uper)cites|footcitetexts)$/;
+
 /** Key spans leave citation style, stars and both optional notes intact during edits. */
 export function* latexCitationArguments(source: string) {
   for (const command of latexCommands(source, {
@@ -252,16 +256,24 @@ export function* latexCitationArguments(source: string) {
     skip: ({ name, end }) =>
       name === 'url' || name === 'href' ? latexUrlArgument(source, end)?.end : undefined,
   })) {
-    if (!/^(?:nocite|[cC]ite)[a-zA-Z]*$/.test(command.name)) continue;
+    if (!citationCommand.test(command.name)) continue;
+    const several = severalSources.test(command.name);
     let at = whitespaceEnd(source, command.end + Number(source[command.end] === '*'));
-    for (let index = 0; index < 2; index++) {
-      const note = groupAt(source, at, '[', ']');
-      if (!note) break;
-      at = whitespaceEnd(source, note.end);
-    }
-    const group = groupAt(source, at);
-    if (group && !/[{}]/.test(source.slice(group.from, group.to)))
+    const skip = (open: string, close: string) => {
+      for (let index = 0; index < 2; index++) {
+        const note = groupAt(source, at, open, close);
+        if (!note) break;
+        at = whitespaceEnd(source, note.end);
+      }
+    };
+    if (several) skip('(', ')');
+    do {
+      skip('[', ']');
+      const group = groupAt(source, at);
+      if (!group || /[{}]/.test(source.slice(group.from, group.to))) break;
       yield { ...group, start: command.start };
+      at = whitespaceEnd(source, group.end);
+    } while (several && (source[at] === '[' || source[at] === '{'));
   }
 }
 

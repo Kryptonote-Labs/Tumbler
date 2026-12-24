@@ -1,3 +1,4 @@
+import { readBiblatexOptions } from '../biblatex/options';
 import { resolveLatexConditionals } from '../latex-conditional';
 import type { Node } from 'prosemirror-model';
 import { latexSpacingRegion } from '../latex-spacing';
@@ -112,7 +113,7 @@ export type DocumentContext = {
   numbering: LatexNumbering | undefined;
   /** The size of a block the host draws, such as a table, or an equation or a list of sources to draw with the text. */
   block(node: Node, position: number, width: number): Extent | { maths: Maths } | { references: LatexReferenceList } | undefined;
-  inline(node: Node, position: number): { label?: InlineLabel; note?: string; object?: ReturnType<NonNullable<InlineContext['object']>>; maths?: Maths };
+  inline(node: Node, position: number): { label?: InlineLabel; note?: string; /** What a note says when its own source does not, as for a citation. */ noteText?: string; object?: ReturnType<NonNullable<InlineContext['object']>>; maths?: Maths };
   /** An empty paragraph prints nothing. Only the one being written keeps a line. */
   writing?: number;
   cache: ReturnType<typeof createCache>;
@@ -125,7 +126,7 @@ type CachedParagraph = { shape: string; lead: Node | undefined; inline: { offset
 export const createCache = () => ({
   paragraphs: new WeakMap<Node, CachedParagraph>(),
   /** Footnotes read from their commands. */
-  notes: new WeakMap<Node, Node>(),
+  notes: new WeakMap<Node, { source: string; text: Node }>(),
   /** The people named by the author line of a title. */
   authors: new WeakMap<Node, { offset: number; node: Node }[]>(),
   /** Words the page prints that stand nowhere in the document. */
@@ -233,6 +234,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   const columnTypes = readLatexColumnTypes(context.prefix);
   const colours = readLatexColours(context.prefix);
   const macros = readLatexTextMacros(context.prefix);
+  const evenCitations = !!readBiblatexOptions(context.prefix);
   const swallows = (source: string) => {
     const name = /^\\([A-Za-z@]+)$/.exec(source)?.[1];
     return !!name && !/\\xspace\s*$/.test(macros.get(name)?.replacement ?? '');
@@ -414,6 +416,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       hyphenate: layout.typography?.hyphenation === 'english',
       sentenceSpacing: layout.typography?.sentenceSpacing ?? true,
       ...(shape.evenStops && { evenStops: true }),
+      ...(evenCitations && { evenCitations }),
       ...(url && { url }),
       label: (child, offset) => read(child, offset).label,
       note: (child, offset) => read(child, offset).note,
@@ -500,16 +503,16 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   function footnotes(node: Node, start: number) {
     node.forEach((child, offset) => {
       if (child.type.name !== 'latex_inline') return;
-      const body = /^\\(?:footnote(?:text)?|thanks)\s*(?:\[[^\]]*\])?\s*\{([\s\S]*)\}$/.exec(String(child.attrs.source).trim())?.[1];
-      if (body === undefined) return;
       const position = start + offset;
+      const { note: number, noteText } = context.inline(child, position);
+      const body = noteText ?? /^\\(?:footnote(?:text)?|thanks)\s*(?:\[[^\]]*\])?\s*\{([\s\S]*)\}$/.exec(String(child.attrs.source).trim())?.[1];
+      if (body === undefined) return;
       let content = cache.notes.get(child);
-      if (!content) cache.notes.set(child, (content = fieldOf(body)));
+      if (content?.source !== body) cache.notes.set(child, (content = { source: body, text: fieldOf(body) }));
       const small = rules.size('footnotesize');
       const type: TextFace = { ...roman, size: small.size };
       const { quad } = fonts(type);
-      const set = lines(content, position, { left: 0, width: measure, indent: 1.8 * quad }, type, undefined, (inner) => inNote(inner, position));
-      const number = context.inline(child, position).note;
+      const set = lines(content.text, position, { left: 0, width: measure, indent: 1.8 * quad, ...(noteText !== undefined && { evenStops: true }) }, type, undefined, (inner) => inNote(inner, position));
       const look: Look = { font: fonts({ ...type, size: small.size * 0.75 }), rise: 0.36 * small.size };
       let y = sheet.notesHeight;
       const baselines = set.map((_, index) => {
@@ -519,7 +522,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       });
       y += 0.3 * small.leading;
       sheet.footnotes.push({
-        node: content, position, start: position, lines: set, baselines, top: sheet.notesHeight, bottom: y, x: 0, width: measure,
+        node: content.text, position, start: position, lines: set, baselines, top: sheet.notesHeight, bottom: y, x: 0, width: measure,
         marks: number === undefined ? [] : [{ text: number, look, x: 1.8 * quad - look.font.measure(number).width, baseline: baselines[0]! }],
       });
       sheet.notesHeight = y;
@@ -1048,7 +1051,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   function references(node: Node, position: number, state: State, printed: LatexReferenceList) {
     settle(state);
     const first = sheet.blocks.length;
-    const title = latexReferencesHeading(context.prefix, rules.chaptered);
+    const title = printed.title ?? latexReferencesHeading(context.prefix, rules.chaptered);
     const { schema } = node.type;
     const kept = (key: string, make: () => Node) => {
       let set = cache.printed.get(key);
@@ -1056,8 +1059,11 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       return set;
     };
     const read = (source: string) => kept('reference ' + source, () => fieldOf(source));
-    heading(kept('heading ' + title, () =>
-      schema.nodes.heading!.create({ level: 1, open: rules.chaptered ? '\\chapter*{' : '\\section*{' }, schema.text(title))), position, state);
+    const chapter = rules.chaptered && !printed.below;
+    const level = printed.below && !rules.chaptered ? 2 : 1;
+    const open = chapter ? '\\chapter*{' : level === 2 ? '\\subsection*{' : '\\section*{';
+    if (title)
+      heading(kept(open + title, () => schema.nodes.heading!.create({ level, open }, fieldOf(title).content)), position, state);
     setReferences(printed, {
       spacing: rules.list(state.lists, undefined, state.paragraphGap, em(state), state.small),
       quad: em(state), ex: fonts(face(state)).xHeight, leading: leadingOf(state),

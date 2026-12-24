@@ -166,6 +166,7 @@ export { mergeBibEntry } from './latex-bibliography-merge';
 export type { BibEntry, LatexBibliographyDatabase } from './latex-bibliography';
 export { readLatexReferenceList, type LatexReferenceList } from './latex-reference-list';
 export { createLatexCitations, type LatexCitationPart } from './latex-citation-text';
+export { createBiblatex, biblatexControlEntry, type Biblatex } from './biblatex';
 export { runBibtex } from './bibtex';
 export type { LatexNumbering } from './latex-numbering';
 export { latexBitmapSize } from './latex-bitmap';
@@ -402,6 +403,8 @@ function bibliographyAt(source: string, position: number) {
     if (!group && name !== '\\printbibliography') break;
     if (name === '\\bibliography') bibtex = true;
     end = group?.end ?? start + name.length;
+    // Each one prints a list of its own.
+    if (name === '\\printbibliography') break;
   }
   if (bibtex) return latexBibliographyFallbackEnd(source, end);
   return end > position ? end : undefined;
