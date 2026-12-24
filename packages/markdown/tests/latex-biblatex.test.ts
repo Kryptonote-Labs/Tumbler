@@ -84,3 +84,9 @@ test('part of a list keeps the numbers of the whole', () => {
 test('every list of a citation names its sources', () => {
   expect(latexCitationKeys('\\parencites(see)[1]{one}[2]{two, three} and \\footcite{four}')).toEqual(['one', 'two', 'three', 'four']);
 });
+
+test('lists written one after the other are blocks of their own', () => {
+  const commands = ['\\printbibliography[type=book]', '\\printbibliography[nottype=book]'];
+  const document = parseLatex(preamble('') + '\\begin{document}\n' + commands.join('\n') + '\n\\end{document}');
+  expect(document.children.map(({ attrs }) => attrs.source)).toEqual(commands);
+});

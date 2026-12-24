@@ -403,6 +403,8 @@ function bibliographyAt(source: string, position: number) {
     if (!group && name !== '\\printbibliography') break;
     if (name === '\\bibliography') bibtex = true;
     end = group?.end ?? start + name.length;
+    // Each one prints a list of its own.
+    if (name === '\\printbibliography') break;
   }
   if (bibtex) return latexBibliographyFallbackEnd(source, end);
   return end > position ? end : undefined;
