@@ -7,6 +7,8 @@ import { isLatexLetter } from './latex-letter';
 import { isLatexCaption } from './latex-float';
 import { latexTextTable } from './latex-table-text';
 import { isLatexHeading } from './latex-spec';
+import { biblatexNoteMark } from './biblatex/commands';
+import { readBiblatexOptions } from './biblatex/options';
 import { latexEffectivePrefix, resolveLatexIncludes } from './latex-project';
 import { readLatexSubfigures } from './latex-figures';
 import { readLatexCodeBlock } from './latex-code';
@@ -157,6 +159,7 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
     }
   }
   const macros = readLatexTextMacros(prefix);
+  const biblatex = readBiblatexOptions(prefix);
   function modifiesCounters(source: string): boolean {
     const pending = [source];
     const visited = new Set<string>();
@@ -383,6 +386,13 @@ export function latexNumbering(document: Node): LatexNumbering | undefined {
       if (explicit) {
         const mark = Number(explicit[1] ?? explicit[2]);
         result.footnotes.set(position, footnotes === bodyFootnotes ? String(mark) : alph(mark).toLowerCase());
+        return false;
+      }
+      const cited = type === 'latex_inline' && biblatex && biblatexNoteMark(source, biblatex);
+      if (cited) {
+        if (!footnotes.known) return false;
+        if (cited === 'mark') footnotes.count++;
+        result.footnotes.set(position, footnotes === bodyFootnotes ? String(footnotes.count) : alph(footnotes.count).toLowerCase());
         return false;
       }
       const note = type === 'latex_inline' && /^\\footnote(?:(text)?\s*\{|mark(?:\{\})?$)/.exec(source);

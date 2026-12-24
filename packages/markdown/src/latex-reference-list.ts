@@ -19,6 +19,12 @@ export type LatexReferenceList = {
   hang?: string;
   /** The room between two entries, when it is not that of other lists. */
   gap?: string;
+  /** The room between a label and its entry, when it is not that of other lists. */
+  labelGap?: string;
+  /** The words over the list, when they are not those of the document class. Empty for none. */
+  title?: string;
+  /** Whether the list stands under a section of its own, not beside the others. */
+  below?: true;
   /** How far apart its lines stand, in lines of the text. */
   spread?: number;
 };

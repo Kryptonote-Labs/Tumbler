@@ -450,7 +450,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
       if (note !== undefined) {
         const size = scriptSize(context.face.size);
         // The text of a note written apart from its mark leaves none.
-        if (/^\\footnotetext\b/.test(source)) {
+        if (/^\\foot(?:note|cite)texts?\b/.test(source)) {
           pieces.push((spaced = { kind: 'box', width: 0, from, to, look }));
           continue;
         }

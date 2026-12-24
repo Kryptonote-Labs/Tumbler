@@ -166,6 +166,7 @@ export { mergeBibEntry } from './latex-bibliography-merge';
 export type { BibEntry, LatexBibliographyDatabase } from './latex-bibliography';
 export { readLatexReferenceList, type LatexReferenceList } from './latex-reference-list';
 export { createLatexCitations, type LatexCitationPart } from './latex-citation-text';
+export { createBiblatex, biblatexControlEntry, type Biblatex } from './biblatex';
 export { runBibtex } from './bibtex';
 export type { LatexNumbering } from './latex-numbering';
 export { latexBitmapSize } from './latex-bitmap';
