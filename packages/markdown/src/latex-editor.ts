@@ -51,6 +51,7 @@ import {
 } from './latex';
 import { latexNumberingPlugin } from './latex-numbering-view';
 import { isLatexField } from './latex-fields';
+import { blankLine, holdsLatexLine, releasedLineClose } from './latex-held-line';
 import { latexLetterPart } from './latex-letter';
 import { letterEdge, letterEnter } from './latex-letter-keys';
 import { keepLatexFields } from './latex-field-upkeep';
@@ -443,10 +444,16 @@ export function latexState(
   };
   const enter = chainCommands(splitListItem(schema.nodes.list_item!), createParagraphNear, leaveBlock, appendParagraph, split);
   const continueParagraph: Command = (state, dispatch, view) => enter(state, dispatch && (tr => {
-    const { latexAlignment, open, close } = state.selection.$from.parent.attrs;
+    const from = state.selection.$from.parent;
+    const { latexAlignment, open } = from.attrs;
     const next = tr.selection.$from;
     if (latexAlignment && next.parent.type === schema.nodes.paragraph && !next.parent.attrs.latexAlignment)
-      tr.setNodeMarkup(next.before(), undefined, { ...next.parent.attrs, latexAlignment, open, close });
+      tr.setNodeMarkup(next.before(), undefined, { ...next.parent.attrs, latexAlignment, open, close: releasedLineClose(from) });
+    // TeX closes up an empty line, so one left behind has to be held open.
+    const { nodeBefore: left, parent } = tr.doc.resolve(next.before());
+    if (left && left.type === schema.nodes.paragraph && !left.childCount && !holdsLatexLine(left) &&
+        !latexLetterPart(left) && parent.type !== schema.nodes.latex_contents_line)
+      tr.setNodeAttribute(next.before() - left.nodeSize, 'close', blankLine + (left.attrs.close ?? ''));
     dispatch(tr);
   }), view);
   return EditorState.create({
