@@ -198,7 +198,10 @@ export function runBibtex({ style, databases, citations }: {
   const names = () => group().flatMap((token) => (token.kind === 'name' ? [token.name] : []));
   const over = (list: readonly Cited[]) => {
     const body = group();
-    for (entry of list) run(body);
+    for (entry of list) {
+      steps = 0;
+      run(body);
+    }
     entry = undefined;
   };
   while (at < tokens.length) {
