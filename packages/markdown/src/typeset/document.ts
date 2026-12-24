@@ -1,3 +1,4 @@
+import { readBiblatexOptions } from '../biblatex/options';
 import { resolveLatexConditionals } from '../latex-conditional';
 import type { Node } from 'prosemirror-model';
 import { latexSpacingRegion } from '../latex-spacing';
@@ -233,6 +234,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
   const columnTypes = readLatexColumnTypes(context.prefix);
   const colours = readLatexColours(context.prefix);
   const macros = readLatexTextMacros(context.prefix);
+  const evenCitations = !!readBiblatexOptions(context.prefix);
   const swallows = (source: string) => {
     const name = /^\\([A-Za-z@]+)$/.exec(source)?.[1];
     return !!name && !/\\xspace\s*$/.test(macros.get(name)?.replacement ?? '');
@@ -414,6 +416,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       hyphenate: layout.typography?.hyphenation === 'english',
       sentenceSpacing: layout.typography?.sentenceSpacing ?? true,
       ...(shape.evenStops && { evenStops: true }),
+      ...(evenCitations && { evenCitations }),
       ...(url && { url }),
       label: (child, offset) => read(child, offset).label,
       note: (child, offset) => read(child, offset).note,
@@ -509,7 +512,7 @@ export function setDocument(document: Node, context: DocumentContext): Sheet[] {
       const small = rules.size('footnotesize');
       const type: TextFace = { ...roman, size: small.size };
       const { quad } = fonts(type);
-      const set = lines(content.text, position, { left: 0, width: measure, indent: 1.8 * quad }, type, undefined, (inner) => inNote(inner, position));
+      const set = lines(content.text, position, { left: 0, width: measure, indent: 1.8 * quad, ...(noteText !== undefined && { evenStops: true }) }, type, undefined, (inner) => inNote(inner, position));
       const look: Look = { font: fonts({ ...type, size: small.size * 0.75 }), rise: 0.36 * small.size };
       let y = sheet.notesHeight;
       const baselines = set.map((_, index) => {

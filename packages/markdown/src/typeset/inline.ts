@@ -44,6 +44,8 @@ export type InlineContext = {
   sentenceSpacing: boolean;
   /** A full stop ends no sentence, as in a list of sources. */
   evenStops?: boolean;
+  /** The same for the words of a citation, which biblatex sets so. */
+  evenCitations?: boolean;
   /** The type \url prints in, or none for that of the text around it. */
   url?: 'mono' | 'sans' | 'roman';
   /** Text a command prints, such as a reference or a name the writer defined. */
@@ -126,6 +128,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
   let pieces = segments[0]!.pieces;
   let noIndent = false;
   let factor = 1000;
+  let evenStops = context.evenStops;
   /** The last letter, waiting to learn whether upright type follows it. */
   let slanted: { font: Font; text: string } | undefined;
   /** A label that already has a space before it. TeX drops the space after it. */
@@ -218,7 +221,7 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
 
   function follow(character: string) {
     if (/[)\]'"’”]/.test(character)) return;
-    const next = character === '.' && context.evenStops ? 1000 : /[.?!]/.test(character) ? 3000 : character === ':' ? 2000 : character === ';' ? 1500 : character === ',' ? 1250 : /\p{Lu}/u.test(character) ? 999 : 1000;
+    const next = character === '.' && evenStops ? 1000 : /[.?!]/.test(character) ? 3000 : character === ':' ? 2000 : character === ';' ? 1500 : character === ',' ? 1250 : /\p{Lu}/u.test(character) ? 999 : 1000;
     // A full stop after a capital is an initial, not the end of a sentence.
     factor = next > 1000 && factor < 1000 ? 1000 : next;
   }
@@ -470,7 +473,9 @@ export function inlinePieces(content: readonly Node[], context: InlineContext) {
       if (label) {
         // A space typed as a command is the same after any character.
         if (source === '\\') factor = 1000;
+        evenStops ||= context.evenCitations && /^\\[A-Za-z]*cite/.test(source);
         printed(label, from, to, styles);
+        evenStops = context.evenStops;
         if (child.attrs.label === null && context.swallows(source)) spaced = pieces.at(-1);
         continue;
       }
