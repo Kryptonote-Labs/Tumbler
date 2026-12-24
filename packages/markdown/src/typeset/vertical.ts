@@ -142,6 +142,11 @@ export function createColumn(topSkip: number) {
       placed(baseline - Math.max(topSkip, height));
       return baseline;
     },
+    /** Place an empty box straight under the line above, which the next line is spaced from. */
+    box() {
+      depth = undefined;
+      this.line(0, 0, 0);
+    },
     /** Place a rule, which stands against the lines around it. */
     rule(height: number, below: number) {
       depth = undefined;

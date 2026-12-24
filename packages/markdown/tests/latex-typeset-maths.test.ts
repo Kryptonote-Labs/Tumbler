@@ -36,8 +36,8 @@ test('a fraction stands on the baseline, and its line may break after the relati
 });
 
 /** Baselines of the lines of text, in PDF points, with a 5em equation wherever one stands. */
-function baselines(body: string) {
-  const doc = parseLatex(`\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n${body}\n\\end{document}\n`);
+function baselines(body: string, packages = '\\usepackage{amsmath}\n') {
+  const doc = parseLatex(`\\documentclass{article}\n${packages}\\begin{document}\n${body}\n\\end{document}\n`);
   const prefix = latexEffectivePrefix(doc);
   // The height and depth of $x = y + z$.
   const maths = setMaths(formula(node('katex-base', [letter('x', 5)], { height: 0.58, depth: 0.19 })), measure);
@@ -58,6 +58,13 @@ test.each([
 ])('an equation %s takes the room TeX gives it', (_, body, distance) => {
   const [first, last] = baselines(body).lines;
   expect(Math.abs(last! - first! - distance)).toBeLessThan(0.6);
+});
+
+test('an equation in a paragraph of its own takes more room without amsmath', () => {
+  const [first, last] = baselines(`Short\n\n${equation}\n\nmore`, '').lines;
+  expect(Math.abs(last! - first! - 43.8)).toBeLessThan(0.6);
+  const [under, below] = baselines('Short\n\n\\begin{equation} x = y + z \\end{equation}\n\nmore', '').lines;
+  expect(Math.abs(below! - under! - 41.8)).toBeLessThan(0.6);
 });
 
 test('text running on from an equation is not indented', () => {
