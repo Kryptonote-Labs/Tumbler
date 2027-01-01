@@ -38,8 +38,9 @@ import { hasPageFields, type WordPageField } from './page-fields.ts';
 
 import { validMeasurement, createPreparation, consumePreparation, measurementIdentity, type PreparationBudget } from './layout-preparation.ts';
 
+export { wordPointsToCssPixels } from './units.ts';
+
 const TWIPS_PER_POINT = 20;
-const CSS_PIXELS_PER_POINT = 4 / 3;
 const DEFAULT_TAB_POINTS = 36;
 
 export interface WordTextMeasurement {
@@ -848,11 +849,6 @@ function* layoutWordSourcePass(document: WordLayoutSource, measurer: WordTextMea
 }
 
 const TRUNCATED = Symbol("truncated");
-
-export function wordPointsToCssPixels(pointsValue: number): number {
-  if (!Number.isFinite(pointsValue)) throw new TypeError("Word layout points must be finite.");
-  return pointsValue * CSS_PIXELS_PER_POINT;
-}
 
 function prepareTable(
   document: WordLayoutDocumentContext,
