@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./math": "./src/math.ts",
     "./slides": "./src/slides.ts",
     "./controls.css": "./src/controls.css",
     "./pdf": "./src/pdf.ts",

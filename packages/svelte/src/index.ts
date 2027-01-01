@@ -89,5 +89,4 @@ export { parseSpreadsheetClipboard } from './spreadsheet-clipboard.ts';
 
 export type { ChartDesignControls } from './chart-design-controls.ts';
 
-export { default as MathGraphic } from "./MathGraphic.svelte";
-export { browserMathMeasure, KATEX_FACES, KATEX_FONT, type MathFaces } from "./math-measure.ts";
+export { MathGraphic, browserMathMeasure, KATEX_FACES, KATEX_FONT, type MathFaces } from "./math.ts";

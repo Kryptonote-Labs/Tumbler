@@ -3,6 +3,8 @@
 Headless WordprocessingML reading, preservation, page layout, and editing for
 browser-owned document experiences.
 
+Use `@tumblerjs/word/units` for `wordPointsToCssPixels` and `@tumblerjs/word/sample-text` for `wordSampleText` without loading the layout engine.
+
 This package exports TypeScript source. Use ES2024 library typings, including
 `DOM` and `DOM.Iterable`, with a bundler that handles `.ts` imports. Your output
 `target` can remain ES2022; `lib` adds typings, not runtime polyfills. See the

@@ -3,6 +3,8 @@
 Replaceable Svelte 5 UI heads for Tumbler document models. Applications retain
 complete ownership of their surrounding interface and styling.
 
+Import `MathGraphic`, `browserMathMeasure`, `KATEX_FONT` and `KATEX_FACES` from `@tumblerjs/svelte/math` to render equations independently of the document editors.
+
 This package exports TypeScript source. Use ES2024 library typings, including
 `DOM` and `DOM.Iterable`, with a bundler that handles `.ts` imports. Your output
 `target` can remain ES2022; `lib` adds typings, not runtime polyfills. See the
